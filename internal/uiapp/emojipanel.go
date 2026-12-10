@@ -146,7 +146,11 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Grid(c, 64).Gap(6).Children(func() {
-			for _, path := range m.Favorites {
+			for i, path := range m.Favorites {
+				// Key each row by its position: a row added or removed above
+				// must not move a click to the wrong favourite.
+				row := ui.Row(c.KeyInt(i))
+				_ = row
 				if ui.Button(c, "🖼").Ghost().Tooltip(path).Clicked() {
 					m.insertFileFavorite(path)
 				}

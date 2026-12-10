@@ -3,14 +3,12 @@
 package uiapp
 
 import (
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/clipops"
 	"tiez/internal/i18n"
 	"tiez/internal/store"
 	"tiez/internal/thumbs"
@@ -307,23 +305,6 @@ func TypeLabel(t string) string {
 
 // TypeChoices is the Select's option list (labels via TypeLabel).
 func TypeChoices() []string { return append([]string{}, typeFilters...) }
-
-// sortEntries keeps the store's order (pinned first, sort_at desc) — exported
-// for tests that seed the store directly.
-func sortEntries(entries []store.Entry) {
-	sort.SliceStable(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if a.IsPinned != b.IsPinned {
-			return a.IsPinned
-		}
-		if a.SortAt != b.SortAt {
-			return a.SortAt > b.SortAt
-		}
-		return a.ID > b.ID
-	})
-}
-
-var _ = clipops.IsTextType
 
 // millisNow is time.Now().UnixMilli, split out so tests can freeze it.
 var millisNow = func() int64 { return time.Now().UnixMilli() }

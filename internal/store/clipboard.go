@@ -197,7 +197,7 @@ func (s *Store) SetTags(id int64, tags []string) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE clipboard_history SET tags=?, tags_updated_at=strftime('%%s','now')*1000 WHERE id=?`,
+	if _, err := tx.Exec(`UPDATE clipboard_history SET tags=?, tags_updated_at=strftime('%s','now')*1000 WHERE id=?`,
 		tagsJSON(tags), id); err != nil {
 		return err
 	}
@@ -269,17 +269,58 @@ func (s *Store) List(f ListFilter) ([]Entry, int, error) {
 	if rowsErr != nil {
 		return nil, 0, rowsErr
 	}
-	// Attach tags for the page (one query, not one per row). The history rows
-	// are closed first: modernc/sqlite serves the next query only once the
-	// previous result set is done.
+	// Attach tags for the whole page in ONE query (the history rows are
+	// closed first: modernc/sqlite serves the next query only once the
+	// previous result set is done), then group in Go.
+	tagsByEntry, err := s.tagsForEntries(idsOf(out))
+	if err != nil {
+		return nil, 0, err
+	}
 	for i := range out {
-		tags, err := s.entryTags(out[i].ID)
-		if err != nil {
-			return nil, 0, err
-		}
-		out[i].Tags = tags
+		out[i].Tags = tagsByEntry[out[i].ID]
 	}
 	return out, total, rowsErr
+}
+
+func idsOf(entries []Entry) []int64 {
+	ids := make([]int64, 0, len(entries))
+	for _, e := range entries {
+		ids = append(ids, e.ID)
+	}
+	return ids
+}
+
+// tagsForEntries loads the tags of many entries in one query.
+func (s *Store) tagsForEntries(ids []int64) (map[int64][]string, error) {
+	out := map[int64][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	rows, err := s.db.Query(
+		`SELECT entry_id, tag FROM entry_tags WHERE entry_id IN (`+placeholders+`) ORDER BY entry_id, tag`,
+		anyArgs(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var tag string
+		if err := rows.Scan(&id, &tag); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], tag)
+	}
+	return out, rows.Err()
+}
+
+func anyArgs(ids []int64) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		out[i] = id
+	}
+	return out
 }
 
 func scanEntry(rows *sql.Rows) (Entry, error) {

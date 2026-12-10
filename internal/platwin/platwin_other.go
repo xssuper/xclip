@@ -8,3 +8,9 @@ func currentPlatform() Platform {
 	f := NewFake()
 	return f.Platform()
 }
+
+// ClipboardSequence is 0 on platforms without a counter.
+func ClipboardSequence() int64 { return 0 }
+
+// ClipboardOwnerHWND is 0 on platforms without clipboard owners.
+func ClipboardOwnerHWND() uintptr { return 0 }

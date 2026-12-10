@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/vivaui/viva/app"
@@ -53,7 +54,31 @@ type App struct {
 	// seqQueue/seqPaster drive sequential paste.
 	seqQueue  *clipops.SeqQueue
 	seqPaster *clipops.SeqPaster
+	// paused is the tray's 暂停记录 state (TieZ's USER_RECORDING_PAUSED).
+	paused bool
 }
+
+// togglePause flips recording pause (the tray's check item).
+func (a *App) togglePause() {
+	a.paused = !a.paused
+	if a.Watcher != nil {
+		a.Watcher.SetPaused(a.paused)
+	}
+}
+
+// clearFromTray empties the history from the tray (pinned/tagged survive).
+func (a *App) clearFromTray() {
+	if a.main == nil {
+		return
+	}
+	removed := a.main.ClearHistory()
+	if removed > 0 {
+		a.notify(i18n.T("clear_history"), itoaUI(removed))
+		a.invalidate()
+	}
+}
+
+func itoaUI(n int) string { return strconv.Itoa(n) }
 
 // Options configures Run.
 type Options struct {
@@ -134,7 +159,14 @@ func (a *App) boot(opts Options) error {
 	a.main = &MainModel{Store: a.Store}
 	a.main.Notify = func(title, body string) { a.notify(title, body) }
 	a.main.Paste = func(e store.Entry) error {
-		return clipops.Paste(a.Plat, a.Store, e, false, a.settings != nil && a.settings.AutoPaste)
+		// Write-back only: CopyEntry owns the bump (one use per copy).
+		if err := clipops.WriteClipboardForTest(e, false); err != nil {
+			return err
+		}
+		if a.settings != nil && a.settings.AutoPaste && a.Plat.Paste != nil {
+			return a.Plat.Paste.Paste(true)
+		}
+		return nil
 	}
 	a.main.OpenSettings = a.openSettings
 	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
@@ -300,8 +332,9 @@ func (a *App) readClipboard() clipwatch.ClipState {
 	return clipwatch.ClipState{}
 }
 
-// clipboardSequence is the platform's change counter; 0 when it has none.
-func (a *App) clipboardSequence() int64 { return 0 }
+// clipboardSequence is the platform's change counter (GetClipboardSequenceNumber
+// on Windows); 0 when the platform has none, which disables sequence dedup.
+func (a *App) clipboardSequence() int64 { return platwin.ClipboardSequence() }
 
 // trayConfig builds the status item: the tray.rs Labels, the open/pause/
 // settings/check-update/help/quit menu.
@@ -316,6 +349,8 @@ func (a *App) trayConfig() app.StatusItemConfig {
 				{Title: i18n.T("emoji_panel"), ID: "emoji", OnSelect: func() { a.openEmojiPanel() }},
 				{Title: i18n.T("tag_manager"), ID: "tags", OnSelect: func() { a.openTagManager() }},
 				{Title: i18n.T("tray_settings"), ID: "settings", OnSelect: func() { a.openSettings() }},
+				{Title: i18n.T("tray_pause"), ID: "pause", Checked: a.paused, OnSelect: func() { a.togglePause() }},
+				{Title: i18n.T("clear_history"), ID: "clear", OnSelect: func() { a.clearFromTray() }},
 				{Separator: true},
 				{Title: i18n.T("tray_check_update"), ID: "update", Disabled: true},
 				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://tiez.name666.top/") }},

@@ -9,6 +9,7 @@
 package clipwatch
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -63,6 +64,8 @@ type Watcher struct {
 	// loop drains one at a time and re-reads the clipboard when it runs, so a
 	// burst of changes yields one capture of the latest state.
 	mu          sync.Mutex
+	paused      bool
+	lastPayload string
 	pending     bool
 	running     chan struct{}
 	done        chan struct{}
@@ -146,6 +149,14 @@ func (w *Watcher) Stop() {
 	w.wg.Wait()
 }
 
+// SetPaused flips the recording pause (TieZ's CLIPBOARD_MONITOR_PAUSED):
+// while paused, triggers capture nothing.
+func (w *Watcher) SetPaused(paused bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.paused = paused
+}
+
 // Trigger queues one capture (the platform listener calls it on every
 // clipboard change; tests call it directly).
 func (w *Watcher) Trigger() {
@@ -191,9 +202,12 @@ func (w *Watcher) loop() {
 
 func (w *Watcher) capture() {
 	w.mu.Lock()
-	read, seqFn, own := w.read, w.seq, w.ownWrite
+	read, seqFn, own, paused := w.read, w.seq, w.ownWrite, w.paused
 	w.ownWrite = false
 	w.mu.Unlock()
+	if paused {
+		return
+	}
 
 	// Sequence dedup: an event queued while a slow capture ran carries the
 	// same sequence number as the one already captured. A platform without a
@@ -207,7 +221,11 @@ func (w *Watcher) capture() {
 				w.lastSeq = current
 			}
 			w.mu.Unlock()
-			if same {
+			// The sequence alone is not enough: a programmatic reader can
+			// change the payload without the platform counter moving, so a
+			// changed payload always captures (TieZ drops genuine duplicates
+			// by payload hash in the pipeline's dedup stage).
+			if same && w.lastPayload == payloadOf(read()) {
 				return
 			}
 		}
@@ -218,6 +236,9 @@ func (w *Watcher) capture() {
 	}
 
 	state := read()
+	w.mu.Lock()
+	w.lastPayload = payloadOf(state)
+	w.mu.Unlock()
 	in := clipops.CaptureInput{
 		Kind:       clipops.CaptureKind(state.Kind),
 		Text:       state.Text,
@@ -234,8 +255,44 @@ func (w *Watcher) capture() {
 		}
 	}
 	entry, merged, err := w.pipeline.Capture(in)
-	if err != nil || w.onData == nil {
+	if err != nil {
+		// A failed capture (disk full, DB busy) must not vanish silently:
+		// log it and keep recording.
+		log.Printf("clipwatch: capture: %v", err)
+		return
+	}
+	if w.onData == nil {
 		return
 	}
 	w.onData(entry, merged)
+}
+
+// payloadOf fingerprints a clipboard state for the dedup above: kind plus
+// the content's length and body (cheap; "did the clipboard change at all").
+func payloadOf(state ClipState) string {
+	body := state.Text
+	if body == "" {
+		body = state.HTML
+	}
+	if body == "" && len(state.Files) > 0 {
+		body = state.Files[0]
+	}
+	if body == "" && len(state.ImageBytes) > 0 {
+		body = string(state.ImageBytes[:min(len(state.ImageBytes), 64)])
+	}
+	return string(rune(state.Kind)) + ":" + itoaPayload(len(body)) + ":" + body
+}
+
+func itoaPayload(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
 }
