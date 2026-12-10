@@ -62,12 +62,13 @@ type Watcher struct {
 	// worker coalesces captures: pending says a capture is queued; the worker
 	// loop drains one at a time and re-reads the clipboard when it runs, so a
 	// burst of changes yields one capture of the latest state.
-	mu      sync.Mutex
-	pending bool
-	running chan struct{}
-	done    chan struct{}
-	stopped bool
-	wg      sync.WaitGroup
+	mu          sync.Mutex
+	pending     bool
+	running     chan struct{}
+	done        chan struct{}
+	stopped     bool
+	skipInitial bool
+	wg          sync.WaitGroup
 }
 
 // New builds a watcher. onData runs on the worker goroutine (not the window
@@ -111,12 +112,25 @@ func (w *Watcher) Start() error {
 	w.mu.Lock()
 	w.stopped = false
 	w.done = make(chan struct{})
+	skip := w.skipInitial
+	w.skipInitial = false
 	w.mu.Unlock()
 	w.wg.Add(1)
 	go w.loop()
-	// Capture whatever is already on the clipboard at startup (TieZ does).
-	w.Trigger()
+	// Capture whatever is already on the clipboard at startup (TieZ does),
+	// unless the caller skipped it (tests: the process clipboard carries the
+	// previous test's content).
+	if !skip {
+		w.Trigger()
+	}
 	return nil
+}
+
+// SkipInitial makes the next Start skip the startup capture.
+func (w *Watcher) SkipInitial() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.skipInitial = true
 }
 
 // Stop ends the worker. Idempotent.

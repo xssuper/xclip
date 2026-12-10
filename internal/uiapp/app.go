@@ -62,6 +62,9 @@ type Options struct {
 	Platform *platwin.Platform
 	// NoTray skips the status item (headless tests without a tray host).
 	NoTray bool
+	// NoStartupCapture skips capturing the clipboard at boot (tests: the
+	// process clipboard carries the previous test's content).
+	NoStartupCapture bool
 }
 
 // Run boots the application and blocks until its last window closes.
@@ -221,6 +224,9 @@ func (a *App) boot(opts Options) error {
 	a.registerHotkeys()
 
 	// Clipboard watching starts last: everything it captures has a UI to land in.
+	if opts.NoStartupCapture {
+		a.Watcher.SkipInitial()
+	}
 	if err := a.Watcher.Start(); err != nil {
 		return fmt.Errorf("tiez: clipboard watch: %w", err)
 	}
