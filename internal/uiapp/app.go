@@ -457,6 +457,11 @@ func (a *App) applyPipelineSettings() {
 	}
 	a.Pipeline.Dedup = a.settings.Dedup
 	a.Pipeline.Persistent = a.settings.Persistence
+	a.Pipeline.Privacy = clipops.SensitiveInfo{
+		Enabled:     a.settings.PrivacyProtection,
+		Kinds:       a.settings.PrivacyKinds,
+		CustomRules: a.settings.PrivacyCustomRules,
+	}
 }
 
 func (a *App) quit() {
