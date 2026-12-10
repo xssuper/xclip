@@ -538,7 +538,9 @@ func (m *SettingsModel) Page(c ui.C) {
 			ui.Text(c, i18n.T("quick_paste_modifier")+": "+quickPasteModifierLabel(m.Store.QuickPasteModifier)).Muted()
 
 			// ---- P3 sync surface ----
-			m.syncGroup(c)
+			if m.syncGroup(c) {
+				changed = true
+			}
 
 			// ---- Data ----
 			ui.Text(c, i18n.T("data_management")).FontSize(16).Bold()

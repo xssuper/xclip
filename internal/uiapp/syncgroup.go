@@ -20,7 +20,7 @@ type syncStatusView struct {
 // syncGroup renders the settings page's P3 surface: the WebDAV group, the
 // MQTT group, the E2E key panel and the sync status line. It is called from
 // SettingsModel.Page (the settings.go data group area).
-func (m *SettingsModel) syncGroup(c ui.C) {
+func (m *SettingsModel) syncGroup(c ui.C) bool {
 	changed := false
 	if !m.secretsLoaded {
 		sec := LoadSecrets()
@@ -81,9 +81,7 @@ func (m *SettingsModel) syncGroup(c ui.C) {
 	ui.Text(c, i18nT("sync_status")).FontSize(16).Bold()
 	ui.Text(c, m.syncStatusLine()).Muted()
 
-	if changed {
-		m.persist()
-	}
+	return changed
 }
 
 // textSetting is one labelled text field (the label rides the field).
