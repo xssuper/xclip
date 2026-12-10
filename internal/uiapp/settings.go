@@ -105,18 +105,31 @@ func parseIntSafe(s string) int {
 	return n
 }
 
-// SettingsModel is the settings window's page state (Task 10 builds the full
-// panel; P1 ships the language/hotkey/toggle group the app already needs).
+// SettingsModel is the settings window's page state: the language, hotkey
+// display and toggle group (Task 10's P1-minimal panel).
 type SettingsModel struct {
-	Store    *Settings
-	backend  *store.Store
-	OnSave   func() // re-register hotkeys, re-translate the UI
-	autostav bool
+	Store       *Settings
+	backend     *store.Store
+	OnSave      func()     // re-register hotkeys, re-translate the UI
+	OnAutostart func(bool) // the app wires app.SetAutostart here
+
+	// declared snapshots the toggle values as the last paint declared them,
+	// so a click that flips one is detected exactly once (Switch writes the
+	// bound value; there is no Changed() on it).
+	declaredAutostart   bool
+	declaredDedup       bool
+	declaredPersistence bool
 }
 
-// NewSettingsModel loads the settings for a page.
+// NewSettingsModel loads the settings for a page. The declared snapshots start
+// at the loaded values, so opening the page fires nothing; only a click flips.
 func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
-	return &SettingsModel{Store: settings, backend: s}
+	return &SettingsModel{
+		Store: settings, backend: s,
+		declaredAutostart:   settings.Autostart,
+		declaredDedup:       settings.Dedup,
+		declaredPersistence: settings.Persistence,
+	}
 }
 
 // Page declares the settings window.
@@ -142,14 +155,27 @@ func (m *SettingsModel) Page(c ui.C) {
 		ui.Text(c, i18n.T("global_hotkey")+": "+m.Store.OpenHotkey).Muted()
 		ui.Text(c, i18n.T("search_hotkey_label")+": "+m.Store.SearchHotkey).Muted()
 
-		// Toggles.
-		if toggleRow(c, m, i18n.T("autostart"), &m.Store.Autostart) {
-			m.persist()
+		// Toggles: a flip against the last declared value persists once.
+		changed := false
+		if m.declaredAutostart != m.Store.Autostart {
+			m.declaredAutostart = m.Store.Autostart
+			changed = true
+			if m.OnAutostart != nil {
+				m.OnAutostart(m.Store.Autostart)
+			}
 		}
-		if toggleRow(c, m, i18n.T("merge_duplicates"), &m.Store.Dedup) {
-			m.persist()
+		toggleRow(c, m, i18n.T("autostart"), &m.Store.Autostart)
+		if m.declaredDedup != m.Store.Dedup {
+			m.declaredDedup = m.Store.Dedup
+			changed = true
 		}
-		if toggleRow(c, m, i18n.T("persistent_storage"), &m.Store.Persistence) {
+		toggleRow(c, m, i18n.T("merge_duplicates"), &m.Store.Dedup)
+		if m.declaredPersistence != m.Store.Persistence {
+			m.declaredPersistence = m.Store.Persistence
+			changed = true
+		}
+		toggleRow(c, m, i18n.T("persistent_storage"), &m.Store.Persistence)
+		if changed {
 			m.persist()
 		}
 	})
