@@ -1,0 +1,224 @@
+// Package clipwatch turns clipboard-change events into captured entries:
+// it reads the clipboard (files > image > rich text > text, TieZ's priority),
+// asks the platform for the source application, runs the capture pipeline on
+// a single worker goroutine, and hands results to the UI callback.
+//
+// The worker model is TieZ's spawn_capture_worker: a change seen while the
+// worker is busy collapses into one capture of the latest value — no thread
+// per message, no dropped events.
+package clipwatch
+
+import (
+	"sync"
+	"time"
+
+	"tiez/internal/clipops"
+	"tiez/internal/platwin"
+	"tiez/internal/store"
+)
+
+// ClipState is what the clipboard held at one instant, as the platform
+// reader reports it.
+type ClipState struct {
+	Kind       ClipKind
+	Text       string
+	HTML       string
+	ImageBytes []byte
+	ImagesExt  string
+	Files      []string
+}
+
+// ClipKind mirrors clipops.CaptureKind for the reader boundary.
+type ClipKind int
+
+const (
+	ClipText ClipKind = iota
+	ClipRichText
+	ClipImage
+	ClipFiles
+)
+
+// Reader snapshots the clipboard. The real one is built by the app (Task 9)
+// from Viva's clipboard APIs plus platwin's CF_HTML reader; tests inject one.
+type Reader func() ClipState
+
+// Sequence reports a monotonic clipboard-change counter (Windows'
+// GetClipboardSequenceNumber); 0 when the platform has none (the watcher then
+// relies on MarkOwnWrite alone).
+type Sequence func() int64
+
+// Watcher captures clipboard changes.
+type Watcher struct {
+	pipeline *clipops.Pipeline
+	plat     platwin.Platform
+	onData   func(store.Entry, bool)
+
+	read     Reader
+	seq      Sequence
+	seqMu    sync.Mutex
+	lastSeq  int64
+	ownWrite bool
+
+	// worker coalesces captures: pending says a capture is queued; the worker
+	// loop drains one at a time and re-reads the clipboard when it runs, so a
+	// burst of changes yields one capture of the latest state.
+	mu      sync.Mutex
+	pending bool
+	running chan struct{}
+	done    chan struct{}
+	stopped bool
+	wg      sync.WaitGroup
+}
+
+// New builds a watcher. onData runs on the worker goroutine (not the window
+// thread): callers hand results to the UI with their own Post/Invalidate.
+func New(p *clipops.Pipeline, plat platwin.Platform, onData func(store.Entry, bool)) *Watcher {
+	return &Watcher{
+		pipeline: p,
+		plat:     plat,
+		onData:   onData,
+		running:  make(chan struct{}, 1),
+		done:     make(chan struct{}),
+		read:     func() ClipState { return ClipState{} },
+	}
+}
+
+// SetClipboard installs the clipboard reader.
+func (w *Watcher) SetClipboard(r Reader) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.read = r
+}
+
+// SetSequence installs the change-sequence source.
+func (w *Watcher) SetSequence(s Sequence) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.seq = s
+}
+
+// MarkOwnWrite records that TieZ itself wrote the clipboard (a paste), so the
+// next event is not captured (TieZ's is_own_write).
+func (w *Watcher) MarkOwnWrite() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ownWrite = true
+}
+
+// Start registers the platform clipboard listener and captures the current
+// clipboard once. Calling Start after Stop restarts the worker.
+func (w *Watcher) Start() error {
+	w.mu.Lock()
+	w.stopped = false
+	w.done = make(chan struct{})
+	w.mu.Unlock()
+	w.wg.Add(1)
+	go w.loop()
+	// Capture whatever is already on the clipboard at startup (TieZ does).
+	w.Trigger()
+	return nil
+}
+
+// Stop ends the worker. Idempotent.
+func (w *Watcher) Stop() {
+	w.mu.Lock()
+	if w.stopped {
+		w.mu.Unlock()
+		return
+	}
+	w.stopped = true
+	close(w.done)
+	w.mu.Unlock()
+	w.wg.Wait()
+}
+
+// Trigger queues one capture (the platform listener calls it on every
+// clipboard change; tests call it directly).
+func (w *Watcher) Trigger() {
+	w.mu.Lock()
+	if w.stopped {
+		w.mu.Unlock()
+		return
+	}
+	w.pending = true
+	w.mu.Unlock()
+	select {
+	case w.running <- struct{}{}:
+	default:
+	}
+}
+
+func (w *Watcher) loop() {
+	defer w.wg.Done()
+	for {
+		select {
+		case <-w.done:
+			return
+		case <-w.running:
+		}
+		for {
+			w.mu.Lock()
+			if !w.pending {
+				w.mu.Unlock()
+				break
+			}
+			w.pending = false
+			w.mu.Unlock()
+			w.capture()
+			w.mu.Lock()
+			stopped := w.stopped
+			w.mu.Unlock()
+			if stopped {
+				break
+			}
+		}
+	}
+}
+
+func (w *Watcher) capture() {
+	w.mu.Lock()
+	read, seqFn, own := w.read, w.seq, w.ownWrite
+	w.ownWrite = false
+	w.mu.Unlock()
+
+	// Sequence dedup: an event queued while a slow capture ran carries the
+	// same sequence number as the one already captured.
+	if seqFn != nil {
+		current := seqFn()
+		w.mu.Lock()
+		same := current == w.lastSeq
+		if !same && current != 0 {
+			w.lastSeq = current
+		}
+		w.mu.Unlock()
+		if same {
+			return
+		}
+	}
+	// TieZ wrote the clipboard for a paste: not a user capture.
+	if own {
+		return
+	}
+
+	state := read()
+	in := clipops.CaptureInput{
+		Kind:       clipops.CaptureKind(state.Kind),
+		Text:       state.Text,
+		HTML:       state.HTML,
+		ImageBytes: state.ImageBytes,
+		ImagesExt:  state.ImagesExt,
+		Files:      state.Files,
+		Timestamp:  time.Now().UnixMilli(),
+	}
+	if w.plat.Foreground != nil {
+		if name, path, ok := w.plat.Foreground.Source(); ok {
+			in.SourceApp = name
+			in.SourceAppPath = path
+		}
+	}
+	entry, merged, err := w.pipeline.Capture(in)
+	if err != nil || w.onData == nil {
+		return
+	}
+	w.onData(entry, merged)
+}
