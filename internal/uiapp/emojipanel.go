@@ -23,6 +23,12 @@ type EmojiPanelModel struct {
 	// Paste writes an emoji back to the clipboard (the app wires
 	// clipops.Paste with simulate); nil copies only.
 	Paste func(content string) error
+	// PasteImage writes a favourite's bytes as an image (the app wires
+	// SetClipboardImage); nil falls back to the path text.
+	PasteImage func(path string) error
+	// RemoveFavourite drops a favourite cell (the app wires it to the
+	// model's RemoveFavorite); nil hides the remove button.
+	RemoveFavourite func(path string)
 	// OnChange repaints.
 	OnChange func()
 }
@@ -154,12 +160,29 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 				if ui.Button(c, "🖼").Ghost().Tooltip(path).Clicked() {
 					m.insertFileFavorite(path)
 				}
+				// The review's important #7: favourites had no remove path.
+				if m.RemoveFavourite != nil &&
+					ui.Button(c, "✕").Ghost().Tooltip(i18n.T("delete")).Clicked() {
+					m.RemoveFavourite(path)
+					if m.OnChange != nil {
+						m.OnChange()
+					}
+				}
 			}
 		})
 	})
 }
 
 func (m *EmojiPanelModel) insertFileFavorite(path string) {
+	// TieZ pastes the favourite's CONTENT (the image), not its path.
+	if m.PasteImage != nil {
+		if err := m.PasteImage(path); err == nil {
+			if m.OnChange != nil {
+				m.OnChange()
+			}
+			return
+		}
+	}
 	if m.Paste != nil {
 		_ = m.Paste(path)
 	}

@@ -182,3 +182,64 @@ func TestFavoritesTabRenders(t *testing.T) {
 		t.Fatalf("empty-favorites state missing: %v", joined)
 	}
 }
+
+func TestFavoritesRemoveAndImagePaste(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := NewEmojiPanelModel(s, dir)
+	m.Tab = "favorites"
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	path, err := m.AddFavorite(png, "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Favorites) != 1 {
+		t.Fatalf("favorites = %v", m.Favorites)
+	}
+	// The remove hook drops it and deletes the file.
+	var removed string
+	m.RemoveFavourite = func(p string) { removed = p; m.RemoveFavorite(p) }
+	driver := openEmojiPanel(t, m)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !clickHit(t, driver, "✕") {
+		t.Fatal("remove button missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if removed != path {
+		t.Fatalf("removed = %q, want %q", removed, path)
+	}
+	if len(m.Favorites) != 0 {
+		t.Fatalf("favorites after remove = %v", m.Favorites)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("the favourite file survived the remove")
+	}
+	// The image paste hook: a favourite pastes as an image, not path text.
+	var imagePasted []byte
+	m.PasteImage = func(p string) error {
+		data, err := os.ReadFile(p)
+		imagePasted = data
+		return err
+	}
+	var textPasted string
+	m.Paste = func(content string) error { textPasted = content; return nil }
+	path2, err := m.AddFavorite(png, "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.insertFileFavorite(path2)
+	if string(imagePasted) != string(png) {
+		t.Fatalf("image paste = %q, want the PNG bytes", imagePasted)
+	}
+	if textPasted != "" {
+		t.Fatalf("path text also pasted: %q", textPasted)
+	}
+}

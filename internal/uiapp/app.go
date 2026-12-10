@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -486,8 +487,22 @@ func (a *App) tagSubmenu(menu *ui.MenuItems, e store.Entry) {
 func (a *App) openEmojiPanel() {
 	model := NewEmojiPanelModel(a.Store, a.DataDir)
 	model.Paste = func(content string) error {
+		// Marked as the app's own write: the watcher must not capture
+		// the panel's echo into the history (the review's important #7).
+		a.Watcher.MarkOwnWrite()
 		return app.SetClipboardText(content)
 	}
+	// Favourite images paste as IMAGES (TieZ's paste_content_transiently),
+	// not as path text.
+	model.PasteImage = func(path string) error {
+		a.Watcher.MarkOwnWrite()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return app.SetClipboardImage(data)
+	}
+	model.RemoveFavourite = func(path string) { model.RemoveFavorite(path) }
 	model.OnChange = func() { a.invalidate() }
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
