@@ -12,12 +12,13 @@ import (
 // fakeServer is an in-memory WebDAV: files map, collections set, and the
 // methods the sync uses. It records the last request for auth assertions.
 type fakeServer struct {
-	files    map[string][]byte
-	colls    map[string]bool
-	lastAuth string
-	lastUser string
-	lastPass string
-	srv      *httptest.Server
+	files     map[string][]byte
+	colls     map[string]bool
+	lastAuth  string
+	lastUser  string
+	lastPass  string
+	lastDepth string
+	srv       *httptest.Server
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -27,6 +28,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		f.lastUser, f.lastPass, _ = r.BasicAuth()
 		f.lastAuth = r.Header.Get("Authorization")
 		path := strings.TrimPrefix(r.URL.Path, "/")
+		f.lastDepth = r.Header.Get("Depth")
 		switch r.Method {
 		case "MKCOL":
 			f.colls[path] = true
@@ -233,5 +235,23 @@ func TestHeadMarshalRoundTrip(t *testing.T) {
 		if _, ok := devs[k]; !ok {
 			t.Fatalf("device head missing %q on the wire: %s", k, data)
 		}
+	}
+}
+
+func TestExists(t *testing.T) {
+	f := newFakeServer(t)
+	c := NewClient(f.srv.URL, "", "", "")
+	f.files["head.json"] = []byte("{}")
+	ok, err := c.Exists("head.json")
+	if err != nil || !ok {
+		t.Fatalf("Exists(head.json) = %v, %v", ok, err)
+	}
+	ok, err = c.Exists("missing.json")
+	if err != nil || ok {
+		t.Fatalf("Exists(missing) = %v, %v", ok, err)
+	}
+	// The Depth header reaches the server (the fake records it).
+	if f.lastDepth != "0" {
+		t.Fatalf("Depth header = %q, want 0", f.lastDepth)
 	}
 }
