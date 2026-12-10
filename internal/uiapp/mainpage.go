@@ -40,7 +40,7 @@ func (m *MainModel) Page(c ui.C) {
 		if ui.Button(c, i18nT("clear_history")).Outline().Clicked() {
 			m.ConfirmClear = true
 		}
-		if ui.Button(c, i18nT("settings")).Ghost().Clicked() {
+		if ui.Button(c, i18nT("settings")).Ghost().Clicked() && m.OpenSettings != nil {
 			m.OpenSettings()
 		}
 	})
@@ -169,7 +169,7 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 				copyEntryPath(m, e)
 			}
 		}
-		if menu.Item(i18nT("edit_note")).Clicked() {
+		if menu.Item(i18nT("edit_note")).Clicked() && m.OpenNote != nil {
 			m.OpenNote(e)
 		}
 		if menu.Item(i18nT("delete")).Destructive().Clicked() {

@@ -527,7 +527,9 @@ func (a *App) openNoteFor(e store.Entry) {
 	model := &NoteModel{Store: a.Store, Entry: e, Text: e.Note}
 	model.OnSave = func(note string) {
 		_ = a.Store.SetNote(e.ID, note)
-		a.main.Refresh()
+		if a.main != nil {
+			a.main.Refresh()
+		}
 		a.invalidate()
 	}
 	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},

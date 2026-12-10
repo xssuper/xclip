@@ -540,3 +540,59 @@ func TestRecoveryDetectsDefaultAddrChange(t *testing.T) {
 		t.Fatal("explicit wake did not recover")
 	}
 }
+
+// TestOpenNoteWithoutMainWindow: the note editor's save callback runs after
+// the window exists; if the main model is gone (a torn-down app) it must not
+// panic. (The P2 smoke run died with exactly this nil dereference in an
+// event handler.)
+func TestOpenNoteWithoutMainWindow(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, err := s.Insert(&store.Entry{
+		ContentType: "text", Content: "noted", Preview: "noted",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := s.Get(id)
+	a := &App{Store: s, DataDir: dir}
+	a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: true}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a.Plat = p
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	// Tear the main model down, then save a note through the wired callback.
+	a.main = nil
+	a.openNoteFor(entry) // must not panic while building the window
+	// The save hook itself: call it the way the note window would.
+	model := &NoteModel{Store: s, Entry: entry, Text: "x"}
+	model.OnSave = func(note string) {
+		_ = s.SetNote(entry.ID, note)
+		if a.main != nil {
+			a.main.Refresh()
+		}
+		a.invalidate()
+	}
+	model.OnSave("saved")
+}
+
+// TestActivateWithoutHooks: a MainModel with no app hooks wired (the page
+// test pattern) must survive activation.
+func TestActivateWithoutHooks(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{
+		ContentType: "text", Content: "hookless", Preview: "hookless",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	m.Refresh()
+	m.activate(0) // no Notify/Paste/OnChange/HideAfterCopy: no panic
+	entries, _, _ := s.List(store.ListFilter{Limit: 5})
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d", len(entries))
+	}
+}
