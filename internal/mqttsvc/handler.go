@@ -206,7 +206,7 @@ type Handler struct {
 	ownTopic   string
 	scope      string
 	e2e        interface {
-		OpenMqttText(payload string, nowMS int64) (string, rejector)
+		OpenMqttText(payload string, nowMS int64) (string, Rejector)
 	}
 	nowFunc      func() int64
 	lastRetained string // sha256 of the last applied retained payload
@@ -219,15 +219,16 @@ func (h *Handler) SetOwnTopic(topic string) {
 	h.mu.Unlock()
 }
 
-// rejector mirrors e2e.Reject without importing the package (uiapp wires it).
-type rejector int
+// Rejector mirrors e2e.Reject without importing the package (uiapp wires
+// it); the values match e2e's rejection kinds one for one.
+type Rejector int
 
 const (
-	rejectNone rejector = iota
-	rejectNotEncrypted
-	rejectUndecryptable
-	rejectStale
-	rejectReplayed
+	RejectNone Rejector = iota
+	RejectNotEncrypted
+	RejectUndecryptable
+	RejectStale
+	RejectReplayed
 )
 
 // HandlerConfig wires the Handler.
@@ -237,7 +238,7 @@ type HandlerConfig struct {
 	Ingest     func(text string)
 	NoticeSink func()
 	// OpenMqtt opens an E2E mqtt payload; nil means no key (plaintext only).
-	OpenMqtt func(payload string, nowMS int64) (string, rejector)
+	OpenMqtt func(payload string, nowMS int64) (string, Rejector)
 	NowFunc  func() int64
 }
 
@@ -260,10 +261,10 @@ func NewHandler(cfg HandlerConfig) *Handler {
 }
 
 type openMqttAdapter struct {
-	fn func(string, int64) (string, rejector)
+	fn func(string, int64) (string, Rejector)
 }
 
-func (a openMqttAdapter) OpenMqttText(payload string, nowMS int64) (string, rejector) {
+func (a openMqttAdapter) OpenMqttText(payload string, nowMS int64) (string, Rejector) {
 	return a.fn(payload, nowMS)
 }
 
@@ -310,7 +311,7 @@ func (h *Handler) clipboard(payload []byte, retain bool) {
 	text := string(payload)
 	if h.e2e != nil {
 		opened, rej := h.e2e.OpenMqttText(text, h.nowFunc())
-		if rej != rejectNone {
+		if rej != RejectNone {
 			return // plaintext with a key, stale, replayed or undecryptable
 		}
 		text = opened

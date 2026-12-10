@@ -137,11 +137,11 @@ func TestHandlerE2ERejections(t *testing.T) {
 	keyed := NewHandler(HandlerConfig{
 		OwnDevice: "dev-a", OwnTopic: "tiez/tiez_x",
 		Ingest: func(text string) { got = append(got, text) },
-		OpenMqtt: func(payload string, nowMS int64) (string, rejector) {
+		OpenMqtt: func(payload string, nowMS int64) (string, Rejector) {
 			if strings.HasPrefix(strings.TrimSpace(payload), "tze1:") {
-				return `{"msg":"sealed","timestamp":` + itoa64(nowMS) + `,"id":"x1"}`, rejectNone
+				return `{"msg":"sealed","timestamp":` + itoa64(nowMS) + `,"id":"x1"}`, RejectNone
 			}
-			return "", rejectNotEncrypted
+			return "", RejectNotEncrypted
 		},
 	})
 	keyed.Message("tiez/tiez_x", []byte("plaintext"), false) // rejected: not encrypted
@@ -154,11 +154,11 @@ func TestHandlerE2ERejections(t *testing.T) {
 	replay := NewHandler(HandlerConfig{
 		OwnDevice: "dev-a", OwnTopic: "tiez/tiez_x",
 		Ingest: func(text string) { got = append(got, text) },
-		OpenMqtt: func(payload string, nowMS int64) (string, rejector) {
+		OpenMqtt: func(payload string, nowMS int64) (string, Rejector) {
 			// The handler itself dedups ids via rememberID only when the
 			// payload carries one; emulate the e2e layer's id check by
 			// returning the same id twice.
-			return `{"msg":"dup","timestamp":` + itoa64(nowMS) + `,"id":"same"}`, rejectNone
+			return `{"msg":"dup","timestamp":` + itoa64(nowMS) + `,"id":"same"}`, RejectNone
 		},
 	})
 	// rememberID is the handler's own cache; wire it through Message by

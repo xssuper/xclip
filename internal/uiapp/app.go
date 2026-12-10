@@ -14,8 +14,10 @@ import (
 	"tiez/internal/clipops"
 	"tiez/internal/clipwatch"
 	"tiez/internal/i18n"
+	"tiez/internal/mqttsvc"
 	"tiez/internal/platwin"
 	"tiez/internal/store"
+	"tiez/internal/syncsvc"
 )
 
 // App wires the whole application: the store, the capture pipeline, the
@@ -51,6 +53,12 @@ type App struct {
 	OpenEntryWith func(e store.Entry) error
 	// watches follows entry files for external-editor sync-back.
 	watches map[int64]*app.DirectoryWatch
+	// Sync/MQTT: the P3 network stack (nil when unconfigured).
+	Sync  *syncsvc.Engine
+	MQTT  *mqttsvc.Client
+	mqttH *mqttsvc.Handler
+	// recovery watches the network for wake/change events.
+	recovery *RecoveryDetector
 	// seqQueue/seqPaster drive sequential paste.
 	seqQueue  *clipops.SeqQueue
 	seqPaster *clipops.SeqPaster
@@ -145,6 +153,7 @@ func (a *App) boot(opts Options) error {
 	i18n.Set(i18n.Locale(a.settings.Language))
 	a.settingsModel = NewSettingsModel(a.Store, a.settings)
 	a.settingsModel.OnSave = a.onSettingsSaved
+	a.settingsModel.SyncStatus = a.syncStatusView
 	a.settingsModel.OnAutostart = func(enabled bool) {
 		_ = app.SetAutostart(app.Autostart{ID: "name.tiez", Name: "TieZ"}, enabled)
 	}
@@ -199,6 +208,8 @@ func (a *App) boot(opts Options) error {
 	a.Watcher = clipwatch.New(a.Pipeline, a.Plat, a.onCaptured)
 	a.Watcher.SetClipboard(a.readClipboard)
 	a.Watcher.SetSequence(a.clipboardSequence)
+	// The network stack: WebDAV sync + MQTT notice/ingest + recovery.
+	a.wireNetwork()
 
 	// The main window: close hides it (the tray keeps the app alive).
 	a.invalid = &app.Invalidator{}
@@ -340,7 +351,7 @@ func (a *App) clipboardSequence() int64 { return platwin.ClipboardSequence() }
 // settings/check-update/help/quit menu.
 func (a *App) trayConfig() app.StatusItemConfig {
 	return app.StatusItemConfig{
-		Tooltip: i18n.T("tray_tooltip"),
+		Tooltip: a.trayTooltip(),
 		Icon:    trayIcon(),
 		OnClick: func(app.StatusClick) { a.toggleMain() },
 		Menu: func() []app.MenuItem {
@@ -349,6 +360,7 @@ func (a *App) trayConfig() app.StatusItemConfig {
 				{Title: i18n.T("emoji_panel"), ID: "emoji", OnSelect: func() { a.openEmojiPanel() }},
 				{Title: i18n.T("tag_manager"), ID: "tags", OnSelect: func() { a.openTagManager() }},
 				{Title: i18n.T("tray_settings"), ID: "settings", OnSelect: func() { a.openSettings() }},
+				{Title: i18n.T("sync_now"), ID: "sync_now", Disabled: a.Sync == nil, OnSelect: func() { a.syncNow() }},
 				{Title: i18n.T("tray_pause"), ID: "pause", Checked: a.paused, OnSelect: func() { a.togglePause() }},
 				{Title: i18n.T("clear_history"), ID: "clear", OnSelect: func() { a.clearFromTray() }},
 				{Separator: true},
@@ -536,6 +548,9 @@ func (a *App) onSettingsSaved() {
 	a.hotkeys = nil
 	a.registerHotkeys()
 	a.applyPipelineSettings()
+	a.settings = LoadSettings(a.Store)
+	a.main.Settings = a.settings
+	a.wireNetwork()
 	a.main.Refresh()
 	a.invalidate()
 }

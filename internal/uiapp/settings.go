@@ -358,6 +358,12 @@ type SettingsModel struct {
 	OnSave      func()     // re-register hotkeys, re-translate the UI
 	OnAutostart func(bool) // the app wires app.SetAutostart here
 
+	// e2eDraft is the E2E key input's text (the key itself is a secret).
+	e2eDraft string
+	// SyncStatus reports the sync engine's status to the settings page (the
+	// app wires App.SyncStatus); nil renders the disabled line.
+	SyncStatus func() syncStatusView
+
 	// declared snapshots the toggle values as the last paint declared them,
 	// so a click that flips one is detected exactly once (Switch writes the
 	// bound value; there is no Changed() on it).
@@ -379,6 +385,8 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 			"clickCopyOnly": settings.ClickCopyOnly, "privacy": settings.PrivacyProtection,
 			"sequential": settings.SequentialMode, "arrowKey": settings.ArrowKeySelection,
 			"captureFiles": settings.CaptureFiles, "captureRich": settings.CaptureRichText,
+			"cloudSyncEnabled": settings.CloudSyncEnabled, "mqttEnabled": settings.MqttEnabled,
+			"mqttNotification": settings.MqttNotification,
 		},
 	}
 }
@@ -483,6 +491,9 @@ func (m *SettingsModel) Page(c ui.C) {
 			ui.Text(c, i18n.T("sequential_paste_hotkey_label")+": "+m.Store.SequentialHotkey).Muted()
 			ui.Text(c, i18n.T("plain_paste_hotkey_label")+": "+m.Store.PlainPasteHotkey).Muted()
 			ui.Text(c, i18n.T("quick_paste_modifier")+": "+quickPasteModifierLabel(m.Store.QuickPasteModifier)).Muted()
+
+			// ---- P3 sync surface ----
+			m.syncGroup(c)
 
 			// ---- Data ----
 			ui.Text(c, i18n.T("data_management")).FontSize(16).Bold()
