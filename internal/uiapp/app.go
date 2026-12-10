@@ -46,6 +46,10 @@ type App struct {
 	// quitAfterBoot ends the native message loop right after boot (tests:
 	// the wiring is asserted from the App, the loop has nothing to serve).
 	quitAfterBoot bool
+	// OpenEntryWith overrides how entries open (tests inject a recorder).
+	OpenEntryWith func(e store.Entry) error
+	// watches follows entry files for external-editor sync-back.
+	watches map[int64]*app.DirectoryWatch
 }
 
 // Options configures Run.
@@ -130,6 +134,12 @@ func (a *App) boot(opts Options) error {
 	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
 	a.main.TagMenu = a.tagSubmenu
 	a.main.HideAfterCopy = a.hideMain
+	a.main.OpenEntry = func(e store.Entry) { _ = a.OpenEntry(e) }
+	a.main.RevealEntry = func(e store.Entry) { _ = a.RevealEntry(e) }
+	a.main.CopyToClipboard = func(text string) error {
+		a.Watcher.MarkOwnWrite()
+		return app.SetClipboardText(text)
+	}
 	a.main.SessionEntries = func() []*store.Entry {
 		if a.Pipeline == nil {
 			return nil

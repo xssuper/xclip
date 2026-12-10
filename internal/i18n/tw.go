@@ -931,4 +931,7 @@ var packtw = map[string]string{
 	"webdav_share_qr_hint":                        "用手機端設定頁掃碼匯入配置。\n二維碼包含密碼，請勿分享截圖。",
 	"webdav_share_qr_title":                       "掃碼匯入",
 	"win_key_not_recommended":                     "Win 組合鍵可能和系統快速鍵衝突。\n建議用 Ctrl 或 Alt。",
+	"open_file_location":                          "開啟檔案",
+	"reveal_in_folder":                            "資料夾",
+	"copy_path":                                   "複製路徑",
 }

@@ -931,4 +931,7 @@ var packen = map[string]string{
 	"webdav_share_qr_hint":                        "Scan with TieZ mobile Settings to fill WebDAV config. The QR includes the password — don’t share screenshots.",
 	"webdav_share_qr_title":                       "Scan on Mobile",
 	"win_key_not_recommended":                     "Win key combinations can clash with system shortcuts.\nUse Ctrl or Alt instead.",
+	"open_file_location":                          "Open file",
+	"reveal_in_folder":                            "Show in folder",
+	"copy_path":                                   "Copy path",
 }

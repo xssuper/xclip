@@ -1,0 +1,107 @@
+package uiapp
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/vivaui/viva/app"
+
+	"tiez/internal/store"
+)
+
+// TextPreviewMaxBytes is the preview cap (TieZ shows the first 100 KB).
+const TextPreviewMaxBytes = 100 * 1024
+
+// ReadTextFilePreview reads a text file for the detail pane: the first
+// TextPreviewMaxBytes bytes when larger (truncated=true), an error when the
+// file is missing or not valid UTF-8. Ported from TieZ's
+// read_text_file_preview.
+func ReadTextFilePreview(path string) (string, bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false, err
+	}
+	truncated := false
+	if len(data) > TextPreviewMaxBytes {
+		data = data[:TextPreviewMaxBytes]
+		truncated = true
+	}
+	if !utf8.Valid(data) {
+		return "", false, errNotUTF8
+	}
+	return string(data), truncated, nil
+}
+
+var errNotUTF8 = &previewError{"not valid UTF-8"}
+
+type previewError struct{ msg string }
+
+func (e *previewError) Error() string { return e.msg }
+
+// OpenEntry opens an entry with its default application: files and videos go
+// to the OS, images to the viewer, text/code/url entries have no file to open
+// (the detail pane shows them).
+func (a *App) OpenEntry(e store.Entry) error {
+	switch e.ContentType {
+	case "file", "video", "image":
+	default:
+		return nil // text/code/url/rich_text have no file to open
+	}
+	if a.OpenEntryWith != nil {
+		return a.OpenEntryWith(e)
+	}
+	return openEntryDefault(e)
+}
+
+func openEntryDefault(e store.Entry) error {
+	switch e.ContentType {
+	case "file", "video", "image":
+		path := strings.SplitN(e.Content, "\n", 2)[0]
+		if path == "" {
+			return nil
+		}
+		return app.OpenPath(path)
+	default:
+		return nil
+	}
+}
+
+// RevealEntry shows an entry's file in its folder.
+func (a *App) RevealEntry(e store.Entry) error {
+	if e.ContentType != "file" && e.ContentType != "video" && e.ContentType != "image" {
+		return nil
+	}
+	path := strings.SplitN(e.Content, "\n", 2)[0]
+	if path == "" {
+		return nil
+	}
+	return app.RevealPath(path)
+}
+
+// WatchEntryFile follows an entry's file for external-editor sync-back: when
+// the file changes on disk (an editor saved it), wake fires so the list and
+// detail refresh. TieZ's content_handler watches the same way (#117).
+func (a *App) WatchEntryFile(id int64, path string, wake func()) {
+	if a.watches == nil {
+		a.watches = map[int64]*app.DirectoryWatch{}
+	}
+	if old, ok := a.watches[id]; ok {
+		old.Close()
+	}
+	dir := filepath.Dir(path)
+	w, err := app.WatchDirectory(dir, wake)
+	if err != nil {
+		return
+	}
+	a.watches[id] = w
+}
+
+// UnwatchEntryFile stops following an entry's file.
+func (a *App) UnwatchEntryFile(id int64) {
+	if w, ok := a.watches[id]; ok {
+		w.Close()
+		delete(a.watches, id)
+	}
+}

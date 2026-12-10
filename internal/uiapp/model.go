@@ -67,6 +67,12 @@ type MainModel struct {
 	// tag manager. Nil hides the submenu.
 	TagMenu func(menu *ui.MenuItems, e store.Entry)
 
+	// OpenEntry, RevealEntry and CopyToClipboard are the file-entry actions;
+	// the app wires them. Nil hides the menu items.
+	OpenEntry       func(e store.Entry)
+	RevealEntry     func(e store.Entry)
+	CopyToClipboard func(text string) error
+
 	// HideAfterCopy hides the main window after an activation copy, so the
 	// simulated Ctrl+V reaches the user's app instead of TieZ (TieZ's
 	// copy-and-close flow). The app wires it to the window's Hide.

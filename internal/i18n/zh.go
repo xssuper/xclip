@@ -931,4 +931,7 @@ var packzh = map[string]string{
 	"webdav_share_qr_hint":                        "用手机端设置页扫码导入配置。\n二维码包含密码，请勿分享截图。",
 	"webdav_share_qr_title":                       "扫码导入",
 	"win_key_not_recommended":                     "Win 组合键可能和系统快捷键冲突。\n建议用 Ctrl 或 Alt。",
+	"open_file_location":                          "打开文件",
+	"reveal_in_folder":                            "所在文件夹",
+	"copy_path":                                   "复制路径",
 }

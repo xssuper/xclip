@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/vivaui/viva/ui"
 
@@ -133,6 +134,17 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 				m.TagMenu(sub, e)
 			})
 		}
+		if isFileEntry(e) {
+			if menu.Item(i18nT("open_file_location")).Clicked() && m.OpenEntry != nil {
+				m.OpenEntry(e)
+			}
+			if menu.Item(i18nT("reveal_in_folder")).Clicked() && m.RevealEntry != nil {
+				m.RevealEntry(e)
+			}
+			if menu.Item(i18nT("copy_path")).Clicked() {
+				copyEntryPath(m, e)
+			}
+		}
 		if menu.Item(i18nT("edit_note")).Clicked() {
 			m.OpenNote(e)
 		}
@@ -203,3 +215,19 @@ func i18nT(key string) string { return i18n.T(key) }
 func itoa(n int) string { return strconv.Itoa(n) }
 
 func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }
+
+// isFileEntry reports whether an entry's content is a path (file ops apply).
+func isFileEntry(e store.Entry) bool {
+	switch e.ContentType {
+	case "file", "video", "image":
+		return e.Content != "" && !strings.HasPrefix(e.Content, "data:")
+	}
+	return false
+}
+
+func copyEntryPath(m *MainModel, e store.Entry) {
+	path := strings.SplitN(e.Content, "\n", 2)[0]
+	if m.CopyToClipboard != nil {
+		_ = m.CopyToClipboard(path)
+	}
+}
