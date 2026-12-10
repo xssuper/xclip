@@ -189,6 +189,13 @@ func NormalizeItem(item Item) Item {
 	if item.DeletedAt > 0 {
 		return item
 	}
+	// Rich HTML inlines its local image sources as data URLs, so a peer
+	// without the local files still renders (TieZ's
+	// rewrite_rich_html_resources_for_sync).
+	if item.ContentType == "rich_text" && item.HTMLContent != nil {
+		rewritten := RewriteRichHTMLResources(*item.HTMLContent)
+		item.HTMLContent = &rewritten
+	}
 	// Images stay paths until uploaded; a missing or oversized file drops the
 	// item (TieZ logs and skips). File/video entries carry paths by design and
 	// are not size-checked.
@@ -425,4 +432,166 @@ func ValidateSyncItems(items []Item) []Item {
 		}
 	}
 	return out
+}
+
+// ---- rich HTML resource rewrite (TieZ cloud_sync.rs 621-810) ----
+
+const (
+	richImageFallbackPrefix = "<!--TIEZ_RICH_IMAGE:"
+	richImageFallbackSuffix = "-->"
+	maxInlineImageBytes     = 8 * 1024 * 1024
+)
+
+// RewriteRichHTMLResources inlines every local image reference in rich HTML:
+// the <img src="..."> attributes and the TIEZ_RICH_IMAGE fallback comment.
+func RewriteRichHTMLResources(html string) string {
+	html = rewriteRichFallbackPayload(html)
+	return rewriteImgSrcs(html)
+}
+
+func rewriteRichFallbackPayload(html string) string {
+	start := strings.LastIndex(html, richImageFallbackPrefix)
+	if start < 0 {
+		return html
+	}
+	markerStart := start + len(richImageFallbackPrefix)
+	endRel := strings.Index(html[markerStart:], richImageFallbackSuffix)
+	if endRel < 0 {
+		return html
+	}
+	markerEnd := markerStart + endRel
+	payload := strings.TrimSpace(html[markerStart:markerEnd])
+	if payload == "" || strings.HasPrefix(payload, "data:image/") ||
+		strings.HasPrefix(payload, "http://asset.localhost/") ||
+		strings.HasPrefix(payload, "https://asset.localhost/") {
+		return html
+	}
+	dataURL := ToDataURLFromPath(payload, maxInlineImageBytes)
+	if dataURL == "" {
+		return html
+	}
+	return html[:markerStart] + dataURL + html[markerEnd:]
+}
+
+// imgSrcRE-ish: <img ... src="..." ...> with any quoting.
+func rewriteImgSrcs(html string) string {
+	var out strings.Builder
+	i := 0
+	for {
+		lt := strings.Index(html[i:], "<img")
+		if lt < 0 {
+			out.WriteString(html[i:])
+			return out.String()
+		}
+		lt += i
+		out.WriteString(html[i:lt])
+		gt := strings.Index(html[lt:], ">")
+		if gt < 0 {
+			out.WriteString(html[lt:])
+			return out.String()
+		}
+		gt += lt
+		tag := html[lt : gt+1]
+		out.WriteString(rewriteImgSrc(tag))
+		i = gt + 1
+	}
+}
+
+func rewriteImgSrc(tag string) string {
+	for _, q := range []string{`\"`, "'"} {
+		_ = q
+	}
+	srcIdx := strings.Index(strings.ToLower(tag), "src=")
+	if srcIdx < 0 {
+		return tag
+	}
+	rest := tag[srcIdx+4:]
+	quote := byte('"')
+	if len(rest) > 0 && (rest[0] == '"' || rest[0] == '\'') {
+		quote = rest[0]
+		rest = rest[1:]
+	}
+	end := strings.IndexByte(rest, quote)
+	if end < 0 {
+		return tag
+	}
+	src := rest[:end]
+	dataURL := richHTMLResourcePathToDataURL(src)
+	if dataURL == "" {
+		return tag
+	}
+	return tag[:srcIdx+4] + string(quote) + dataURL + tag[srcIdx+4+end:]
+}
+
+// richHTMLResourcePathToDataURL converts one absolute local path (with the
+// file:// and percent-encoding forms the web layer emits) to a data URL.
+func richHTMLResourcePathToDataURL(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	for _, prefix := range []string{"data:", "http://", "https://", "//", "asset:", "tauri:", "blob:"} {
+		if strings.HasPrefix(value, prefix) {
+			return ""
+		}
+	}
+	pathRaw := strings.TrimPrefix(value, "file://")
+	// /C:/... → C:/...
+	if strings.HasPrefix(pathRaw, "/") && len(pathRaw) > 2 && pathRaw[2] == ':' {
+		pathRaw = pathRaw[1:]
+	}
+	// Strip query/fragment, percent-decode best effort.
+	if q := strings.IndexAny(pathRaw, "?#"); q >= 0 {
+		pathRaw = pathRaw[:q]
+	}
+	pathRaw = percentDecode(pathRaw)
+	if pathRaw == "" {
+		return ""
+	}
+	isAbsolute := strings.HasPrefix(pathRaw, "/") ||
+		(len(pathRaw) >= 3 && pathRaw[1] == ':' && (pathRaw[2] == '\\' || pathRaw[2] == '/'))
+	if !isAbsolute {
+		return ""
+	}
+	return ToDataURLFromPath(pathRaw, maxInlineImageBytes)
+}
+
+func percentDecode(s string) string {
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := hexVal(s[i+1])
+			lo, ok2 := hexVal(s[i+2])
+			if ok1 && ok2 {
+				out.WriteByte(byte(hi<<4 | lo))
+				i += 2
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
+}
+
+func hexVal(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
+}
+
+// ToDataURLFromPath reads a file into a data URL, honouring the byte ceiling
+// (TieZ's to_data_url_from_path_limited; the mime comes from the magic bytes).
+func ToDataURLFromPath(path string, maxBytes int) string {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 || len(data) > maxBytes {
+		return ""
+	}
+	mime := imageMime(data)
+	return "data:image/" + mime + ";base64," + encodeBase64(data)
 }

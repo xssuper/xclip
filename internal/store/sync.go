@@ -112,6 +112,14 @@ func (s *Store) entryHash(id int64) (string, int64, error) {
 	return ct, hash, nil
 }
 
+// PurgeTombstone drops the (type, hash) tombstone once a live item with the
+// same key arrived at or after its deletion time (the deletion is history).
+func (s *Store) PurgeTombstone(contentType string, hash, at int64) error {
+	_, err := s.db.Exec(`DELETE FROM cloud_sync_tombstones
+		WHERE content_type=? AND content_hash=? AND deleted_at <= ?`, contentType, hash, at)
+	return err
+}
+
 // tombstonePurge deletes tombstones older than the cutoff (peers have all
 // seen them); TieZ purges on snapshot push.
 func (s *Store) tombstonePurge(before int64) (int64, error) {

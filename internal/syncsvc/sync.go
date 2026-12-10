@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ type Config struct {
 	BasePath string
 	E2E      *e2e.Keys
 	Store    *store.Store
+	DataDir  string      // image blobs hydrate into <DataDir>/attachments
 	Secrets  SettingsKey // settings table (cloud_sync_* state keys)
 	Notifier func()      // announce after a successful head upload (MQTT)
 	NowFunc  func() int64
@@ -278,6 +280,18 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 				d.SnapshotOpSeq = localSeq
 			}
 		}
+		// Settings travel with the snapshot (TieZ uploads them right after).
+		sentSettings, err := e.pushSettingsSnapshot(now)
+		if err != nil {
+			return st, err
+		}
+		uploaded += sentSettings
+		if d := headDevice(head, e.cfg.DeviceID); d != nil {
+			if now > d.SettingsUpdatedAt {
+				d.SettingsUpdatedAt = now
+			}
+		}
+		headDirty = true
 		_ = e.setSetting("cloud_sync_webdav_last_snapshot_push_at", fmt.Sprintf("%d", now))
 		_ = e.setSetting("cloud_sync_e2e_fingerprint", e.fingerprint())
 		// The snapshot carries everything: the index becomes exactly it.
@@ -365,6 +379,14 @@ func (e *Engine) rebuildHead() *webdav.SyncHead {
 			LatestOpSeq:       snap.LatestOpSeq,
 			SnapshotUpdatedAt: snap.UpdatedAt,
 			SnapshotOpSeq:     snap.LatestOpSeq,
+		}
+		// A device's settings snapshot counts as its settings head.
+		if _, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {
+			head.Devices[device].SettingsUpdatedAt = snap.UpdatedAt
+		}
+		// A device's settings snapshot counts as its settings head.
+		if _, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {
+			head.Devices[device].SettingsUpdatedAt = snap.UpdatedAt
 		}
 	}
 	return head
@@ -582,7 +604,18 @@ func (e *Engine) hydrateItemBlobs(item *Item) error {
 		if !ok {
 			return fmt.Errorf("blob unreadable with this key: %s", rel)
 		}
-		item.Content = string(opened)
+		if item.ContentType == "image" {
+			// Save as an attachment file and reference the path (TieZ's
+			// save_image_to_file): the list renders images by path.
+			path, err := store.WriteAttachment(filepath.Join(e.cfg.DataDir, "attachments"), opened, imageMime(opened))
+			if err != nil {
+				item.Content = string(opened) // fallback: the data URL itself
+			} else {
+				item.Content = path
+			}
+		} else {
+			item.Content = string(opened)
+		}
 	}
 	if item.HTMLBlobHash != "" {
 		rel := BlobRelPath(webdav.BlobsPath, BlobKindHTML, item.HTMLBlobHash)
@@ -1040,22 +1073,144 @@ type SettingsSnapshot struct {
 	KeyUpdatedAt map[string]int64  `json:"key_updated_at,omitempty"`
 }
 
-// applySettingsSnapshot merges a peer's eligible settings into the local
-// store, keeping a value only where the peer's change is newer (Task 5
-// refines the mtime rule; the stub applies everything eligible).
+// settingMtime is one key's (value fingerprint, changed-at) pair — the JSON
+// shape of TieZ's SettingMtimes (a tuple map).
+type settingMtime struct {
+	Fingerprint string
+	ChangedAt   int64
+}
+
+func (m settingMtime) MarshalJSON() ([]byte, error) {
+	return json.Marshal([2]any{m.Fingerprint, m.ChangedAt})
+}
+
+func (m *settingMtime) UnmarshalJSON(data []byte) error {
+	var pair [2]json.RawMessage
+	if err := json.Unmarshal(data, &pair); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(pair[0], &m.Fingerprint); err != nil {
+		return err
+	}
+	var at int64
+	if err := json.Unmarshal(pair[1], &at); err != nil {
+		return err
+	}
+	m.ChangedAt = at
+	return nil
+}
+
+// pushSettingsSnapshot uploads this device's eligible settings (with the
+// per-key change times) and reports how many keys went.
+func (e *Engine) pushSettingsSnapshot(now int64) (int, error) {
+	local := e.collectSyncableSettings()
+	mtimes := e.refreshSettingMtimes(now)
+	snap := SettingsSnapshot{
+		DeviceID: e.cfg.DeviceID, UpdatedAt: now,
+		Settings: local, KeyUpdatedAt: map[string]int64{},
+	}
+	for key := range local {
+		if mt, ok := mtimes[key]; ok {
+			snap.KeyUpdatedAt[key] = mt.ChangedAt
+		}
+	}
+	body, err := json.Marshal(snap)
+	if err != nil {
+		return 0, err
+	}
+	if err := e.putJSON(webdav.SettingsPathFor(e.cfg.DeviceID), body, e2e.KindSettings); err != nil {
+		return 0, err
+	}
+	return len(local), nil
+}
+
+func (e *Engine) collectSyncableSettings() map[string]string {
+	all, err := e.cfg.Store.SettingsAll()
+	if err != nil {
+		return map[string]string{}
+	}
+	out := map[string]string{}
+	for key, value := range all {
+		if settingSyncEligible(key) {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// refreshSettingMtimes stamps settings whose value changed since the last
+// look. The first run has no history: existing values count as old (0), so a
+// timed change from a peer wins over them.
+func (e *Engine) refreshSettingMtimes(now int64) map[string]settingMtime {
+	mtimes := e.loadSettingMtimes()
+	firstRun := e.getSetting("cloud_sync_settings_mtimes") == ""
+	dirty := firstRun
+	for key, value := range e.collectSyncableSettings() {
+		fp := settingFingerprint(value)
+		if mt, ok := mtimes[key]; ok && mt.Fingerprint == fp {
+			continue
+		}
+		changedAt := int64(0)
+		if !firstRun {
+			changedAt = now
+		}
+		mtimes[key] = settingMtime{Fingerprint: fp, ChangedAt: changedAt}
+		dirty = true
+	}
+	if dirty {
+		if data, err := json.Marshal(mtimes); err == nil {
+			_ = e.setSetting("cloud_sync_settings_mtimes", string(data))
+		}
+	}
+	return mtimes
+}
+
+func (e *Engine) loadSettingMtimes() map[string]settingMtime {
+	raw := e.getSetting("cloud_sync_settings_mtimes")
+	out := map[string]settingMtime{}
+	if raw == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func settingFingerprint(value string) string { return sha256Hex([]byte(value))[:16] }
+
+// applySettingsSnapshot merges a peer's eligible settings, taking a value
+// only where the peer's change is newer than this device's (a local change
+// not uploaded yet is stamped by the refresh first). The adopted times are
+// kept so the values do not count as local changes at the next refresh.
 func (e *Engine) applySettingsSnapshot(snap SettingsSnapshot) int {
+	mtimes := e.loadSettingMtimes()
+	changedAt := func(key string) int64 {
+		if ts, ok := snap.KeyUpdatedAt[key]; ok {
+			return ts
+		}
+		return snap.UpdatedAt // old clients: their upload time stands in
+	}
 	changed := 0
 	for key, value := range snap.Settings {
 		if !settingSyncEligible(key) {
 			continue
 		}
-		old, ok, err := e.cfg.Store.SettingGet(key)
-		if err == nil && ok && old == value {
+		if changedAt(key) <= mtimes[key].ChangedAt {
 			continue
 		}
-		if err := e.cfg.Store.SettingSet(key, value); err == nil {
-			changed++
+		old, ok, err := e.cfg.Store.SettingGet(key)
+		if err == nil && ok && old == value {
+			// Same value: adopt the time without writing.
+			mtimes[key] = settingMtime{Fingerprint: settingFingerprint(value), ChangedAt: changedAt(key)}
+			continue
 		}
+		if err := e.cfg.Store.SettingSet(key, value); err != nil {
+			continue
+		}
+		mtimes[key] = settingMtime{Fingerprint: settingFingerprint(value), ChangedAt: changedAt(key)}
+		changed++
+	}
+	if data, err := json.Marshal(mtimes); err == nil {
+		_ = e.setSetting("cloud_sync_settings_mtimes", string(data))
 	}
 	return changed
 }
@@ -1176,15 +1331,7 @@ func (e *Engine) tombstoneDeletedAt(contentType string, hash int64) int64 {
 }
 
 func (e *Engine) purgeTombstone(contentType string, hash, at int64) {
-	rows, err := e.cfg.Store.TombstonesSince(0)
-	if err != nil {
-		return
-	}
-	for _, t := range rows {
-		if t.ContentType == contentType && t.ContentHash == hash && t.DeletedAt <= at {
-			_ = e.cfg.Store.RecordTombstone(contentType, hash, 0) // best effort; the engine's own purge is Task 5
-		}
-	}
+	_ = e.cfg.Store.PurgeTombstone(contentType, hash, at)
 }
 
 func max64(a, b int64) int64 {

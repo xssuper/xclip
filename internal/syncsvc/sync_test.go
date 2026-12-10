@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"tiez/internal/e2e"
 	"tiez/internal/store"
 	"tiez/internal/webdav"
 )
@@ -77,14 +80,24 @@ func testEngine(t *testing.T, f *fakeDAV, deviceID string) (*Engine, *store.Stor
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	now := int64(1_700_000_000_000)
+	clock := &testClock{now: 1_700_000_000_000}
 	e := NewEngine(Config{
 		DeviceID: deviceID, Enabled: true,
 		URL: f.srv.URL, BasePath: "tiez-sync",
-		Store: s, Secrets: s,
-		NowFunc: func() int64 { return now },
+		Store: s, Secrets: s, DataDir: t.TempDir(),
+		NowFunc: clock.Now,
 	})
 	return e, s
+}
+
+// testClock is a monotonic fake clock: every Now() advances by a millisecond,
+// so successive cycles read as distinct instants (the wire format is
+// millisecond-resolution and the rules compare timestamps).
+type testClock struct{ now int64 }
+
+func (c *testClock) Now() int64 {
+	c.now++
+	return c.now
 }
 
 func seedSynced(t *testing.T, s *store.Store, content string, ts int64) store.Entry {
@@ -375,4 +388,299 @@ func keys(m map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestSettingsSnapshotRoundTrip(t *testing.T) {
+	f := newFakeDAV(t)
+	ea, sa := testEngine(t, f, "dev-a")
+	// dev-a changes an eligible setting and syncs (the snapshot carries it).
+	if err := sa.SettingSet("app.language", "en"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ea.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	// The settings file exists for dev-a.
+	data, ok := f.files["tiez-sync/settings/dev-a.json"]
+	if !ok {
+		t.Fatalf("settings snapshot missing; files: %v", keys(f.files))
+	}
+	var snap SettingsSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.DeviceID != "dev-a" || snap.Settings["app.language"] != "en" {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	// First run: every existing value is stamped 0 (TieZ's first_run rule —
+	// a peer's timed change then wins over them).
+	ts, ok := snap.KeyUpdatedAt["app.language"]
+	if !ok {
+		t.Fatal("key_updated_at missing")
+	}
+	if ts != 0 {
+		t.Fatalf("first-run stamp = %d, want 0", ts)
+	}
+	// dev-b's first pull: the zero stamp applies nothing (TieZ's first-run
+	// rule) — but the head records dev-a's settings head.
+	eb, sb := testEngine(t, f, "dev-b")
+	if _, err := eb.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	headData := f.files["tiez-sync/head.json"]
+	var head webdav.SyncHead
+	_ = json.Unmarshal(headData, &head)
+	if head.Devices["dev-a"] == nil || head.Devices["dev-a"].SettingsUpdatedAt == 0 {
+		t.Fatalf("head settings_updated_at missing: %s", headData)
+	}
+	// dev-a changes the setting AGAIN and forces a snapshot (settings travel
+	// with snapshots): the change is stamped at its clock, and dev-b's next
+	// pull applies it.
+	if err := sa.SettingSet("app.language", "fr"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ea.SyncOnce(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eb.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	v, ok, _ := sb.SettingGet("app.language")
+	if !ok || v != "fr" {
+		t.Fatalf("dev-b language = %q, %v", v, ok)
+	}
+	// A local change newer than the peer's wins: dev-b sets zh and syncs
+	// (stamping its change), then dev-a syncs — dev-a must NOT revert.
+	if err := sb.SettingSet("app.language", "zh"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eb.SyncOnce(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ea.SyncOnce(true); err != nil {
+		t.Fatal(err)
+	}
+	vA, _, _ := sa.SettingGet("app.language")
+	if vA != "zh" {
+		t.Fatalf("dev-a reverted to %q; the newer local change should win", vA)
+	}
+}
+
+func TestSettingsEligibleKeys(t *testing.T) {
+	// Per-device state and secrets never travel; behaviour keys do.
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-a")
+	for key, value := range map[string]string{
+		"app.language":          "en",
+		"cloud_sync_webdav_url": "https://x/",
+		"mqtt_client_id":        "tiez_abc",
+		"e2e_key":               "AAECAwQF",
+		"app.hotkey":            "Alt+G",
+		"cloud_sync_cursor":     "123",
+	} {
+		if err := s.SettingSet(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	data := f.files["tiez-sync/settings/dev-a.json"]
+	var snap SettingsSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.Settings["cloud_sync_webdav_url"]; ok {
+		t.Fatal("per-device url synced")
+	}
+	if _, ok := snap.Settings["mqtt_client_id"]; ok {
+		t.Fatal("client id synced")
+	}
+	if _, ok := snap.Settings["e2e_key"]; ok {
+		t.Fatal("key synced")
+	}
+	if _, ok := snap.Settings["cloud_sync_cursor"]; ok {
+		t.Fatal("cursor synced")
+	}
+	if snap.Settings["app.language"] != "en" || snap.Settings["app.hotkey"] != "Alt+G" {
+		t.Fatalf("behaviour keys missing: %+v", snap.Settings)
+	}
+}
+
+func TestE2ESealedFilesSkipPlaintext(t *testing.T) {
+	f := newFakeDAV(t)
+	keysA, _ := e2e.Parse("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+	ea, sa := testEngine(t, f, "dev-a")
+	ea.cfg.E2E = keysA
+	seedSynced(t, sa, "sealed world", 1000)
+	if _, err := ea.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	// Every uploaded file except head.json is a TZE1 box.
+	for name, data := range f.files {
+		if name == "tiez-sync/head.json" {
+			continue
+		}
+		if !strings.HasPrefix(string(data), "TZE1") {
+			t.Fatalf("%s is plaintext with a key set: %q", name, truncate(string(data), 40))
+		}
+	}
+	// dev-b without the key skips everything (counts skips, lands nothing).
+	eb, sb := testEngine(t, f, "dev-b")
+	st, err := eb.SyncOnce(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Received != 0 {
+		t.Fatalf("keyless peer received %d", st.Received)
+	}
+	if st.Skipped == 0 {
+		t.Fatal("keyless peer recorded no skips")
+	}
+	entries, _, _ := sb.List(store.ListFilter{Limit: 10})
+	if len(entries) != 0 {
+		t.Fatalf("keyless peer stored %+v", entries)
+	}
+}
+
+func TestE2ERoundTripSameKey(t *testing.T) {
+	f := newFakeDAV(t)
+	keysA, _ := e2e.Parse("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+	keysB, _ := e2e.Parse("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+	ea, sa := testEngine(t, f, "dev-a")
+	ea.cfg.E2E = keysA
+	seedSynced(t, sa, "shared secret", 1000)
+	if _, err := ea.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	eb, sb := testEngine(t, f, "dev-b")
+	eb.cfg.E2E = keysB
+	st, err := eb.SyncOnce(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Received != 1 {
+		t.Fatalf("received = %d, want 1", st.Received)
+	}
+	entries, _, _ := sb.List(store.ListFilter{Limit: 10})
+	if len(entries) != 1 || entries[0].Content != "shared secret" {
+		t.Fatalf("entries = %+v", entries)
+	}
+}
+
+func TestBlobUploadForImages(t *testing.T) {
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-a")
+	// A real image file on disk.
+	dir := t.TempDir()
+	img := filepath.Join(dir, "shot.png")
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	if err := os.WriteFile(img, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry := seedEntry(t, s, &store.Entry{
+		ContentType: "image", Content: img, Preview: "[Image Content]",
+		SourceApp: "snip", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	items := EntriesToItems([]store.Entry{entry}, ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true})
+	if len(items) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	skipped, err := e.pushBlobs(&items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 0 {
+		t.Fatalf("skipped = %v", skipped)
+	}
+	if items[0].ContentBlobHash == "" {
+		t.Fatal("image item lost its blob hash")
+	}
+	if items[0].Content != "" {
+		t.Fatal("image content should move to the blob")
+	}
+	// The blob file exists under blobs/<prefix>/image_<hash>.blob.
+	var found bool
+	for name := range f.files {
+		if strings.HasPrefix(name, "tiez-sync/blobs/") && strings.Contains(name, "image_") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("blob file missing: %v", keys(f.files))
+	}
+	// Long text becomes a content blob too.
+	long := strings.Repeat("y", BlobThresholdContent+10)
+	longItems := []Item{{ContentType: "text", Content: long, Timestamp: 2, Preview: "long"}}
+	if _, err := e.pushBlobs(&longItems); err != nil {
+		t.Fatal(err)
+	}
+	if longItems[0].ContentBlobHash == "" || longItems[0].Content != "" {
+		t.Fatalf("long text blob: %+v", longItems[0])
+	}
+}
+
+func TestImageHydrationWritesAttachment(t *testing.T) {
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-a")
+	dir := t.TempDir()
+	img := filepath.Join(dir, "shot.png")
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	if err := os.WriteFile(img, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry := seedEntry(t, s, &store.Entry{
+		ContentType: "image", Content: img, Preview: "[Image Content]",
+		SourceApp: "snip", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	e.cfg.DataDir = dir
+	items := EntriesToItems([]store.Entry{entry}, ContentPrefs{Image: true, Text: true, FilePath: true, Emoji: true})
+	if _, err := e.pushBlobs(&items); err != nil {
+		t.Fatal(err)
+	}
+	// Hydrate into a fresh item (as a peer would).
+	peer := items[0]
+	if err := e.hydrateItemBlobs(&peer); err != nil {
+		t.Fatal(err)
+	}
+	if peer.ContentType != "image" {
+		t.Fatal("hydration lost the type")
+	}
+	if _, err := os.Stat(peer.Content); err != nil {
+		t.Fatalf("hydrated image not a file: %q (%v)", peer.Content, err)
+	}
+}
+
+func TestRichHTMLResourcesRewritten(t *testing.T) {
+	dir := t.TempDir()
+	img := filepath.Join(dir, "pic.png")
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	if err := os.WriteFile(img, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	html := `<p>hi</p><img src="` + filepath.ToSlash(img) + `" alt="x"><!--TIEZ_RICH_IMAGE:` + filepath.ToSlash(img) + `-->`
+	out := RewriteRichHTMLResources(html)
+	if !strings.Contains(out, "data:image/png;base64,") {
+		t.Fatalf("local paths not inlined: %s", out)
+	}
+	if strings.Contains(out, filepath.ToSlash(img)) {
+		t.Fatalf("a local path survived: %s", out)
+	}
+	// Remote and data sources survive untouched.
+	remote := `<img src="https://x/y.png">`
+	if RewriteRichHTMLResources(remote) != remote {
+		t.Fatal("remote src rewritten")
+	}
+	// The fallback comment with a data payload is left alone.
+	fallback := `<!--TIEZ_RICH_IMAGE:data:image/png;base64,AA-->`
+	if RewriteRichHTMLResources(fallback) != fallback {
+		t.Fatal("data fallback rewritten")
+	}
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
 }
