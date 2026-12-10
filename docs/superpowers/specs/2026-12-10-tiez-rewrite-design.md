@@ -1,0 +1,111 @@
+# TieZ × Viva 重写设计（2026-12-10）
+
+## 意图
+
+把 tiez-clipboard（Tauri 2 + React + Rust，~9 万行）用 Viva（Go-first GPU 原生桌面框架，无 WebView）整体重写：
+**功能不打折**，换掉整个技术栈。用户已确认：全功能、Windows 优先、先设计文档再分阶段实现。
+
+## 为什么
+
+- Viva 无 WebView/无捆绑运行时：小二进制、低空闲占用、直接原生平台能力——对剪贴板工具这类常驻后台应用正中靶心。
+- TieZ 的痛点（PROJECT_REVIEW.md）：God 文件（cloud_sync.rs 4997 行）、Windows 剪贴板监听近乎失效、MQTT 每消息起线程、同步 stop/restart 语义弱、版本源分裂——Go 重写全部顺手修掉。
+- 本机就是 Win11 + D3D11，Viva 可立即构建运行验证（已验证：go1.27.5 + viva v0.6.12 + spike.exe 8.4MB，headless 测试通过）。
+
+## 目标 / 非目标
+
+**目标**：TieZ 全部用户可见功能在 Windows 上等价或更好；单一 Go 代码库；无 npm/node/Rust 工具链。
+**非目标**：本轮不做 macOS 打磨（Viva darwin 后端存在，代码平台无关，留待 Windows 稳定后）；不做 Linux（X11 后端存在但优先级最低）；不做 Web 部署。
+**反目标**：不为「将来可能移动化」牺牲桌面的原生集成。
+
+## 已验证的平台能力映射（TieZ 功能 → Viva/Go）
+
+| TieZ 能力 | TieZ 现状 | Viva/Go 方案 | 状态 |
+|---|---|---|---|
+| 窗口/面板/托盘弹窗 | Tauri window | `WindowPanel`（失焦自动关）+ `StatusItemConfig.Menu`（NSMenu/Win32 popup）+ `WindowNotification` | ✅ 内置 |
+| 托盘图标+菜单 | tauri tray-icon | `Application.AddStatusItem`（Win32 通知区 + dbusmenu） | ✅ 内置 |
+| 剪贴板监听 | AddClipboardFormatListener(Rust) | `app.OnClipboardChange`（Windows 已接 AddClipboardFormatListener） | ✅ 内置 |
+| 读/写剪贴板 文本/HTML/图片/文件 | arboard+windows_api | `ClipboardText/Files/ImagePNG`、`SetClipboardText/HTML/Image/Files`、`SetSensitiveClipboardText`、file promise | ✅ 内置（**读 HTML 缺公开 API**，需给 Viva 提 PR 或 cgo 补 CF_HTML 读取） |
+| 全局快捷键 | tauri hotkey | `RegisterGlobalShortcut`（Win/mac/X11 同步后端） | ✅ 内置 |
+| 通知 | tauri notification | `SendNotification` | ✅ 内置 |
+| 开机自启 | macos login item / win 注册表 | `SetAutostart/AutostartEnabled` | ✅ 内置 |
+| 密钥串（AI key、WebDAV 密码） | Rust keychain | `StoreSecret/LoadSecret`（Keychain/Credential Manager/Secret Service） | ✅ 内置 |
+| 防休眠（传输中） | iowatcher | `PreventSleep(reason)` | ✅ 内置 |
+| 文件拖入/拖出 | tauri drag-drop | `Config.OnFileDrop`、`StartFileDrag` | ✅ 内置 |
+| 文件图标/缩略图 | tauri | `FileIcon(path, px)`（Windows shell icon） | ✅ 内置 |
+| 目录监听（图床/数据目录） | notify crate | `WatchDirectory/WatchTree` | ✅ 内置 |
+| 系统声音 | bundlesound | `PlaySystemSound` + 自带 PCM 播放（audio 包，AudioUnit/WASAPI/ALSA） | ✅ 内置 |
+| 无边框/自定义标题栏/透明/毛玻璃 | tauri | `WindowFrameless/WindowCustomTitlebar/Transparent/WindowBackdrop`（Mica/Acrylic） | ✅ 内置 |
+| 窗口置顶/隐藏/置前 | tauri | `SetAlwaysOnTop/Hide/Show/RequestAttention` | ✅ 内置 |
+| 多窗口（贴纸窗、紧凑预览窗、详情窗） | tauri 多 window | `app.RunApplication` + `ui.OpenWindow`，每窗独立 paint/focus | ✅ 内置 |
+| 无障碍 | webview 自带 | 原生 NSAccessibility/UIA/AT-SPI 镜像树 | ✅ 超出 |
+| 主题（8 套 CSS 主题） | React CSS | `gfx.Theme` token + `PageConfig.Theme` 每页注入；主题=数据（Go struct），不需要 CSS | ✅ 内置 |
+| 长列表虚拟化 | react-virtuoso | `ui.List`（只声明可见行，1000 行虚拟化） | ✅ 内置 |
+| SQLite 存储 | rusqlite | `modernc.org/sqlite`（纯 Go，无 cgo） | 选型已定 |
+| WebDAV 同步 | reqwest 手写 | `studio-b12/gowebdav` | 选型已定 |
+| MQTT | rumqttc | `eclipse/paho.mqtt.golang` | 选型已定 |
+| AI 调用（OpenAI 兼容） | reqwest | `net/http` + SSE 流式 | 直接写 |
+| E2E 加密 | aes-gcm Rust | `crypto/aes` + `crypto/cipher` GCM（标准库） | 直接写 |
+| 边缘停靠 | Rust window_manager | `Config.OnFrameChange` + 内部 `MoveTo`（Windows `SetWindowPos` 已实现于 nativeWindow）+ 定时器动画 | ✅ 可行 |
+| 隐私打码/敏感词 | Rust regex | Go `regexp` | 直接写 |
+| 验证码(OTP)提取 | Rust regex | Go regexp + 6/4 位数字启发式 | 直接写 |
+| 顺序粘贴/快速粘贴队列 | paste_queue.rs | Go goroutine + channel | 直接写 |
+| 图片缩略图缓存 | image crate | `golang.org/x/image` + 标准库 decode（png/jpeg/bmp/gif/webp：需 `golang.org/x/image` 系） | 直接写 |
+| 二维码（配置分享） | qrcode.react | 纯 Go qrcode 库或自绘 | 小库 |
+
+**缺口（需自补，均非阻塞）**：
+1. 读剪贴板 HTML：Viva 只有 Set 无公开 Get（CF_HTML）→ 应用内 cgo/Win32 直读（Windows），macOS 用 NSPasteboard public.html。
+2. 顺序粘贴模拟按键：Viva 有 `SetClipboardText` + 全局快捷键，但「粘贴后恢复上一条」需要模拟 Cmd/Ctrl+V → Win32 `SendInput`（cgo 或 purego），macOS CGEvent。purego 已在依赖里（Viva 自己用），优先 purego 免 cgo。
+3. 边缘停靠动画：`MoveTo` 在 `*app.Window` 上未导出（只有 resultWindow 内部有）→ 给 Viva 提 PR 导出 `Window.MoveTo`，或应用层 purego 调 SetWindowPos。**倾向提 PR**（框架本就支持，属遗漏）。
+
+## 架构
+
+```
+tiez-rewrite/
+  cmd/tiez/            main：RunApplication，装配服务，开主窗/托盘
+  internal/
+    store/             SQLite（modernc）：clipboard_history、entry_tags、saved_tags、settings、cloud_sync_*，迁移框架（对齐 TieZ schema_migrations）
+    domain/            ClipboardEntry、Tag、Settings、TransferMessage 等模型（纯 Go struct）
+    clipwatch/         OnClipboardChange → 采集管线（文本/HTML/图片/文件路径分类、去重、打码、缩略图）
+    clipops/           搜索、分页、标签、置顶、顺序粘贴队列、快速粘贴
+    aisvc/             AI 预设/供应商、连通性检查、流式润色、结果回填
+    syncsvc/           WebDAV 同步（local index + tombstones，对齐 TieZ 语义）+ MQTT 订阅 + 验证码同步 + E2E 加密
+    lan/               局域网文件传输（HTTP server + 发现）
+    themes/            8 套主题 = gfx.Theme token 数据 + 材质开关（Mica/Acrylic/毛玻璃）
+    emoji/             emoji 数据 + 收藏
+    privacy/           敏感信息打码（身份证/手机号/自定义规则）
+    imps/              Ditto/Maccy 导入器
+    plat_windows/      Win32 缺口：CF_HTML 读、SendInput 粘贴、窗口移动（purego）
+    plat_darwin/       同上 macOS 版（后置）
+    ui/                页面：主列表窗、详情面板、设置、标签、emoji、传输、贴纸窗、紧凑预览窗
+```
+
+关键决定：
+- **单进程多窗口**（RunApplication）：主窗、贴纸窗（PinStickerWindow）、紧凑预览窗（CompactPreviewWindow）、文件传输窗都是同一应用的 window，各自 PageConfig。
+- **服务全部 goroutine + channel**，UI 线程只经 `Application.Post`/`Invalidator` 收结果——修掉 TieZ 的线程风暴与锁问题。
+- **数据目录**：`%APPDATA%/tiez`（对齐 TieZ data 便携版语义：exe 旁 data/ 可选）。
+- **设置**：settings 表 + `StoreSecret` 存密钥（AI key、WebDAV 密码、MQTT 密码不进 SQLite 明文）。
+
+## 分阶段计划（每阶段可独立验证）
+
+- **P0 骨架**（已完成大半）：仓库、go.mod、viva 工具链、headless 测试跑通、窗口+列表+计数 spike。
+- **P1 核心剪贴板**：store/schema、clipwatch 采集管线、主窗列表（虚拟滚动、搜索、类型筛选）、复制/粘贴/置顶/删除、全局快捷键（唤出/搜索）、托盘菜单、通知。→ 达到「可用剪贴板管理器」。
+- **P2 管理与增强**：标签系统、emoji 面板、隐私打码、OTP 提取、富文本/HTML 预览、图片缩略图、文件路径条目、外部编辑器协作、顺序粘贴。
+- **P3 网络**：WebDAV 同步（含 E2E 加密、tombstone）、MQTT、验证码同步、局域网文件传输、网络恢复。
+- **P4 AI 与主题**：AI 预设/流式润色、8 套主题+材质（Mica/Acrylic）、深浅色跟随、自定义主题色。
+- **P5 打磨与打包**：边缘停靠、贴纸窗、紧凑预览窗、开机自启、防休眠、Ditto/Maccy 导入、数据导入导出、`viva build/package`（NSIS/zip）、自动更新（viva update 包，Ed25519 feed）、无障碍审查、e2e headless 测试补全。
+- **P6（后置）**：macOS  parity、Linux、Web 部署。
+
+## 测试策略
+
+- 每个 internal 包：表驱动单测（store/clipops/privacy/sync 语义）。
+- 每个 UI 页面：headless driver 测试（init 模式：NewPage+Configure+NewDriver，clickLabel/shows），关键流程用 headless.Session（Expect/Screenshot）。
+- 平台缺口（CF_HTML、SendInput、MoveTo）：Windows 上 `viva dev` 手测 + headless 能测多少测多少。
+- 性能：对照 TieZ 指标（空闲内存、启动时间）用 viva 的 benchmarks 方式实测记录。
+
+## 遗留风险
+
+1. `Window.MoveTo` 未导出（边缘停靠/贴纸窗需要）→ 提 PR 给 Viva（上游 541 star、活跃维护），或 purego SetWindowPos 兜底。
+2. 读剪贴板 HTML 无公开 API → 同上，Win32 CF_HTML 直读不难。
+3. 模拟粘贴按键（顺序粘贴）→ purego SendInput/CGEvent；X11 后置。
+4. modernc/sqlite 性能弱于 rusqlite，但剪贴板库写入频率低，预计够用；不够再换。
+5. Viva v0.6.12 较新（2026-10 发布），API 可能微调——go.mod 钉版本，升级走测试。
