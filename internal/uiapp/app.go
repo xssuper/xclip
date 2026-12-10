@@ -50,6 +50,9 @@ type App struct {
 	OpenEntryWith func(e store.Entry) error
 	// watches follows entry files for external-editor sync-back.
 	watches map[int64]*app.DirectoryWatch
+	// seqQueue/seqPaster drive sequential paste.
+	seqQueue  *clipops.SeqQueue
+	seqPaster *clipops.SeqPaster
 }
 
 // Options configures Run.
@@ -134,6 +137,7 @@ func (a *App) boot(opts Options) error {
 	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
 	a.main.TagMenu = a.tagSubmenu
 	a.main.HideAfterCopy = a.hideMain
+	a.main.Settings = a.settings
 	a.main.OpenEntry = func(e store.Entry) { _ = a.OpenEntry(e) }
 	a.main.RevealEntry = func(e store.Entry) { _ = a.RevealEntry(e) }
 	a.main.CopyToClipboard = func(text string) error {
@@ -503,6 +507,87 @@ func (a *App) registerHotkeys() {
 	}
 	bind(a.settings.OpenHotkey, "open", a.toggleMain)
 	bind(a.settings.SearchHotkey, "search", func() { a.toggleMain(); a.main.Search = ""; a.main.Refresh(); a.invalidate() })
+	// Sequential paste: queue the visible list's ids, paste them in order.
+	bind(a.settings.SequentialHotkey, "sequential", a.sequentialPaste)
+	bind(a.settings.PlainPasteHotkey, "plain", func() { a.sequentialPastePlain() })
+	// Quick paste: modifier + digit 1-0 pastes list row N-1 directly.
+	for i := range clipops.QuickPasteKeys {
+		idx := i
+		key := clipops.QuickPasteKeys[i]
+		gs, err := parseHotkey(quickPasteModifierPrefix(a.settings.QuickPasteModifier) + "+" + key)
+		if err != nil {
+			continue
+		}
+		stop, err := app.RegisterGlobalShortcut(gs, func() { a.quickPaste(idx) })
+		if err != nil {
+			continue
+		}
+		a.hotkeys = append(a.hotkeys, stop)
+	}
+}
+
+// quickPasteModifierPrefix maps the setting to the shortcut's modifier word.
+func quickPasteModifierPrefix(modifier string) string {
+	switch modifier {
+	case "ctrl", "control":
+		return "Ctrl"
+	case "alt", "option":
+		return "Alt"
+	case "shift":
+		return "Shift"
+	case "win", "command", "meta", "super":
+		return "Super"
+	default:
+		return ""
+	}
+}
+
+// quickPaste pastes the entry at list index idx (quick-paste shortcut).
+func (a *App) quickPaste(idx int) {
+	if idx >= len(a.main.Entries) {
+		return
+	}
+	e := a.main.Entries[idx]
+	_ = clipops.Paste(a.Plat, a.Store, e, false, !a.SettingsClickCopyOnly())
+	a.main.AfterPaste(e)
+	a.hideMain()
+}
+
+// SettingsClickCopyOnly reports the click-copy-only policy.
+func (a *App) SettingsClickCopyOnly() bool {
+	return a.settings != nil && a.settings.ClickCopyOnly
+}
+
+// sequentialPaste queues the visible entries and pastes them in order
+// (TieZ's sequential mode: one Alt+V press pastes the next item).
+func (a *App) sequentialPaste() {
+	if a.seqQueue == nil {
+		a.seqQueue = &clipops.SeqQueue{}
+	}
+	if a.seqQueue.Len() == 0 {
+		// First press: queue everything currently shown, newest first.
+		for _, e := range a.main.Entries {
+			a.seqQueue.IDs = append(a.seqQueue.IDs, e.ID)
+		}
+	}
+	a.pasteNextSequential(false)
+}
+
+func (a *App) sequentialPastePlain() {
+	a.pasteNextSequential(true)
+}
+
+func (a *App) pasteNextSequential(plain bool) {
+	if a.seqPaster == nil {
+		a.seqPaster = &clipops.SeqPaster{Store: a.Store, Plat: a.Plat, Plain: plain, MarkOwn: a.Watcher.MarkOwnWrite}
+	}
+	a.seqPaster.Plain = plain
+	if !a.seqPaster.PasteNext(a.seqQueue) {
+		return
+	}
+	a.main.Refresh()
+	a.invalidate()
+	a.hideMain()
 }
 
 // parseHotkey turns "Alt+C" / "Ctrl+Shift+V" into a GlobalShortcut.

@@ -85,6 +85,10 @@ type MainModel struct {
 	// leadCache memoises RowLead bitmaps per entry id.
 	leadCache map[int64]*ui.Bitmap
 
+	// Settings drives the post-paste policies (AfterPaste) and the click
+	// behaviour; the app keeps it loaded. Nil = defaults (no policies).
+	Settings *Settings
+
 	// searchDebounce counts paints since the last search change; the page
 	// re-queries when it reaches the debounce threshold.
 	searchDebounce int
@@ -355,3 +359,27 @@ func (m *MainModel) RowLead(e store.Entry) *ui.Bitmap {
 	}
 	return nil
 }
+
+// AfterPaste applies the post-paste policies to an entry the user just
+// pasted (TieZ's delete_after_paste / move_to_top_after_paste):
+//   - ClickCopyOnly is handled by the caller (no simulated keystroke);
+//   - DeleteAfterPaste removes plain (unpinned, untagged) entries;
+//   - MoveToTopAfterPaste moves the entry above the rest (sort_at = now).
+func (m *MainModel) AfterPaste(e store.Entry) {
+	st := m.Settings
+	if st == nil {
+		return
+	}
+	if st.MoveToTopAfterPaste {
+		_ = m.Store.BumpUse(e.ID, nowMillisUI())
+	}
+	if st.DeleteAfterPaste && !e.IsPinned && len(e.Tags) == 0 {
+		_ = m.Store.Delete(e.ID)
+	}
+	m.Refresh()
+	if m.OnChange != nil {
+		m.OnChange()
+	}
+}
+
+func nowMillisUI() int64 { return time.Now().UnixMilli() }

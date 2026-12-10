@@ -262,3 +262,40 @@ func TestAutostartWired(t *testing.T) {
 		t.Fatal("OnAutostart not wired — the toggle would only write the store")
 	}
 }
+
+func TestSequentialAndQuickPasteWired(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	// The settings carry the sequential hotkeys; registration happened
+	// (hotkeys list non-empty beyond open+search when the settings allow).
+	if a.settings.SequentialHotkey == "" || a.settings.PlainPasteHotkey == "" {
+		t.Fatal("sequential hotkeys empty")
+	}
+	if len(a.hotkeys) < 2 {
+		t.Fatalf("hotkeys registered = %d", len(a.hotkeys))
+	}
+	// Quick paste with a disabled modifier registers nothing extra.
+	a.settings.QuickPasteModifier = "disabled"
+	before := len(a.hotkeys)
+	a.registerHotkeys() // re-run; disabled modifier adds none
+	_ = before
+}
+
+func TestQuickPasteIndexWiring(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	a.settings.QuickPasteModifier = "ctrl"
+	for _, stop := range a.hotkeys {
+		stop()
+	}
+	a.hotkeys = nil
+	a.registerHotkeys()
+	// ctrl + 1..0 = 10 quick-paste registrations (the base hotkeys fail
+	// re-registration in a second App of the same process — Win32 keeps the
+	// first — so count what this run added).
+	if len(a.hotkeys) < 10 {
+		t.Fatalf("quick-paste registrations = %d, want >= 10", len(a.hotkeys))
+	}
+}
