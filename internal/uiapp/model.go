@@ -60,6 +60,11 @@ type MainModel struct {
 	OpenSettings func()
 	OpenNote     func(e store.Entry)
 
+	// TagMenu declares the row's tag submenu (existing tags checked, a
+	// toggle per tag, "manage tags" at the end); the app wires it to the
+	// tag manager. Nil hides the submenu.
+	TagMenu func(menu *ui.MenuItems, e store.Entry)
+
 	// HideAfterCopy hides the main window after an activation copy, so the
 	// simulated Ctrl+V reaches the user's app instead of TieZ (TieZ's
 	// copy-and-close flow). The app wires it to the window's Hide.

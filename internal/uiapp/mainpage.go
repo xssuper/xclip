@@ -113,10 +113,10 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		}
 	})
 
-	// Context menu: copy, pin toggle, note, delete. The menu body runs while
-	// the menu is open, inside the paint that declared it, so capturing c here
-	// is safe — but viva vet flags any C kept in a closure; the open functions
-	// take the context through the model instead.
+	// Context menu: copy, pin toggle, tags, note, delete. The menu body runs
+	// while the menu is open, inside the paint that declared it; viva vet
+	// flags any C kept in a closure, so the open functions go through the
+	// model instead.
 	ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
 		if menu.Item(i18nT("copy")).Clicked() {
 			m.activate(row.Index)
@@ -124,6 +124,11 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		if menu.Item(pinLabel(e.IsPinned)).Clicked() {
 			m.TogglePin(e)
 			notifyPin(m, e)
+		}
+		if m.TagMenu != nil {
+			menu.Sub(i18nT("tag_manager"), func(sub *ui.MenuItems) {
+				m.TagMenu(sub, e)
+			})
 		}
 		if menu.Item(i18nT("edit_note")).Clicked() {
 			m.OpenNote(e)

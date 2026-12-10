@@ -128,6 +128,7 @@ func (a *App) boot(opts Options) error {
 	}
 	a.main.OpenSettings = a.openSettings
 	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
+	a.main.TagMenu = a.tagSubmenu
 	a.main.HideAfterCopy = a.hideMain
 	a.main.SessionEntries = func() []*store.Entry {
 		if a.Pipeline == nil {
@@ -322,6 +323,58 @@ func (a *App) toggleMain() {
 		w.Show()
 	} else {
 		w.Hide()
+	}
+}
+
+// tagSubmenu declares one entry's tag submenu: every saved tag as a checked
+// toggle, then "manage tags".
+func (a *App) tagSubmenu(menu *ui.MenuItems, e store.Entry) {
+	info, err := a.Store.TagInfo()
+	if err == nil {
+		has := map[string]bool{}
+		for _, t := range e.Tags {
+			has[t] = true
+		}
+		for _, ti := range info {
+			tag := ti.Name
+			on := has[tag]
+			item := menu.Item(tag).Checked(on)
+			if item.Clicked() {
+				tags := append([]string{}, e.Tags...)
+				if on {
+					var kept []string
+					for _, t := range tags {
+						if t != tag {
+							kept = append(kept, t)
+						}
+					}
+					tags = kept
+				} else {
+					tags = append(tags, tag)
+				}
+				_ = a.Store.SetTags(e.ID, tags)
+				a.main.Refresh()
+				a.invalidate()
+			}
+		}
+	}
+	menu.Separator()
+	if menu.Item(i18n.T("tag_manager")).Clicked() {
+		a.openTagManager()
+	}
+}
+
+// openTagManager opens the tag manager window.
+func (a *App) openTagManager() {
+	model := NewTagManagerModel(a.Store)
+	model.OnChange = func() {
+		a.main.Refresh()
+		a.invalidate()
+	}
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Width: 560, Height: 480},
+		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+	if err != nil {
+		log.Printf("tiez: tag manager: %v", err)
 	}
 }
 
