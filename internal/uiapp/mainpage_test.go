@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -417,5 +418,96 @@ func TestClickCopyOnlyNoSimulate(t *testing.T) {
 	simulated = len(fake.PasteCalls)
 	if simulated != 0 {
 		t.Fatalf("click_copy_only simulated %d times", simulated)
+	}
+}
+
+func TestActivateAppliesPolicies(t *testing.T) {
+	m, s := newMain(t)
+	m.Settings = &Settings{DeleteAfterPaste: true, MoveToTopAfterPaste: false, ClickCopyOnly: true}
+	seed(t, s, store.Entry{
+		ContentType: "text", Content: "paste me", Preview: "paste me",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	m.Refresh()
+	var pasted bool
+	m.Paste = func(e store.Entry) error { pasted = true; return nil }
+	m.activate(0)
+	if !pasted {
+		t.Fatal("activate did not paste")
+	}
+	// DeleteAfterPaste removed the plain entry.
+	entries, _, _ := s.List(store.ListFilter{Limit: 5})
+	if len(entries) != 0 {
+		t.Fatalf("entries after activate = %d, want 0 (deleted)", len(entries))
+	}
+}
+
+func TestCopyDoesNotResort(t *testing.T) {
+	m, s := newMain(t)
+	m.Settings = &Settings{MoveToTopAfterPaste: false}
+	seed(t, s, store.Entry{
+		ContentType: "text", Content: "first", Preview: "first",
+		SourceApp: "t", Timestamp: 100, CreatedAt: 100, SortAt: 100,
+	})
+	seed(t, s, store.Entry{
+		ContentType: "text", Content: "second", Preview: "second",
+		SourceApp: "t", Timestamp: 200, CreatedAt: 200, SortAt: 200,
+	})
+	m.Refresh()
+	// Copy the OLDER entry: with move-to-top off it must stay put.
+	m.Paste = func(e store.Entry) error { return nil }
+	if err := m.CopyEntry(m.Entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	m.Refresh()
+	if len(m.Entries) != 2 || m.Entries[0].Content != "second" {
+		// sort_at desc: second (200) was already on top; the check is that
+		// copying the FIRST entry does not move it up.
+		t.Fatalf("order = %v", []string{m.Entries[0].Content, m.Entries[1].Content})
+	}
+	if err := m.CopyEntry(m.Entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	m.Refresh()
+	if m.Entries[0].Content != "second" {
+		t.Fatalf("copy re-sorted the entry: %q is on top", m.Entries[0].Content)
+	}
+	// Use counts moved, order did not.
+	back, _ := s.Get(m.Entries[1].ID)
+	if back.UseCount != 2 {
+		t.Fatalf("use count = %d, want 2 (two copies)", back.UseCount)
+	}
+}
+
+func TestClickCopyOnlySkipsSimulatedPaste(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SettingSet("app.click_copy_only", "true"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s, DataDir: dir, Plat: p}
+	a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: true}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	_, err = s.Insert(&store.Entry{
+		ContentType: "text", Content: "copy only", Preview: "copy only",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.main.Refresh()
+	a.main.activate(0)
+	if len(fake.PasteCalls) != 0 {
+		t.Fatalf("click-copy-only still simulated %d pastes", len(fake.PasteCalls))
+	}
+	text, _ := app.ClipboardText()
+	if text != "copy only" {
+		t.Fatalf("clipboard = %q", text)
 	}
 }

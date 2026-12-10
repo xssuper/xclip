@@ -186,9 +186,10 @@ func (m *MainModel) handleSubmitted() {
 	}
 }
 
-// activate copies an entry to the clipboard and records the use, then hides
-// the window so a simulated paste reaches the user's app (TieZ's
-// copy-and-close flow).
+// activate copies an entry to the clipboard, records the use, applies the
+// post-paste policies (delete / move-to-top — TieZ's handle_post_paste_actions
+// runs on EVERY click paste, the review's important #3), then hides the
+// window so a simulated paste reaches the user's app.
 func (m *MainModel) activate(index int) {
 	e, ok := m.EntryAt(index)
 	if !ok {
@@ -198,6 +199,7 @@ func (m *MainModel) activate(index int) {
 		if m.Notify != nil {
 			m.Notify(i18nT("app_name"), i18nT("copied_to_clipboard"))
 		}
+		m.AfterPaste(e)
 	}
 	m.Refresh()
 	if m.OnChange != nil {

@@ -177,9 +177,14 @@ func (a *App) boot(opts Options) error {
 	a.main.SplitView = a.settings.SplitView
 	a.main.Notify = func(title, body string) { a.notify(title, body) }
 	a.main.Paste = func(e store.Entry) error {
-		// Write-back only: CopyEntry owns the bump (one use per copy).
+		// Write-back only: CopyEntry owns the use count (one per copy).
 		if err := clipops.WriteClipboardForTest(e, false); err != nil {
 			return err
+		}
+		// Click-copy-only: the content stays on the clipboard for the
+		// user's own keys (TieZ's paste:false).
+		if a.settings != nil && a.settings.ClickCopyOnly {
+			return nil
 		}
 		if a.settings != nil && a.settings.AutoPaste && a.Plat.Paste != nil {
 			return a.Plat.Paste.Paste(true)

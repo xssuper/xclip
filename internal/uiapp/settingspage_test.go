@@ -208,7 +208,9 @@ func TestSettingsP2Defaults(t *testing.T) {
 		want any
 	}{
 		{"DeleteAfterPaste", st.DeleteAfterPaste, false},
-		{"MoveToTopAfterPaste", st.MoveToTopAfterPaste, true},
+		// TieZ's CHANGED_DEFAULTS: a fresh store gets false (the reviewer
+		// caught the old default recording it backwards).
+		{"MoveToTopAfterPaste", st.MoveToTopAfterPaste, false},
 		{"ClickCopyOnly", st.ClickCopyOnly, false},
 		{"PrivacyProtection", st.PrivacyProtection, false},
 		{"SequentialMode", st.SequentialMode, false},

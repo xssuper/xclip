@@ -185,6 +185,30 @@ func (s *Store) BumpUse(id, at int64) error {
 	return nil
 }
 
+// TouchSortAt moves an entry to the top of the list (the post-paste
+// move-to-top policy) without touching use_count.
+func (s *Store) TouchSortAt(id, at int64) error {
+	_, err := s.db.Exec(`UPDATE clipboard_history SET sort_at = ? WHERE id=?`, at, id)
+	if err != nil {
+		return fmt.Errorf("store: touch sort: %w", err)
+	}
+	return nil
+}
+
+// TouchUse records a use WITHOUT moving the entry up the list (TieZ's
+// increment_use_count: use_count and last_used_at only — the sort order
+// belongs to MoveToTopAfterPaste, not to every copy).
+func (s *Store) TouchUse(id, at int64) error {
+	_, err := s.db.Exec(`
+		UPDATE clipboard_history
+		SET use_count = use_count + 1, last_used_at = ?
+		WHERE id=?`, at, id)
+	if err != nil {
+		return fmt.Errorf("store: touch use: %w", err)
+	}
+	return nil
+}
+
 // SetNote writes the free-text remark.
 func (s *Store) SetNote(id int64, note string) error {
 	_, err := s.db.Exec(`UPDATE clipboard_history SET note=? WHERE id=?`, note, id)

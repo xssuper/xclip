@@ -173,13 +173,17 @@ type Settings struct {
 // LoadSettings reads the settings row by row, falling back to TieZ's defaults.
 func LoadSettings(s *store.Store) *Settings {
 	st := &Settings{
-		Language:            "zh",
-		OpenHotkey:          defaultOpenHotkey,
-		SearchHotkey:        defaultSearchHotkey,
-		Dedup:               true,
-		Persistence:         true,
-		MaxHistory:          defaultMaxHistory,
-		MoveToTopAfterPaste: true,
+		Language:     "zh",
+		OpenHotkey:   defaultOpenHotkey,
+		SearchHotkey: defaultSearchHotkey,
+		Dedup:        true,
+		Persistence:  true,
+		MaxHistory:   defaultMaxHistory,
+		// TieZ's CHANGED_DEFAULTS: move_to_top is OFF for fresh installs and
+		// ON for libraries that predate the setting (database.rs:272). The
+		// store's row presence is the discriminator: a library WITH the key
+		// keeps its value; one without gets the fresh-install default.
+		MoveToTopAfterPaste: false,
 		ArrowKeySelection:   true,
 		CaptureFiles:        true,
 		SplitView:           true,
@@ -233,7 +237,11 @@ func LoadSettings(s *store.Store) *Settings {
 	}
 	st.SplitView = boolSetting(s, keySplitView, true)
 	st.DeleteAfterPaste = boolSetting(s, keyDeleteAfterPaste, false)
-	st.MoveToTopAfterPaste = boolSetting(s, keyMoveToTopAfterPaste, true)
+	if v, ok, err := s.SettingGet(keyMoveToTopAfterPaste); err == nil && ok {
+		st.MoveToTopAfterPaste = v == "true" || v == "1"
+	} else {
+		st.MoveToTopAfterPaste = false // fresh install (TieZ's CHANGED_DEFAULTS)
+	}
 	st.ClickCopyOnly = boolSetting(s, keyClickCopyOnly, false)
 	st.PrivacyProtection = boolSetting(s, keyPrivacyProtection, false)
 	st.SequentialMode = boolSetting(s, keySequentialMode, false)

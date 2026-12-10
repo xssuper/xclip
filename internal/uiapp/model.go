@@ -228,7 +228,10 @@ func (m *MainModel) CopyEntry(e store.Entry) error {
 			return err
 		}
 	}
-	if err := m.Store.BumpUse(e.ID, time.Now().UnixMilli()); err != nil {
+	// The use is recorded WITHOUT re-sorting: moving the entry up the list
+	// is MoveToTopAfterPaste's job (TieZ's increment_use_count leaves
+	// sort_at alone; the review's important #3).
+	if err := m.Store.TouchUse(e.ID, time.Now().UnixMilli()); err != nil {
 		return err
 	}
 	return nil
@@ -360,7 +363,9 @@ func (m *MainModel) AfterPaste(e store.Entry) {
 		return
 	}
 	if st.MoveToTopAfterPaste {
-		_ = m.Store.BumpUse(e.ID, nowMillisUI())
+		// Re-sort only: the use was already counted by the copy path
+		// (TouchUse), so this must not increment use_count again.
+		_ = m.Store.TouchSortAt(e.ID, nowMillisUI())
 	}
 	if st.DeleteAfterPaste && !e.IsPinned && len(e.Tags) == 0 {
 		_ = m.Store.Delete(e.ID)
