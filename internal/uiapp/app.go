@@ -292,6 +292,8 @@ func (a *App) trayConfig() app.StatusItemConfig {
 		Menu: func() []app.MenuItem {
 			return []app.MenuItem{
 				{Title: i18n.T("tray_open"), ID: "open", OnSelect: func() { a.toggleMain() }},
+				{Title: i18n.T("emoji_panel"), ID: "emoji", OnSelect: func() { a.openEmojiPanel() }},
+				{Title: i18n.T("tag_manager"), ID: "tags", OnSelect: func() { a.openTagManager() }},
 				{Title: i18n.T("tray_settings"), ID: "settings", OnSelect: func() { a.openSettings() }},
 				{Separator: true},
 				{Title: i18n.T("tray_check_update"), ID: "update", Disabled: true},
@@ -361,6 +363,20 @@ func (a *App) tagSubmenu(menu *ui.MenuItems, e store.Entry) {
 	menu.Separator()
 	if menu.Item(i18n.T("tag_manager")).Clicked() {
 		a.openTagManager()
+	}
+}
+
+// openEmojiPanel opens the emoji window.
+func (a *App) openEmojiPanel() {
+	model := NewEmojiPanelModel(a.Store, a.DataDir)
+	model.Paste = func(content string) error {
+		return app.SetClipboardText(content)
+	}
+	model.OnChange = func() { a.invalidate() }
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Width: 560, Height: 480},
+		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+	if err != nil {
+		log.Printf("tiez: emoji panel: %v", err)
 	}
 }
 
