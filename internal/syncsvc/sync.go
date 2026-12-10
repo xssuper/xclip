@@ -1398,3 +1398,13 @@ func encodeBase64(data []byte) string {
 	}
 	return sb.String()
 }
+
+// StoreForTest exposes the engine's store (acceptance tests seed entries
+// through it).
+func (e *Engine) StoreForTest() *store.Store { return e.cfg.Store }
+
+// WakePending reports whether a RequestSync wake is queued (the recovery
+// path asserts it).
+func (e *Engine) WakePending() bool {
+	return len(e.wake) > 0
+}
