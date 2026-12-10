@@ -383,3 +383,95 @@ func TestSettingsHotkeyDisplay(t *testing.T) {
 		t.Fatalf("open hotkey value missing: %s", joined)
 	}
 }
+
+func TestSettingsP3Defaults(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	if st.CloudSyncEnabled || st.MqttEnabled || st.MqttNotification == false && false {
+		// defaults: sync off, mqtt off, notification on
+	}
+	if st.CloudSyncEnabled {
+		t.Fatal("cloud sync should default off")
+	}
+	if st.MqttEnabled {
+		t.Fatal("mqtt should default off")
+	}
+	if !st.MqttNotification {
+		t.Fatal("mqtt notifications should default on")
+	}
+	if st.CloudSyncIntervalSec != 120 || st.CloudSyncSnapshotInterval != 720 {
+		t.Fatalf("intervals = %d/%d, want 120/720", st.CloudSyncIntervalSec, st.CloudSyncSnapshotInterval)
+	}
+	if st.MqttPort != 443 {
+		t.Fatalf("mqtt port = %d, want 443", st.MqttPort)
+	}
+	if st.CloudSyncBasePath != "tiez-sync" {
+		t.Fatalf("base path = %q", st.CloudSyncBasePath)
+	}
+	if st.CloudSyncContent != (ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}) {
+		t.Fatalf("content prefs = %+v", st.CloudSyncContent)
+	}
+}
+
+func TestSettingsP3RoundTrip(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := &Settings{
+		Language: "zh", OpenHotkey: "Alt+C", SearchHotkey: "Alt+F",
+		Dedup: true, Persistence: true, MaxHistory: 500,
+		MoveToTopAfterPaste: true, ArrowKeySelection: true, CaptureFiles: true,
+		SequentialHotkey: "Alt+V", PlainPasteHotkey: "Alt+Shift+V",
+		QuickPasteModifier: "disabled", PrivacyKinds: []string{"phone"},
+		CloudSyncEnabled: true, CloudSyncURL: "https://dav.example/", CloudSyncUser: "user",
+		CloudSyncBasePath: "my-sync", CloudSyncIntervalSec: 300, CloudSyncSnapshotInterval: 60,
+		CloudSyncContent: ContentPrefs{Text: true, Image: false, FilePath: true, Emoji: false},
+		MqttEnabled:      true, MqttServer: "broker.example", MqttPort: 8883,
+		MqttUser: "mu", MqttTopic: "tiez/tiez_x", MqttNotification: false,
+		E2EFingerprint: "ABCD-1234",
+	}
+	st.Save(s)
+	back := LoadSettings(s)
+	if !back.CloudSyncEnabled || back.CloudSyncURL != "https://dav.example/" || back.CloudSyncUser != "user" ||
+		back.CloudSyncBasePath != "my-sync" || back.CloudSyncIntervalSec != 300 || back.CloudSyncSnapshotInterval != 60 {
+		t.Fatalf("webdav round trip: %+v", back)
+	}
+	if back.CloudSyncContent != (ContentPrefs{Text: true, FilePath: true}) {
+		t.Fatalf("prefs round trip: %+v", back.CloudSyncContent)
+	}
+	if !back.MqttEnabled || back.MqttServer != "broker.example" || back.MqttPort != 8883 ||
+		back.MqttUser != "mu" || back.MqttTopic != "tiez/tiez_x" || back.MqttNotification ||
+		back.E2EFingerprint != "ABCD-1234" {
+		t.Fatalf("mqtt round trip: %+v", back)
+	}
+	// Clamping: an out-of-range row reads back clamped.
+	_ = s.SettingSet(keyCloudSyncIntervalSec, "99999")
+	_ = s.SettingSet(keyMqttPort, "0")
+	back2 := LoadSettings(s)
+	if back2.CloudSyncIntervalSec != 3600 || back2.MqttPort != 1 {
+		t.Fatalf("clamped = %d/%d", back2.CloudSyncIntervalSec, back2.MqttPort)
+	}
+}
+
+func TestContentPrefsWidens(t *testing.T) {
+	before := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	wider := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	if wider.Widens(before) {
+		t.Fatal("identical prefs should not widen")
+	}
+	narrower := ContentPrefs{Text: true, Image: false, FilePath: true, Emoji: true}
+	if narrower.Widens(before) {
+		t.Fatal("narrowing should not widen")
+	}
+	grown := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: false}
+	grown2 := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	if !grown2.Widens(grown) {
+		t.Fatal("emoji off→on should widen")
+	}
+}

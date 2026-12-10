@@ -2,8 +2,10 @@ package uiapp
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
 	"tiez/internal/i18n"
@@ -36,7 +38,72 @@ const (
 	keyCaptureFiles        = "app.capture_files"
 	keyCaptureRichText     = "app.capture_rich_text"
 	keyEmojiFavorites      = "app.emoji_favorites"
+
+	// P3 sync keys, named as TieZ's settings table names them. Passwords and
+	// the E2E key live in the OS secret store, not here.
+	keyCloudSyncEnabled          = "cloud_sync_enabled"
+	keyCloudSyncURL              = "cloud_sync_webdav_url"
+	keyCloudSyncUser             = "cloud_sync_webdav_username"
+	keyCloudSyncBasePath         = "cloud_sync_webdav_base_path"
+	keyCloudSyncIntervalSec      = "cloud_sync_interval_sec"
+	keyCloudSyncSnapshotInterval = "cloud_sync_snapshot_interval_min"
+	keyCloudSyncContentPrefs     = "cloud_sync_content_prefs"
+	keyMqttEnabled               = "mqtt_enabled"
+	keyMqttServer                = "mqtt_server"
+	keyMqttPort                  = "mqtt_port"
+	keyMqttUser                  = "mqtt_username"
+	keyMqttTopic                 = "mqtt_topic"
+	keyMqttNotification          = "mqtt_notification_enabled"
+	keyE2EFingerprint            = "e2e_key_fingerprint"
 )
+
+// P3 defaults (TieZ cloud_sync.rs constants; the HTTP provider is off in
+// upstream too, so WebDAV is the only target).
+const (
+	defaultCloudSyncIntervalSec      = 120
+	minCloudSyncIntervalSec          = 5
+	maxCloudSyncIntervalSec          = 3600
+	defaultSnapshotIntervalMin       = 720
+	minSnapshotIntervalMin           = 5
+	maxSnapshotIntervalMin           = 1440
+	defaultCloudSyncBasePath         = "tiez-sync"
+	defaultMqttPort                  = 443
+	defaultCloudSyncContentPrefsJSON = `{"text":true,"image":true,"file_path":true,"emoji":true}`
+)
+
+// ContentPrefs is TieZ's CloudSyncContentPrefs: which content types sync.
+type ContentPrefs struct {
+	Text     bool `json:"text"`
+	Image    bool `json:"image"`
+	FilePath bool `json:"file_path"`
+	Emoji    bool `json:"emoji"`
+}
+
+func defaultContentPrefs() ContentPrefs {
+	return ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+}
+
+// Includes reports whether a content type syncs under these prefs.
+func (p ContentPrefs) Includes(contentType string) bool {
+	switch contentType {
+	case "image":
+		return p.Image
+	case "file", "video":
+		return p.FilePath
+	case "emoji_sync":
+		return p.Emoji
+	case "text", "code", "url", "rich_text":
+		return p.Text
+	}
+	return false
+}
+
+// Widens reports whether `p` syncs a type `before` left out (a widened prefs
+// forces a full re-pull).
+func (p ContentPrefs) Widens(before ContentPrefs) bool {
+	return (p.Text && !before.Text) || (p.Image && !before.Image) ||
+		(p.FilePath && !before.FilePath) || (p.Emoji && !before.Emoji)
+}
 
 // Defaults match TieZ's Windows defaults (setup.rs / settings_cmd.rs).
 const (
@@ -80,6 +147,23 @@ type Settings struct {
 	CaptureFiles        bool     // capture file copies
 	CaptureRichText     bool     // capture HTML alongside text
 	EmojiFavorites      []string // favourite image paths (settings JSON + emoji_favorites/)
+
+	// P3 sync surface. Passwords and the E2E key are secrets (see Secrets),
+	// never fields here.
+	CloudSyncEnabled          bool
+	CloudSyncURL              string
+	CloudSyncUser             string
+	CloudSyncBasePath         string
+	CloudSyncIntervalSec      int
+	CloudSyncSnapshotInterval int // minutes
+	CloudSyncContent          ContentPrefs
+	MqttEnabled               bool
+	MqttServer                string
+	MqttPort                  int
+	MqttUser                  string
+	MqttTopic                 string
+	MqttNotification          bool
+	E2EFingerprint            string // shown after the key is set; the key itself is a secret
 }
 
 // LoadSettings reads the settings row by row, falling back to TieZ's defaults.
@@ -102,6 +186,23 @@ func LoadSettings(s *store.Store) *Settings {
 	if v, ok, err := s.SettingGet(keyLanguage); err == nil && ok && v != "" {
 		st.Language = v
 	}
+	st.CloudSyncEnabled = settingBool(s, keyCloudSyncEnabled)
+	st.CloudSyncURL = settingString(s, keyCloudSyncURL)
+	st.CloudSyncUser = settingString(s, keyCloudSyncUser)
+	st.CloudSyncBasePath = settingString(s, keyCloudSyncBasePath)
+	if st.CloudSyncBasePath == "" {
+		st.CloudSyncBasePath = defaultCloudSyncBasePath
+	}
+	st.CloudSyncIntervalSec = settingIntClamped(s, keyCloudSyncIntervalSec, defaultCloudSyncIntervalSec, minCloudSyncIntervalSec, maxCloudSyncIntervalSec)
+	st.CloudSyncSnapshotInterval = settingIntClamped(s, keyCloudSyncSnapshotInterval, defaultSnapshotIntervalMin, minSnapshotIntervalMin, maxSnapshotIntervalMin)
+	st.CloudSyncContent = loadContentPrefs(s)
+	st.MqttEnabled = settingBool(s, keyMqttEnabled)
+	st.MqttServer = settingString(s, keyMqttServer)
+	st.MqttPort = settingIntClamped(s, keyMqttPort, defaultMqttPort, 1, 65535)
+	st.MqttUser = settingString(s, keyMqttUser)
+	st.MqttTopic = settingString(s, keyMqttTopic)
+	st.MqttNotification = settingBoolDefault(s, keyMqttNotification, true)
+	st.E2EFingerprint = settingString(s, keyE2EFingerprint)
 	if v, ok, err := s.SettingGet(keyOpenHotkey); err == nil && ok && v != "" {
 		st.OpenHotkey = v
 	}
@@ -213,6 +314,22 @@ func (st *Settings) Save(s *store.Store) {
 	if data, err := json.Marshal(st.EmojiFavorites); err == nil {
 		_ = s.SettingSet(keyEmojiFavorites, string(data))
 	}
+	_ = s.SettingSet(keyCloudSyncEnabled, boolText(st.CloudSyncEnabled))
+	_ = s.SettingSet(keyCloudSyncURL, st.CloudSyncURL)
+	_ = s.SettingSet(keyCloudSyncUser, st.CloudSyncUser)
+	_ = s.SettingSet(keyCloudSyncBasePath, st.CloudSyncBasePath)
+	_ = s.SettingSet(keyCloudSyncIntervalSec, itoa(st.CloudSyncIntervalSec))
+	_ = s.SettingSet(keyCloudSyncSnapshotInterval, itoa(st.CloudSyncSnapshotInterval))
+	if data, err := json.Marshal(st.CloudSyncContent); err == nil {
+		_ = s.SettingSet(keyCloudSyncContentPrefs, string(data))
+	}
+	_ = s.SettingSet(keyMqttEnabled, boolText(st.MqttEnabled))
+	_ = s.SettingSet(keyMqttServer, st.MqttServer)
+	_ = s.SettingSet(keyMqttPort, itoa(st.MqttPort))
+	_ = s.SettingSet(keyMqttUser, st.MqttUser)
+	_ = s.SettingSet(keyMqttTopic, st.MqttTopic)
+	_ = s.SettingSet(keyMqttNotification, boolText(st.MqttNotification))
+	_ = s.SettingSet(keyE2EFingerprint, st.E2EFingerprint)
 }
 
 func boolText(v bool) string {
@@ -513,4 +630,105 @@ func (m *NoteModel) Page(c ui.C) {
 			}
 		})
 	})
+}
+
+// settingString/settingBool/settingIntClamped are the P3 load helpers: a
+// missing or broken row falls back to the default instead of failing.
+func settingString(s *store.Store, key string) string {
+	if v, ok, err := s.SettingGet(key); err == nil && ok {
+		return v
+	}
+	return ""
+}
+
+func settingBool(s *store.Store, key string) bool {
+	return settingBoolDefault(s, key, false)
+}
+
+func settingBoolDefault(s *store.Store, key string, def bool) bool {
+	v, ok, err := s.SettingGet(key)
+	if err != nil || !ok {
+		return def
+	}
+	return v == "true" || v == "1"
+}
+
+func settingIntClamped(s *store.Store, key string, def, lo, hi int) int {
+	v, ok, err := s.SettingGet(key)
+	if err != nil || !ok {
+		return def
+	}
+	n, err := atoiUI(v)
+	if err != nil {
+		return def
+	}
+	if n < lo {
+		return lo
+	}
+	if n > hi {
+		return hi
+	}
+	return n
+}
+
+func atoiUI(v string) (int, error) {
+	var n int
+	_, err := fmt.Sscanf(v, "%d", &n)
+	return n, err
+}
+
+func loadContentPrefs(s *store.Store) ContentPrefs {
+	prefs := defaultContentPrefs()
+	v, ok, err := s.SettingGet(keyCloudSyncContentPrefs)
+	if err != nil || !ok || v == "" {
+		return prefs
+	}
+	if err := json.Unmarshal([]byte(v), &prefs); err != nil {
+		return defaultContentPrefs()
+	}
+	return prefs
+}
+
+// Secrets are the credentials the OS keeps, not SQLite: the WebDAV password,
+// the MQTT password and the E2E key. Empty values delete (the secret store
+// rejects an empty secret).
+type Secrets struct {
+	WebDAVPassword string
+	MqttPassword   string
+	E2EKey         string
+}
+
+const secretService = "tiez"
+
+// LoadSecrets reads the three secrets; ErrSecretNotFound reads as empty.
+func LoadSecrets() Secrets {
+	return Secrets{
+		WebDAVPassword: loadSecretUI("webdav_password"),
+		MqttPassword:   loadSecretUI("mqtt_password"),
+		E2EKey:         loadSecretUI("e2e_key"),
+	}
+}
+
+func loadSecretUI(account string) string {
+	data, err := app.LoadSecret(secretService, account)
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	return string(data)
+}
+
+// SaveSecrets stores every non-empty secret; an emptied field deletes its
+// entry (a stored empty string is rejected by the secret store).
+func (sec Secrets) SaveSecrets() {
+	saveOrDeleteUI("webdav_password", sec.WebDAVPassword)
+	saveOrDeleteUI("mqtt_password", sec.MqttPassword)
+	saveOrDeleteUI("e2e_key", sec.E2EKey)
+}
+
+func saveOrDeleteUI(account, value string) {
+	if value == "" {
+		_ = app.DeleteSecret(secretService, account)
+		return
+	}
+	_ = app.StoreSecret(secretService, account, []byte(value))
 }

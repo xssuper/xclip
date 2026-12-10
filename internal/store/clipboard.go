@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Entry is one clipboard history row, field-for-field TieZ's ClipboardEntry
@@ -105,14 +106,29 @@ func (s *Store) Update(e *Entry) error {
 }
 
 // Delete removes one entry and its tag rows.
+// Delete removes an entry and its tag rows; a hashed entry's deletion is
+// recorded as a tombstone so peers delete the same content (TieZ's
+// cloud_sync.rs delete path).
 func (s *Store) Delete(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM clipboard_history WHERE id=?`, id)
+	ct, hash, err := s.entryHash(id)
+	if err != nil {
+		return fmt.Errorf("store: delete lookup: %w", err)
+	}
+	_, err = s.db.Exec(`DELETE FROM clipboard_history WHERE id=?`, id)
 	if err != nil {
 		return fmt.Errorf("store: delete: %w", err)
+	}
+	if hash != 0 && ct != "" {
+		if err := s.RecordTombstone(ct, hash, nowMillis()); err != nil {
+			return err
+		}
 	}
 	_, err = s.db.Exec(`DELETE FROM entry_tags WHERE entry_id=?`, id)
 	return err
 }
+
+// nowMillis is time.Now().UnixMilli (the tombstone clock).
+func nowMillis() int64 { return time.Now().UnixMilli() }
 
 // Get loads one entry with its tags. The history rows are closed before the
 // tag query: modernc/sqlite serves a second query on the same connection only
