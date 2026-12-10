@@ -202,10 +202,13 @@ type Handler struct {
 	seen       []string
 	ingest     func(text string)
 	noticeSink func() // called when an accepted notice arrives
-	ownDevice  string
-	ownTopic   string
-	scope      string
-	e2e        interface {
+	// persistDigest stores the applied retained digest (the app writes it to
+	// the settings table, so a restart does not re-apply it).
+	persistDigest func(string)
+	ownDevice     string
+	ownTopic      string
+	scope         string
+	e2e           interface {
 		OpenMqttText(payload string, nowMS int64) (string, Rejector)
 	}
 	nowFunc      func() int64
@@ -237,6 +240,8 @@ type HandlerConfig struct {
 	OwnTopic   string
 	Ingest     func(text string)
 	NoticeSink func()
+	// PersistDigest stores the applied retained digest (nil: memory only).
+	PersistDigest func(string)
 	// OpenMqtt opens an E2E mqtt payload; nil means no key (plaintext only).
 	OpenMqtt func(payload string, nowMS int64) (string, Rejector)
 	NowFunc  func() int64
@@ -248,11 +253,12 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		cfg.NowFunc = func() int64 { return time.Now().UnixMilli() }
 	}
 	h := &Handler{
-		ownDevice:  cfg.OwnDevice,
-		ownTopic:   cfg.OwnTopic,
-		ingest:     cfg.Ingest,
-		noticeSink: cfg.NoticeSink,
-		nowFunc:    cfg.NowFunc,
+		ownDevice:     cfg.OwnDevice,
+		ownTopic:      cfg.OwnTopic,
+		ingest:        cfg.Ingest,
+		noticeSink:    cfg.NoticeSink,
+		persistDigest: cfg.PersistDigest,
+		nowFunc:       cfg.NowFunc,
 	}
 	if cfg.OpenMqtt != nil {
 		h.e2e = openMqttAdapter{cfg.OpenMqtt}
@@ -328,9 +334,13 @@ func (h *Handler) clipboard(payload []byte, retain bool) {
 		h.mu.Lock()
 		same := h.lastRetained == digest
 		h.lastRetained = digest
+		persist := h.persistDigest
 		h.mu.Unlock()
 		if same {
 			return // the broker redelivers retained on every reconnect
+		}
+		if persist != nil {
+			persist(digest)
 		}
 	}
 	if h.ingest != nil {

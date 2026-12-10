@@ -3,6 +3,7 @@ package uiapp
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
@@ -264,7 +265,12 @@ func TestTimeLabel(t *testing.T) {
 	if got := m.TimeLabel(today); !strings.Contains(got, ":") {
 		t.Fatalf("today label = %q, want HH:MM", got)
 	}
-	yesterday := store.Entry{SortAt: now - 26*3600_000}
+	// "Yesterday" is a calendar day, not a 24h window: pick midday of the
+	// previous day so the label does not depend on the hour the test runs
+	// (a 00:12 run made now-26h land on the day before yesterday).
+	prev := time.Now().AddDate(0, 0, -1)
+	prevMidday := time.Date(prev.Year(), prev.Month(), prev.Day(), 12, 0, 0, 0, prev.Location())
+	yesterday := store.Entry{SortAt: prevMidday.UnixMilli()}
 	if got := m.TimeLabel(yesterday); got != i18n.T("ft_yesterday") {
 		t.Fatalf("yesterday label = %q", got)
 	}

@@ -22,6 +22,12 @@ type syncStatusView struct {
 // SettingsModel.Page (the settings.go data group area).
 func (m *SettingsModel) syncGroup(c ui.C) {
 	changed := false
+	if !m.secretsLoaded {
+		sec := LoadSecrets()
+		m.webdavPassDraft = sec.WebDAVPassword
+		m.mqttPassDraft = sec.MqttPassword
+		m.secretsLoaded = true
+	}
 
 	// ---- WebDAV sync ----
 	ui.Text(c, i18nT("sync_settings_group")).FontSize(16).Bold()
@@ -31,6 +37,16 @@ func (m *SettingsModel) syncGroup(c ui.C) {
 	ui.Switch(c, &m.Store.CloudSyncEnabled, i18nT("cloud_sync_enable"))
 	m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://")
 	m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), "")
+	// The WebDAV password: a secret field (the value never reaches the
+	// accessibility tree or the snapshot); a change persists through
+	// SaveSecrets and rebuilds the engine.
+	m.secretSetting(c, &m.webdavPassDraft, i18nT("cloud_sync_webdav_password"),
+		i18nT("cloud_sync_webdav_password_placeholder"), func(v string) {
+			sec := LoadSecrets()
+			sec.WebDAVPassword = v
+			sec.SaveSecrets()
+			changed = true
+		})
 	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "tiez-sync")
 	m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600)
 	m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440)
@@ -45,6 +61,12 @@ func (m *SettingsModel) syncGroup(c ui.C) {
 	m.textSetting(c, &m.Store.MqttServer, i18nT("mqtt_server"), "mqtt.example.com")
 	m.numberSetting(c, &m.Store.MqttPort, i18nT("mqtt_port"), 1, 65535)
 	m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), "")
+	m.secretSetting(c, &m.mqttPassDraft, i18nT("mqtt_password"), "", func(v string) {
+		sec := LoadSecrets()
+		sec.MqttPassword = v
+		sec.SaveSecrets()
+		changed = true
+	})
 	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "tiez/tiez_…")
 	if m.toggle("mqttNotification", &m.Store.MqttNotification, nil) {
 		changed = true
@@ -67,6 +89,17 @@ func (m *SettingsModel) syncGroup(c ui.C) {
 // textSetting is one labelled text field (the label rides the field).
 func (m *SettingsModel) textSetting(c ui.C, value *string, label, placeholder string) {
 	ui.TextField(c, value, label, placeholder)
+}
+
+// secretSetting is a password field: Secure (bullets, no accessibility
+// value), and `onEdit` fires on the first paint after the user edited it —
+// the declared-snapshot pattern the toggles use, for a value the store keeps
+// outside SQLite.
+func (m *SettingsModel) secretSetting(c ui.C, value *string, label, placeholder string, onEdit func(string)) {
+	box := ui.TextField(c, value, label, placeholder).Secure()
+	if box.Changed() && onEdit != nil {
+		onEdit(*value)
+	}
 }
 
 // numberSetting is one labelled integer field (clamped on blur).

@@ -360,6 +360,12 @@ type SettingsModel struct {
 
 	// e2eDraft is the E2E key input's text (the key itself is a secret).
 	e2eDraft string
+	// webdavPassDraft and mqttPassDraft are the password inputs' text; the
+	// passwords themselves live in the OS secret store (SaveSecrets).
+	webdavPassDraft string
+	mqttPassDraft   string
+	// secretsLoaded guards the one-time seed of the drafts from the store.
+	secretsLoaded bool
 	// SyncStatus reports the sync engine's status to the settings page (the
 	// app wires App.SyncStatus); nil renders the disabled line.
 	SyncStatus func() syncStatusView

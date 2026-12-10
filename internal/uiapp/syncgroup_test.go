@@ -150,3 +150,36 @@ func pageText(snap app.Snapshot) []string {
 	}
 	return out
 }
+
+func TestSyncGroupPasswordField(t *testing.T) {
+	m, s := newSettingsForP3(t)
+	driver := openTallSettingsPage(t, m, 4000)
+	// The password fields render (Secure hits carry the labels).
+	joined := strings.Join(pageText(driver.Snapshot()), "|")
+	if !strings.Contains(joined, i18nT("cloud_sync_webdav_password")) {
+		t.Fatalf("webdav password field missing: %s", truncateForTest(joined, 300))
+	}
+	if !strings.Contains(joined, i18nT("mqtt_password")) {
+		t.Fatal("mqtt password field missing")
+	}
+	// Type into the WebDAV password field and verify the secret persists.
+	for _, h := range driver.Snapshot().Hits {
+		if h.Label == i18nT("cloud_sync_webdav_password") && !h.IsLabel && h.Secure {
+			b := h.Bounds
+			if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if err := driver.Type("app-pass"); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadSecrets().WebDAVPassword; got != "app-pass" {
+		t.Fatalf("webdav password = %q, want app-pass", got)
+	}
+	_ = s
+}

@@ -46,8 +46,14 @@ type Client struct {
 	mu        sync.Mutex
 	conn      net.Conn
 	connected bool
-	onMessage func(topic string, payload []byte, retain bool)
-	onStatus  func(connected bool)
+	// generation counts connections: a stale read loop (its conn already
+	// replaced) must not clear the state of the live one.
+	generation uint64
+	onMessage  func(topic string, payload []byte, retain bool)
+	onStatus   func(connected bool)
+	// onConnect runs after every successful handshake (the re-subscribe
+	// path: a broker kick or a reconnect loses the subscription).
+	onConnect func()
 
 	stop     chan struct{}
 	stopped  bool
@@ -89,6 +95,15 @@ func (c *Client) OnStatus(fn func(connected bool)) {
 	c.mu.Unlock()
 }
 
+// OnConnect installs a callback that runs after every successful handshake
+// (Dial and every Run reconnect): the subscription lives here, so a kicked
+// or re-established connection re-subscribes on its own.
+func (c *Client) OnConnect(fn func()) {
+	c.mu.Lock()
+	c.onConnect = fn
+	c.mu.Unlock()
+}
+
 // Connected reports the current connection state.
 func (c *Client) Connected() bool {
 	c.mu.Lock()
@@ -119,25 +134,35 @@ func (c *Client) Dial() error {
 		return err
 	}
 	c.mu.Lock()
+	c.generation++
+	gen := c.generation
 	c.conn = conn
 	c.mu.Unlock()
 	if err := c.handshake(); err != nil {
 		conn.Close()
 		c.mu.Lock()
-		c.conn = nil
-		c.connected = false
+		if c.generation == gen {
+			c.conn = nil
+			c.connected = false
+		}
 		c.mu.Unlock()
 		return err
 	}
 	c.mu.Lock()
 	c.connected = true
 	onStatus := c.onStatus
+	onConnect := c.onConnect
 	c.mu.Unlock()
 	if onStatus != nil {
 		onStatus(true)
 	}
+	// Subscribe on this connection (the broker may have dropped the old
+	// subscription with the old session).
+	if onConnect != nil {
+		onConnect()
+	}
 	c.wg.Add(1)
-	go c.readLoop()
+	go c.readLoop(gen)
 	return nil
 }
 
@@ -284,19 +309,22 @@ func (c *Client) write(data []byte) error {
 	return err
 }
 
-// readLoop parses packets until the connection dies.
-func (c *Client) readLoop() {
+// readLoop parses packets until the connection dies. gen is the connection
+// generation it serves: when it no longer matches, a newer connection owns
+// the state and this loop exits without touching it.
+func (c *Client) readLoop(gen uint64) {
 	defer c.wg.Done()
 	for {
 		c.mu.Lock()
 		conn := c.conn
+		stale := c.generation != gen
 		c.mu.Unlock()
-		if conn == nil {
+		if conn == nil || stale {
 			return
 		}
 		pkt, err := readPacket(conn)
 		if err != nil {
-			c.setDisconnected()
+			c.setDisconnected(gen)
 			return
 		}
 		switch pkt.typeID & 0xF0 {
@@ -368,8 +396,13 @@ func (c *Client) handlePublish(typeByte byte, body []byte) {
 	}
 }
 
-func (c *Client) setDisconnected() {
+func (c *Client) setDisconnected(gen uint64) {
 	c.mu.Lock()
+	// A stale loop's death must not clear the live connection's state.
+	if c.generation != gen {
+		c.mu.Unlock()
+		return
+	}
 	was := c.connected
 	c.connected = false
 	c.conn = nil
@@ -377,6 +410,22 @@ func (c *Client) setDisconnected() {
 	c.mu.Unlock()
 	if was && onStatus != nil {
 		onStatus(false)
+	}
+}
+
+// Restart makes a stopped client servable again (the recovery path): the
+// stopped flag clears and the current connection drops, so a running Run
+// loop dials a fresh one — which re-subscribes through OnConnect.
+func (c *Client) Restart() {
+	c.mu.Lock()
+	c.stopped = false
+	conn := c.conn
+	c.generation++ // the old read loop's death is now stale
+	c.conn = nil
+	c.connected = false
+	c.mu.Unlock()
+	if conn != nil {
+		conn.Close()
 	}
 }
 

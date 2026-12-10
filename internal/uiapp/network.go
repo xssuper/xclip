@@ -66,6 +66,9 @@ func (a *App) wireNetwork() {
 				OwnDevice: a.deviceID(),
 				OwnTopic:  a.settings.MqttTopic,
 				Ingest:    a.ingestMQTT,
+				PersistDigest: func(digest string) {
+					_ = a.Store.SettingSet("mqtt_last_retained_sha256", digest)
+				},
 				NoticeSink: func() {
 					if a.Sync != nil {
 						a.Sync.RequestSync()
@@ -78,19 +81,18 @@ func (a *App) wireNetwork() {
 			}
 			handler.SetOwnTopic(a.settings.MqttTopic)
 			client.OnMessage(handler.Message)
+			// Every connection (the first and every reconnect) carries the
+			// subscription: a broker kick or a dropped session loses it,
+			// and Run's reconnect must restore it.
+			client.OnConnect(func() {
+				_ = client.Subscribe(a.settings.MqttTopic)
+			})
 			// The retained digest survives restarts (TieZ's
 			// mqtt_last_retained_sha256).
 			if v, ok2, err := a.Store.SettingGet("mqtt_last_retained_sha256"); err == nil && ok2 {
 				handler.SetRetainedDigest(v)
 			}
-			go func() {
-				_ = client.Dial()
-				if err := client.Subscribe(a.settings.MqttTopic); err != nil {
-					// The broker refused: WebDAV polling remains.
-					_ = err
-				}
-				client.Run()
-			}()
+			go client.Run()
 			a.MQTT = client
 			a.mqttH = handler
 		}
@@ -212,17 +214,14 @@ func (a *App) trayTooltip() string {
 	return base
 }
 
-// syncNow runs one sync cycle on demand (the tray's 立即同步).
+// syncNow runs one sync cycle on demand (the tray's 立即同步). It goes
+// through the engine's wake channel: the loop is single-flight, so a cycle
+// already running merges this request instead of racing it.
 func (a *App) syncNow() {
 	if a.Sync == nil {
 		return
 	}
-	go func() {
-		_, _ = a.Sync.SyncOnce(false)
-		if a.testHost != nil {
-			a.invalidate()
-		}
-	}()
+	a.Sync.RequestSync()
 }
 
 // SyncStatus exposes the engine's status to the settings page.
