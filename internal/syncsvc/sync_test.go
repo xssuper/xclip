@@ -734,3 +734,37 @@ func TestSyncOnceSingleFlight(t *testing.T) {
 		t.Fatalf("post-cycle = %+v %v", st, err)
 	}
 }
+
+func TestHeadMergeBeforePut(t *testing.T) {
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-a")
+	seedSynced(t, s, "head merge", 1000)
+	if _, err := e.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	// A peer writes its own device section into the head between cycles.
+	headData := f.files["tiez-sync/head.json"]
+	var head webdav.SyncHead
+	if err := json.Unmarshal(headData, &head); err != nil {
+		t.Fatal(err)
+	}
+	head.Devices["dev-peer"] = &webdav.DeviceHead{LatestOpSeq: 9, SnapshotUpdatedAt: 5}
+	peerBody, _ := head.Marshal()
+	f.files["tiez-sync/head.json"] = peerBody
+	// dev-a's next cycle must keep dev-peer's section (merge-before-PUT).
+	seedSynced(t, s, "head merge two", 2000)
+	if _, err := e.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	finalData := f.files["tiez-sync/head.json"]
+	var final webdav.SyncHead
+	if err := json.Unmarshal(finalData, &final); err != nil {
+		t.Fatal(err)
+	}
+	if final.Devices["dev-peer"] == nil || final.Devices["dev-peer"].LatestOpSeq != 9 {
+		t.Fatalf("peer's head section lost: %s", finalData)
+	}
+	if final.Devices["dev-a"] == nil || final.Devices["dev-a"].LatestOpSeq < 1 {
+		t.Fatalf("own head section lost: %s", finalData)
+	}
+}

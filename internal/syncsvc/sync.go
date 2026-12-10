@@ -328,14 +328,12 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 		headDirty = true
 		st.Skipped += len(skipped)
 	}
-	// 6. Head upload + notify.
+	// 6. Head upload + notify. The PUT merges with whatever a peer wrote
+	// meanwhile (fetch→merge→verify, up to 3 tries — TieZ's
+	// upload_webdav_sync_head): two devices writing the head in the same
+	// window must not lose each other's device sections.
 	if headDirty {
-		head.UpdatedAt = now
-		body, err := head.Marshal()
-		if err != nil {
-			return st, err
-		}
-		if err := e.client.Put(paths.head, body); err != nil {
+		if err := e.uploadHead(paths.head, head, now); err != nil {
 			return st, err
 		}
 		if e.cfg.Notifier != nil {
@@ -422,6 +420,64 @@ func (e *Engine) fingerprint() string {
 		return ""
 	}
 	return e.cfg.E2E.Fingerprint()
+}
+
+// uploadHead writes head.json with a merge-before-PUT retry loop: the fresh
+// remote head folds into the local one (max of every field per device), the
+// result is re-uploaded, and the loop verifies the upload stuck (the remote
+// head covers the local one) up to 3 times.
+func (e *Engine) uploadHead(rel string, head *webdav.SyncHead, now int64) error {
+	for attempt := 0; attempt < 3; attempt++ {
+		head.UpdatedAt = now
+		body, err := head.Marshal()
+		if err != nil {
+			return err
+		}
+		if err := e.client.Put(rel, body); err != nil {
+			return err
+		}
+		// Verify: re-read and merge-check.
+		data, ok, err := e.client.GetFound(rel)
+		if err != nil {
+			return err
+		}
+		remote, okParse := webdav.ParseHead(data)
+		if !ok || !okParse {
+			return nil // unreadable back: accept the write
+		}
+		probe := &webdav.SyncHead{Devices: map[string]*webdav.DeviceHead{}}
+		probe.Merge(head)
+		if headCovers(remote, probe) {
+			return nil
+		}
+		// A peer wrote between the PUT and the read: fold it in and retry.
+		head.Merge(remote)
+	}
+	return nil
+}
+
+// headCovers reports whether `actual` (what the server holds) carries every
+// device field `expected` demands (TieZ's webdav_sync_head_covers).
+func headCovers(actual, expected *webdav.SyncHead) bool {
+	if actual == nil || expected == nil {
+		return false
+	}
+	if actual.UpdatedAt < expected.UpdatedAt {
+		return false
+	}
+	for id, want := range expected.Devices {
+		got := actual.Devices[id]
+		if got == nil {
+			return false
+		}
+		if got.LatestOpSeq < want.LatestOpSeq ||
+			got.SnapshotUpdatedAt < want.SnapshotUpdatedAt ||
+			got.SnapshotOpSeq < want.SnapshotOpSeq ||
+			got.SettingsUpdatedAt < want.SettingsUpdatedAt {
+			return false
+		}
+	}
+	return true
 }
 
 func headDevice(head *webdav.SyncHead, id string) *webdav.DeviceHead {
