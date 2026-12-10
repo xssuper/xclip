@@ -72,7 +72,7 @@ func (m *MainModel) Page(c ui.C) {
 			}
 		})
 		if m.SplitView {
-			ui.Splitter(c, &m.Split).Mins(280, 240).Label(i18nT("detail"))
+			ui.Splitter(c, &m.Split).Mins(280, 240).Label(i18nT("detail_pane"))
 			ui.Column(c).Grow(1).Children(func() {
 				m.Detail.DetailPane(c)
 			})
@@ -154,7 +154,7 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 			notifyPin(m, e)
 		}
 		if m.TagMenu != nil {
-			menu.Sub(i18nT("tag_manager"), func(sub *ui.MenuItems) {
+			menu.Sub(i18nT("tags"), func(sub *ui.MenuItems) {
 				m.TagMenu(sub, e)
 			})
 		}

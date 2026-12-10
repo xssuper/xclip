@@ -418,6 +418,7 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 			"captureFiles": settings.CaptureFiles, "captureRich": settings.CaptureRichText,
 			"cloudSyncEnabled": settings.CloudSyncEnabled, "mqttEnabled": settings.MqttEnabled,
 			"mqttNotification": settings.MqttNotification, "splitView": settings.SplitView,
+			"autoPaste": settings.AutoPaste,
 		},
 	}
 	for _, k := range settings.PrivacyKinds {
@@ -491,6 +492,10 @@ func (m *SettingsModel) Page(c ui.C) {
 				changed = true
 			}
 			ui.Switch(c, &m.Store.CaptureRichText, i18n.T("capture_rich_text"))
+			if m.toggle("autoPaste", &m.Store.AutoPaste, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.AutoPaste, i18n.T("auto_paste"))
 
 			// ---- Paste policies ----
 			ui.Text(c, i18n.T("settings_section_paste")).FontSize(16).Bold()

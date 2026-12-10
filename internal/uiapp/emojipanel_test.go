@@ -3,6 +3,7 @@ package uiapp
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vivaui/viva/app"
@@ -259,5 +260,34 @@ func TestEmojiGroupLabelsLocalised(t *testing.T) {
 	defer i18n.Set(i18n.Locale("zh"))
 	if got := groupLabel("人物"); got != "People" {
 		t.Fatalf("en groupLabel = %q, want People", got)
+	}
+}
+
+func TestFavoriteNameMatchesTieZ(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("\x89PNG\r\n\x1a\n0000")
+	path, err := saveFavoriteBytes(dir, data, "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Base(path)
+	// fav_<variable-length hex>.<ext>: no zero padding (the review's minor
+	// #15 — Rust's {:x} never pads).
+	if !strings.HasPrefix(base, "fav_") || !strings.HasSuffix(base, ".png") {
+		t.Fatalf("name = %q", base)
+	}
+	hashPart := strings.TrimSuffix(strings.TrimPrefix(base, "fav_"), ".png")
+	if strings.HasPrefix(hashPart, "0") && len(hashPart) > 1 {
+		t.Fatalf("hash is zero-padded: %q", hashPart)
+	}
+	// The extension set is TieZ's: avif in, bmp out.
+	if _, err := saveFavoriteBytes(dir, data, "avif"); err != nil {
+		t.Fatalf("avif rejected: %v", err)
+	}
+	if _, err := saveFavoriteBytes(dir, data, "bmp"); err == nil {
+		t.Fatal("bmp should be rejected (TieZ's normalize_image_ext)")
+	}
+	if _, err := saveFavoriteBytes(dir, data, "tiff"); err == nil {
+		t.Fatal("unknown ext should be rejected")
 	}
 }

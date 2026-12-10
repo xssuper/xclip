@@ -1,9 +1,11 @@
 package uiapp
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tiez/internal/stablehash"
@@ -23,6 +25,9 @@ func saveFavoriteBytes(dataDir string, data []byte, ext string) (string, error) 
 		return "", err
 	}
 	ext = normaliseFavExt(ext)
+	if ext == "" {
+		return "", fmt.Errorf("favorites: unsupported image type %q", ext)
+	}
 	name := "fav_" + hexOf(stablehash.Bytes(data)) + "." + ext
 	path := filepath.Join(dir, name)
 	if _, err := os.Stat(path); err == nil {
@@ -34,29 +39,31 @@ func saveFavoriteBytes(dataDir string, data []byte, ext string) (string, error) 
 	return path, nil
 }
 
+// normaliseFavExt is TieZ's normalize_image_ext: png/jpg/webp/gif/
+// avif, and an unknown extension is REJECTED ("" — the caller
+// treats it as unsupported), not defaulted to png.
 func normaliseFavExt(ext string) string {
 	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case "gif":
-		return "gif"
+	case "png":
+		return "png"
 	case "jpg", "jpeg":
 		return "jpg"
 	case "webp":
 		return "webp"
-	case "bmp":
-		return "bmp"
+	case "gif":
+		return "gif"
+	case "avif":
+		return "avif"
 	default:
-		return "png"
+		return ""
 	}
 }
 
+// hexOf is Rust's format!("{:x}", hash): variable-length lowercase
+// hex, no zero padding (the review's minor #15 — the padded form
+// never matched a TieZ favourites directory).
 func hexOf(v uint64) string {
-	const digits = "0123456789abcdef"
-	out := make([]byte, 16)
-	for i := 15; i >= 0; i-- {
-		out[i] = digits[v&0xf]
-		v >>= 4
-	}
-	return string(out)
+	return strconv.FormatUint(v, 16)
 }
 
 // favoritePathsIn lists the favourite images in a directory, sorted.

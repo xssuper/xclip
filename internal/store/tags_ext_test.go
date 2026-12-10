@@ -154,3 +154,38 @@ func TestRenameTagMergesIntoExisting(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteTagFromAllRefreshesTagsColumn(t *testing.T) {
+	s := openMem(t)
+	id, err := s.Insert(&Entry{
+		ContentType: "text", Content: "tagged", Preview: "tagged",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+		Tags: []string{"gone"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateTag("gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteTagFromAll("gone"); err != nil {
+		t.Fatal(err)
+	}
+	// The denormalised column must be [] now (the review's minor #14: the
+	// refresh ran after the delete and missed the row).
+	var tags string
+	if err := s.DB().QueryRow(`SELECT tags FROM clipboard_history WHERE id=?`, id).Scan(&tags); err != nil {
+		t.Fatal(err)
+	}
+	if tags != "[]" {
+		t.Fatalf("tags column = %q, want []", tags)
+	}
+	// And a reader through Get agrees.
+	back, err := s.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Tags) != 0 {
+		t.Fatalf("tags = %v, want none", back.Tags)
+	}
+}

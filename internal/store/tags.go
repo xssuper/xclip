@@ -1,6 +1,9 @@
 package store
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // TagInfo is one saved tag with its entry count.
 type TagInfo struct {
@@ -141,17 +144,44 @@ func (s *Store) DeleteTagFromAll(name string) (int, error) {
 	if _, err := tx.Exec(`DELETE FROM saved_tags WHERE name=?`, name); err != nil {
 		return 0, err
 	}
+	// Collect the affected ids BEFORE the delete: the refresh below keys on
+	// entry_tags, and the deleted rows are gone from it (the review's minor
+	// #14 — the tags column kept the stale JSON).
+	rows, err := tx.Query(`SELECT DISTINCT entry_id FROM entry_tags WHERE tag=?`, name)
+	if err != nil {
+		return 0, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
 	if _, err := tx.Exec(`DELETE FROM entry_tags WHERE tag=?`, name); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`
-		UPDATE clipboard_history
-		SET tags = (SELECT COALESCE(
+	if len(ids) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		if _, err := tx.Exec(`
+			UPDATE clipboard_history
+			SET tags = (SELECT COALESCE(
 			'[' || GROUP_CONCAT('"' || tag || '"', ',') || ']',
 			'[]')
-		FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id)
-		WHERE id IN (SELECT entry_id FROM entry_tags)`, name); err != nil {
-		return 0, err
+			FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id)
+			WHERE id IN (`+placeholders+`)`, args...); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

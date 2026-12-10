@@ -611,3 +611,30 @@ func TestCustomRulesPersistNewlineFormat(t *testing.T) {
 		t.Fatalf("reload = %q, want %q", strings.Join(back.PrivacyCustomRules, "|"), rules)
 	}
 }
+
+func TestAutoPasteSwitchPersists(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	if st.AutoPaste {
+		t.Fatal("auto paste should default off")
+	}
+	m := NewSettingsModel(s, st)
+	driver := openTallSettingsPage(t, m, 4000)
+	if !clickHit(t, driver, i18n.T("auto_paste")) {
+		t.Fatal("auto paste switch missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !st.AutoPaste {
+		t.Fatal("the switch did not flip the setting")
+	}
+	back := LoadSettings(s)
+	if !back.AutoPaste {
+		t.Fatal("auto paste did not persist")
+	}
+}

@@ -5,9 +5,11 @@ import (
 
 	"github.com/vivaui/viva/ui"
 
+	"github.com/vivaui/viva/app"
 	"tiez/internal/clipops"
 	"tiez/internal/i18n"
 	"tiez/internal/store"
+
 	"tiez/internal/thumbs"
 )
 
@@ -44,7 +46,7 @@ func (d *DetailModel) DetailPane(c ui.C) {
 	e := d.Selected
 	if e == nil {
 		ui.Column(c).Fill().Items(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("no_items")).Muted()
+			ui.Text(c, i18n.T("detail_empty")).Muted()
 		})
 		return
 	}
@@ -76,15 +78,35 @@ func (d *DetailModel) DetailPane(c ui.C) {
 		// Tags.
 		ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 			for _, tag := range e.Tags {
-				tagChip(c, tag)
+				// The review's minor #16: the chip was display-only; a
+				// press removes the tag.
+				if tagChip(c, tag) && d.SetTags != nil {
+					var kept []string
+					for _, t := range e.Tags {
+						if t != tag {
+							kept = append(kept, t)
+						}
+					}
+					d.SetTags(*e, kept)
+				}
 			}
 			if d.SetTags != nil {
 				input := ui.TextField(c, &d.TagInput, "", i18n.T("add_tag")).Grow(1)
 				_ = input
 				if ui.Button(c, i18n.T("add_tag")).Ghost().Clicked() {
 					if t := strings.TrimSpace(d.TagInput); t != "" {
-						tags := append(append([]string{}, e.Tags...), t)
-						d.SetTags(*e, tags)
+						// Deduplicate before appending (the review's minor
+						// #16: the in-memory slice showed the tag twice).
+						dup := false
+						for _, existing := range e.Tags {
+							if existing == t {
+								dup = true
+							}
+						}
+						if !dup {
+							tags := append(append([]string{}, e.Tags...), t)
+							d.SetTags(*e, tags)
+						}
 						d.TagInput = ""
 					}
 				}
@@ -116,7 +138,7 @@ func (d *DetailModel) contentPane(c ui.C, e store.Entry) {
 		if text, truncated, err := ReadTextFilePreview(path); err == nil {
 			ui.Paragraph(c, text, 40)
 			if truncated {
-				ui.Text(c, i18n.T("loading")).Muted()
+				ui.Text(c, i18n.T("detail_truncated")).Muted()
 			}
 		} else if d.Open != nil {
 			ui.Text(c, path).Muted()
@@ -129,7 +151,11 @@ func (d *DetailModel) contentPane(c ui.C, e store.Entry) {
 	case "rich_text":
 		mode := clipops.RichDisplay(e.Content, derefStr(e.HTMLContent), e.SourceApp, derefStr(e.SourceAppPath), "")
 		if mode == clipops.RichDisplayImage {
-			ui.Text(c, i18n.T("type_rich_text")).Muted()
+			// The bitmap fallback: the attachment's thumbnail when it is
+			// an image file, the file icon otherwise, the label last
+			// (the review's minor #13 — a bare text line was the
+			// placeholder).
+			d.richImageFallback(c, e)
 		} else {
 			ui.Paragraph(c, e.Content, 40)
 		}
@@ -138,8 +164,10 @@ func (d *DetailModel) contentPane(c ui.C, e store.Entry) {
 	}
 }
 
-func tagChip(c ui.C, tag string) {
-	ui.Text(c, tag).Muted().FontSize(11)
+// tagChip renders one tag and reports whether it was pressed (the
+// removable-chip path, the review's minor #16).
+func tagChip(c ui.C, tag string) bool {
+	return ui.Text(c, tag).Muted().FontSize(11).Clicked()
 }
 
 func derefStr(s *string) string {
@@ -165,4 +193,22 @@ func thumbnailFor(c ui.C, e store.Entry) *ui.Bitmap {
 		return nil
 	}
 	return &bm
+}
+
+// richImageFallback renders the rich_text image-mode placeholder: the
+// attachment's thumbnail when the source path is an image file, the file
+// icon otherwise, and the type label when neither resolves.
+func (d *DetailModel) richImageFallback(c ui.C, e store.Entry) {
+	path := strings.TrimSpace(e.Content)
+	if path != "" {
+		if bm, err := thumbs.Thumbnail(path, 320); err == nil {
+			ui.Image(c, bm)
+			return
+		}
+		if bm, err := app.FileIcon(path, 64); err == nil {
+			ui.Image(c, bm)
+			return
+		}
+	}
+	ui.Text(c, i18n.T("type_rich_text")).Muted()
 }
