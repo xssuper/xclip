@@ -511,3 +511,39 @@ func TestClickCopyOnlySkipsSimulatedPaste(t *testing.T) {
 		t.Fatalf("clipboard = %q", text)
 	}
 }
+
+func TestRowHasDividerAndPinTooltip(t *testing.T) {
+	// The UI pass: a dense list carries a hairline between rows, and the pin
+	// marker names itself through a tooltip (an icon-only marker needs one).
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "a", Preview: "a", IsPinned: true},
+		store.Entry{Content: "b", Preview: "b"},
+	)
+	m.Refresh()
+	driver := openMain(t, m)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	snap := driver.Snapshot()
+	// The pinned row's tooltip target carries the "pinned" label.
+	found := false
+	for _, h := range snap.Hits {
+		if h.Label == i18n.T("pinned") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("pinned marker has no tooltip identity")
+	}
+	// Dividers rendered (the hairlines between rows).
+	dividers := 0
+	for _, p := range snap.Primitives {
+		if p.Kind == app.RectanglePrimitive && p.Bounds.Height <= 2 {
+			dividers++
+		}
+	}
+	if dividers == 0 {
+		t.Fatal("no row dividers rendered")
+	}
+}

@@ -455,6 +455,7 @@ func (m *SettingsModel) Page(c ui.C) {
 
 			// ---- General ----
 			ui.Text(c, i18n.T("general_settings")).FontSize(18).Bold()
+			ui.Divider(c)
 			ui.Text(c, i18n.T("language")).Muted()
 			langs := []string{"zh", "en", "tw"}
 			lang := m.Store.Language
@@ -477,7 +478,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			ui.Switch(c, &m.Store.Autostart, i18n.T("autostart"))
 
 			// ---- Clipboard ----
-			ui.Text(c, i18n.T("clipboard_settings")).FontSize(16).Bold()
+			sectionHeader(c, i18n.T("clipboard_settings"))
 			if m.toggle("dedup", &m.Store.Dedup, nil) {
 				changed = true
 			}
@@ -500,7 +501,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			ui.Switch(c, &m.Store.AutoPaste, i18n.T("auto_paste"))
 
 			// ---- Paste policies ----
-			ui.Text(c, i18n.T("settings_section_paste")).FontSize(16).Bold()
+			sectionHeader(c, i18n.T("settings_section_paste"))
 			if m.toggle("deleteAfterPaste", &m.Store.DeleteAfterPaste, nil) {
 				changed = true
 			}
@@ -519,7 +520,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			ui.Switch(c, &m.Store.ArrowKeySelection, i18n.T("arrow_key_selection"))
 
 			// ---- Privacy ----
-			ui.Text(c, i18n.T("settings_section_privacy")).FontSize(16).Bold()
+			sectionHeader(c, i18n.T("settings_section_privacy"))
 			if m.toggle("privacy", &m.Store.PrivacyProtection, nil) {
 				changed = true
 			}
@@ -532,7 +533,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			}
 
 			// ---- Shortcuts (display) ----
-			ui.Text(c, i18n.T("settings_section_shortcuts")).FontSize(16).Bold()
+			sectionHeader(c, i18n.T("settings_section_shortcuts"))
 			ui.Text(c, i18n.T("global_hotkey")+": "+m.Store.OpenHotkey).Muted()
 			ui.Text(c, i18n.T("search_hotkey_label")+": "+m.Store.SearchHotkey).Muted()
 			ui.Text(c, i18n.T("sequential_paste_hotkey_label")+": "+m.Store.SequentialHotkey).Muted()
@@ -545,7 +546,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			}
 
 			// ---- Data ----
-			ui.Text(c, i18n.T("data_management")).FontSize(16).Bold()
+			sectionHeader(c, i18n.T("data_management"))
 			if m.OpenDataFolder != nil && ui.Button(c, i18n.T("open_data_folder")).Outline().Clicked() {
 				m.OpenDataFolder()
 			}
@@ -555,6 +556,14 @@ func (m *SettingsModel) Page(c ui.C) {
 			}
 		})
 	})
+}
+
+// sectionHeader is one settings section's heading: the title plus a hairline
+// divider under it, so the long scrolling page reads as distinct groups
+// instead of one undifferentiated column of bold lines.
+func sectionHeader(c ui.C, title string) {
+	ui.Text(c, title).FontSize(16).Bold()
+	ui.Divider(c)
 }
 
 // kindsRow declares the privacy kinds as a row of switches (the six kinds

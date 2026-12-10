@@ -30,7 +30,7 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 	}
 
 	// ---- WebDAV sync ----
-	ui.Text(c, i18nT("sync_settings_group")).FontSize(16).Bold()
+	sectionHeader(c, i18nT("sync_settings_group"))
 	if m.toggle("cloudSyncEnabled", &m.Store.CloudSyncEnabled, nil) {
 		changed = true
 	}
@@ -55,7 +55,7 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 	}
 
 	// ---- MQTT ----
-	ui.Text(c, i18nT("mqtt_settings")).FontSize(16).Bold()
+	sectionHeader(c, i18nT("mqtt_settings"))
 	if m.toggle("mqttEnabled", &m.Store.MqttEnabled, nil) {
 		changed = true
 	}
@@ -76,11 +76,11 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 	ui.Switch(c, &m.Store.MqttNotification, i18nT("mqtt_notification_enabled"))
 
 	// ---- E2E encryption ----
-	ui.Text(c, i18nT("e2e_encryption")).FontSize(16).Bold()
+	sectionHeader(c, i18nT("e2e_encryption"))
 	m.e2eKeyRow(c)
 
 	// ---- Status ----
-	ui.Text(c, i18nT("sync_status")).FontSize(16).Bold()
+	sectionHeader(c, i18nT("sync_status"))
 	ui.Text(c, m.syncStatusLine()).Muted()
 
 	return changed

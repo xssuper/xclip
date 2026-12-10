@@ -638,3 +638,41 @@ func TestAutoPasteSwitchPersists(t *testing.T) {
 		t.Fatal("auto paste did not persist")
 	}
 }
+
+func TestSectionHeadersHaveDividers(t *testing.T) {
+	// The UI pass: every settings section heading is followed by a hairline
+	// divider, so the long scrolling page reads as distinct groups.
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := NewSettingsModel(s, LoadSettings(s))
+	driver := openTallSettingsPage(t, m, 4000)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	snap := driver.Snapshot()
+	// Count the section headings and the thin rectangle primitives (dividers).
+	heads := 0
+	for _, l := range snap.Labels {
+		switch l.Value {
+		case i18n.T("general_settings"), i18n.T("clipboard_settings"),
+			i18n.T("settings_section_paste"), i18n.T("settings_section_privacy"),
+			i18n.T("settings_section_shortcuts"), i18n.T("data_management"):
+			heads++
+		}
+	}
+	if heads < 6 {
+		t.Fatalf("only %d section headings rendered", heads)
+	}
+	dividers := 0
+	for _, p := range snap.Primitives {
+		if p.Kind == app.RectanglePrimitive && p.Bounds.Height > 0 && p.Bounds.Height <= 2 {
+			dividers++
+		}
+	}
+	if dividers < heads {
+		t.Fatalf("%d dividers for %d headings; a section lost its divider", dividers, heads)
+	}
+}

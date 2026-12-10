@@ -51,11 +51,13 @@ func (d *DetailModel) DetailPane(c ui.C) {
 		return
 	}
 	ui.Column(c).Fill().Pad(16).Gap(10).Children(func() {
-		// Header: type + time + actions.
+		// Header: type + time + actions. Copy is the pane's primary action and
+		// renders filled; pin and delete stay secondary. A divider separates
+		// the header from the content so the pane reads as header over body.
 		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.Text(c, TypeLabel(e.ContentType)).Bold()
 			ui.Text(c, timeLabelFor(*e)).Muted().Grow(1)
-			if d.Copy != nil && ui.Button(c, i18n.T("copy")).Ghost().Clicked() {
+			if d.Copy != nil && ui.Button(c, i18n.T("copy")).Clicked() {
 				d.Copy(*e)
 			}
 			if d.TogglePin != nil {
@@ -71,6 +73,7 @@ func (d *DetailModel) DetailPane(c ui.C) {
 				d.Delete(*e)
 			}
 		})
+		ui.Divider(c)
 
 		// Content.
 		d.contentPane(c, *e)
@@ -164,10 +167,12 @@ func (d *DetailModel) contentPane(c ui.C, e store.Entry) {
 	}
 }
 
-// tagChip renders one tag and reports whether it was pressed (the
-// removable-chip path, the review's minor #16).
+// tagChip renders one tag as a pill badge and reports whether it was
+// pressed (the removable-chip path, the review's minor #16). A Badge gives
+// the chip its background, padding and radius; a bare muted text read as
+// loose words, not as something you can act on.
 func tagChip(c ui.C, tag string) bool {
-	return ui.Text(c, tag).Muted().FontSize(11).Clicked()
+	return ui.Badge(c, tag).FontSize(11).Clicked()
 }
 
 func derefStr(s *string) string {

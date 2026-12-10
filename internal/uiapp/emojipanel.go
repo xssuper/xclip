@@ -8,6 +8,7 @@ import (
 	"tiez/internal/emojidata"
 	"tiez/internal/i18n"
 	"tiez/internal/store"
+	"tiez/internal/thumbs"
 )
 
 // EmojiPanelModel is the emoji window: grouped browsing, click to copy
@@ -157,7 +158,16 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 				// must not move a click to the wrong favourite.
 				row := ui.Row(c.KeyInt(i))
 				_ = row
-				if ui.Button(c, "🖼").Ghost().Tooltip(path).Clicked() {
+				// The favourite's own thumbnail, not a generic glyph: a grid
+				// of identical 🖼 placeholders told you nothing about which
+				// image was which. A button with children keeps the click.
+				cell := ui.Button(c, "").Ghost().Tooltip(path)
+				if bm, err := thumbs.Thumbnail(path, 56); err == nil {
+					cell.Children(func() { ui.Image(c, bm) })
+				} else {
+					cell.Children(func() { ui.Text(c, "🖼") })
+				}
+				if cell.Clicked() {
 					m.insertFileFavorite(path)
 				}
 				// The review's important #7: favourites had no remove path.

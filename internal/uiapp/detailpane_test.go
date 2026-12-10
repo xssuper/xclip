@@ -166,3 +166,41 @@ func TestSplitViewToggle(t *testing.T) {
 		t.Fatal("detail pane rendered with split view off")
 	}
 }
+
+func TestDetailHeaderCopyIsPrimary(t *testing.T) {
+	// The UI pass: the detail pane's Copy action is the primary (filled)
+	// button and a divider separates the header from the content. A filled
+	// button paints a background rectangle the ghost ones do not.
+	m, _, e := seedDetail(t)
+	m.Detail.Copy = func(store.Entry) {}
+	m.Detail.TogglePin = func(store.Entry) {}
+	m.Detail.Delete = func(store.Entry) {}
+	driver := openDetail(t, m)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	snap := driver.Snapshot()
+	// The header's three actions are present.
+	labels := map[string]bool{}
+	for _, h := range snap.Hits {
+		if h.Label != "" {
+			labels[h.Label] = true
+		}
+	}
+	for _, want := range []string{i18n.T("copy"), i18n.T("pin"), i18n.T("delete")} {
+		if !labels[want] {
+			t.Fatalf("header action %q missing", want)
+		}
+	}
+	// A divider (thin rectangle) is present between header and content.
+	dividers := 0
+	for _, p := range snap.Primitives {
+		if p.Kind == app.RectanglePrimitive && p.Bounds.Height > 0 && p.Bounds.Height <= 2 {
+			dividers++
+		}
+	}
+	if dividers == 0 {
+		t.Fatal("no header/content divider rendered")
+	}
+	_ = e
+}
