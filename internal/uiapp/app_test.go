@@ -776,3 +776,19 @@ func TestSequentialModeOffPastesLatest(t *testing.T) {
 		t.Fatalf("queue formed with sequential mode off: %d", a.seqQueue.Len())
 	}
 }
+
+func TestNotifyDedupWindow(t *testing.T) {
+	// TieZ's LAST_NOTIFIED: the same text within 10 seconds notifies once;
+	// after the window it notifies again (a genuine repeat).
+	a := &App{}
+	a.notifyIncoming("same text")
+	if a.lastNotified != "same text" {
+		t.Fatalf("lastNotified = %q", a.lastNotified)
+	}
+	a.notifyIncoming("same text") // within the window: deduped
+	a.lastNotifiedAt = time.Now().Add(-11 * time.Second)
+	a.notifyIncoming("same text") // window passed: notifies again
+	if !a.lastNotifiedAt.After(time.Now().Add(-2 * time.Second)) {
+		t.Fatal("lastNotifiedAt not refreshed")
+	}
+}

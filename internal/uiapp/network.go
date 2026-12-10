@@ -156,10 +156,13 @@ func (a *App) notifyIncoming(text string) {
 	if len(folded) > 120 {
 		folded = folded[:120] + "…"
 	}
-	if folded == a.lastNotified {
+	// TieZ's LAST_NOTIFIED: the same text within 10 seconds notifies
+	// once; after that it notifies again (a genuine repeat).
+	if folded == a.lastNotified && time.Since(a.lastNotifiedAt) < 10*time.Second {
 		return
 	}
 	a.lastNotified = folded
+	a.lastNotifiedAt = time.Now()
 	if a.main != nil && a.main.Notify != nil {
 		a.main.Notify(i18n.T("app_name"), folded)
 		return

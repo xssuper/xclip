@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -62,8 +63,9 @@ type App struct {
 	// recovery watches the network for wake/change events.
 	recovery *RecoveryDetector
 	// lastNotified is the MQTT notification's same-text dedup (TieZ's
-	// LAST_NOTIFIED).
-	lastNotified string
+	// LAST_NOTIFIED: a 10-second window, not "forever").
+	lastNotified   string
+	lastNotifiedAt time.Time
 	// recoveryStarted guards the recovery loop's single start (wireNetwork
 	// runs on every settings save).
 	recoveryStarted bool
@@ -469,11 +471,15 @@ func (a *App) wireDetail() {
 	d.Reveal = func(e store.Entry) { _ = a.RevealEntry(e) }
 	d.SaveNote = func(e store.Entry, note string) {
 		_ = a.Store.SetNote(e.ID, note)
+		// TieZ wakes the sync on a note save (update_entry_note →
+		// request_cloud_sync); an edit is worth pushing at once.
+		a.syncNow()
 		a.main.Refresh()
 		a.invalidate()
 	}
 	d.SetTags = func(e store.Entry, tags []string) {
 		_ = a.Store.SetTags(e.ID, tags)
+		a.syncNow()
 		a.main.Refresh()
 		a.invalidate()
 	}
@@ -506,6 +512,7 @@ func (a *App) tagSubmenu(menu *ui.MenuItems, e store.Entry) {
 					tags = append(tags, tag)
 				}
 				_ = a.Store.SetTags(e.ID, tags)
+				a.syncNow()
 				a.main.Refresh()
 				a.invalidate()
 			}
