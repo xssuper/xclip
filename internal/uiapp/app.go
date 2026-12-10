@@ -110,6 +110,16 @@ func (a *App) boot(opts Options) error {
 	i18n.Set(i18n.Locale(a.settings.Language))
 	a.settingsModel = NewSettingsModel(a.Store, a.settings)
 	a.settingsModel.OnSave = a.onSettingsSaved
+	a.settingsModel.OnAutostart = func(enabled bool) {
+		_ = app.SetAutostart(app.Autostart{ID: "name.tiez", Name: "TieZ"}, enabled)
+	}
+	// Calibrate the autostart setting from the OS: the registry/startup list
+	// is the truth, the settings row can drift.
+	if enabled, err := app.AutostartEnabled("name.tiez"); err == nil && enabled != a.settings.Autostart {
+		a.settings.Autostart = enabled
+		a.settings.Save(a.Store)
+	}
+	a.applyPipelineSettings()
 
 	a.main = &MainModel{Store: a.Store}
 	a.main.Notify = func(title, body string) { a.notify(title, body) }
@@ -354,8 +364,20 @@ func (a *App) onSettingsSaved() {
 	}
 	a.hotkeys = nil
 	a.registerHotkeys()
+	a.applyPipelineSettings()
 	a.main.Refresh()
 	a.invalidate()
+}
+
+// applyPipelineSettings pushes the settings' behavioural flags into the
+// capture pipeline (dedup, persistence) — the toggles are only real when the
+// pipeline reads them.
+func (a *App) applyPipelineSettings() {
+	if a.Pipeline == nil || a.settings == nil {
+		return
+	}
+	a.Pipeline.Dedup = a.settings.Dedup
+	a.Pipeline.Persistent = a.settings.Persistence
 }
 
 func (a *App) quit() {

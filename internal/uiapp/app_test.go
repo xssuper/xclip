@@ -230,3 +230,35 @@ func (h *testHost) statusMenuFor(t *testing.T, item *app.StatusItem) []app.MenuI
 	}
 	return h.status[0].Menu()
 }
+
+func TestSettingsTogglesReachPipeline(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	if a.Pipeline == nil || a.settings == nil {
+		t.Fatal("pipeline or settings missing after boot")
+	}
+	// Defaults: dedup and persistence on.
+	if !a.Pipeline.Dedup || !a.Pipeline.Persistent {
+		t.Fatalf("pipeline defaults wrong: dedup=%v persistent=%v", a.Pipeline.Dedup, a.Pipeline.Persistent)
+	}
+	// Flip through the settings and re-apply.
+	a.settings.Dedup = false
+	a.settings.Persistence = false
+	a.applyPipelineSettings()
+	if a.Pipeline.Dedup || a.Pipeline.Persistent {
+		t.Fatalf("toggles did not reach the pipeline: dedup=%v persistent=%v", a.Pipeline.Dedup, a.Pipeline.Persistent)
+	}
+}
+
+func TestAutostartWired(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	if a.settingsModel == nil {
+		t.Fatal("settings model missing")
+	}
+	if a.settingsModel.OnAutostart == nil {
+		t.Fatal("OnAutostart not wired — the toggle would only write the store")
+	}
+}
