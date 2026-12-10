@@ -1,0 +1,4 @@
+[app]
+name = "TieZ"
+id = "name.tiez.tiez"
+package = "./cmd/tiez"
