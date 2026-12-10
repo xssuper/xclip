@@ -33,6 +33,11 @@ type Entry struct {
 	MoveToGroupHotkey       string
 	MoveToGroupHotkeyGlobal bool
 	TagsUpdatedAt           int64
+
+	// ImageHash is the in-flight content hash of a captured image (TieZ's
+	// PipelineContext.image_content_hash); it feeds ContentHash on persist and
+	// is never stored as its own column.
+	ImageHash int64
 }
 
 // ErrNotFound is returned by Get for a missing id.
@@ -326,4 +331,55 @@ func b(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// FindTextCandidates returns ids whose text-family content matches (hash or
+// exact), newest first — clipboard_repo.rs find_text_candidates_with_conn.
+func (s *Store) FindTextCandidates(content string) ([]int64, error) {
+	hash := CalcTextHash(content)
+	rows, err := s.db.Query(`
+		SELECT id FROM clipboard_history
+		WHERE content_type IN ('text','code','url','rich_text')
+		  AND (content_hash = ? OR content = ?)
+		ORDER BY sort_at DESC, id DESC`, hash, content)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// FindByContent returns one matching id for a non-text content type
+// (clipboard_repo.rs find_by_content_with_conn); 0 when nothing matches.
+func (s *Store) FindByContent(content, contentType string) (int64, error) {
+	if contentType == "image" {
+		if hash, ok := ImageHashOf(content); ok {
+			var id int64
+			err := s.db.QueryRow(`
+				SELECT id FROM clipboard_history
+				WHERE (content_type = 'image' AND content_hash = ?) OR content = ?`, hash, content).Scan(&id)
+			if err != nil {
+				return 0, nil // sql: no rows
+			}
+			return id, nil
+		}
+	}
+	hash := CalcTextHash(content)
+	var id int64
+	err := s.db.QueryRow(`
+		SELECT id FROM clipboard_history
+		WHERE (content_type = ? AND content_hash = ?) OR (content_type = ? AND content = ?)`,
+		contentType, hash, contentType, content).Scan(&id)
+	if err != nil {
+		return 0, nil
+	}
+	return id, nil
 }

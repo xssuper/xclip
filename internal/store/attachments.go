@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,4 +112,36 @@ func ClearSessionRoot(dataDir string) error {
 		return fmt.Errorf("attachments: clear session: %w", err)
 	}
 	return os.MkdirAll(root, 0o755)
+}
+
+// ImageHashOf hashes an image reference (a file path or a data: URL) the way
+// clipboard_repo.rs find_by_content does for image dedup; false when neither
+// reads as an image.
+func ImageHashOf(content string) (int64, bool) {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return 0, false
+	}
+	if !strings.HasPrefix(trimmed, "data:") {
+		if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
+			if data, err := os.ReadFile(trimmed); err == nil {
+				return int64(stablehash.Bytes(data)), true
+			}
+		}
+		return 0, false
+	}
+	// data:<mime>;base64,<payload>
+	parts := strings.SplitN(trimmed, ",", 2)
+	if len(parts) != 2 {
+		return 0, false
+	}
+	payload := strings.NewReplacer("\r", "", "\n", "").Replace(parts[1])
+	if payload == "" {
+		return 0, false
+	}
+	data, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return 0, false
+	}
+	return int64(stablehash.Bytes(data)), true
 }
