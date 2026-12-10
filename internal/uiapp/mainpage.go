@@ -130,27 +130,34 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		preview = typeName(e.ContentType)
 	}
 	row.Element.Children(func() {
-		if lead := m.RowLead(e); lead != nil {
-			ui.Image(c, *lead)
-		}
-		ui.Text(c, preview).Ellipsis().Grow(1)
-		ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
-		ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11)
-		if e.IsPinned {
-			// The pin marker is icon-only; Text is an identity-less leaf, so
-			// the tooltip lives on a Row given an identity through Hit.
-			ui.Row(c).Hit(ui.ID(c), i18nT("pinned")).
-				Tooltip(i18nT("pinned")).Children(func() {
-				ui.Text(c, "📌")
+		// The row's Element is a Row: a Divider declared with its C paints
+		// vertical (1px wide) at the row's end, not a hairline between rows.
+		// Wrap the content in a Column so the hairline under it is horizontal
+		// and spans the row — a dense list of near-identical rows otherwise
+		// reads as one blob.
+		ui.Column(c).Grow(1).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				if lead := m.RowLead(e); lead != nil {
+					ui.Image(c, *lead)
+				}
+				ui.Text(c, preview).Ellipsis().Grow(1)
+				ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
+				ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11)
+				if e.IsPinned {
+					// The pin marker is icon-only; Text is an identity-less
+					// leaf, so the tooltip lives on a Row given an identity.
+					ui.Row(c).Hit(ui.ID(c), i18nT("pinned")).
+						Tooltip(i18nT("pinned")).Children(func() {
+						ui.Text(c, "📌")
+					})
+
+				}
 			})
-		}
+			if row.Index < len(m.Entries)-1 {
+				ui.Divider(c)
+			}
+		})
 	})
-	// A hairline under every row but the last: a dense list of near-identical
-	// rows reads as one blob without it (the hover/selected fills already
-	// mark the active row; this separates the rest).
-	if row.Index < len(m.Entries)-1 {
-		ui.Divider(c)
-	}
 
 	// Context menu: copy, pin toggle, tags, note, delete. The menu body runs
 	// while the menu is open, inside the paint that declared it; viva vet
