@@ -637,3 +637,33 @@ func TestMqttNotificationOnIngest(t *testing.T) {
 		t.Fatalf("notifications with the switch off = %v", notified)
 	}
 }
+
+func TestDeviceIDStableAcrossReinstall(t *testing.T) {
+	// The machine-id derivation: two engines over the same machine produce
+	// the same id even with fresh stores (the wiped-data-directory reinstall).
+	id1 := (&App{Store: openTmpStore(t)}).deviceID()
+	id2 := (&App{Store: openTmpStore(t)}).deviceID()
+	if id1 == "" || id1 != id2 {
+		t.Fatalf("device ids differ across stores: %q vs %q", id1, id2)
+	}
+	if !strings.HasPrefix(id1, "dev-") {
+		t.Fatalf("device id = %q", id1)
+	}
+	// A stored id wins over the derivation.
+	s := openTmpStore(t)
+	a := &App{Store: s}
+	_ = s.SettingSet("app.anon_id", "dev-stored")
+	if a.deviceID() != "dev-stored" {
+		t.Fatalf("stored id lost: %q", a.deviceID())
+	}
+}
+
+func openTmpStore(t *testing.T) *store.Store {
+	t.Helper()
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}

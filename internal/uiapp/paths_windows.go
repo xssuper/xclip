@@ -5,6 +5,8 @@ package uiapp
 import (
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/windows/registry"
 )
 
 func appDataDir() (string, error) {
@@ -16,4 +18,20 @@ func appDataDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, "AppData", "Roaming"), nil
+}
+
+// machineGUID reads the Windows MachineGuid registry value (the stable
+// per-install identity TieZ's anon_id derives from).
+func machineGUID() (string, bool, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE,
+		`SOFTWARE\Microsoft\Cryptography`, registry.QUERY_VALUE)
+	if err != nil {
+		return "", false, err
+	}
+	defer key.Close()
+	value, _, err := key.GetStringValue("MachineGuid")
+	if err != nil {
+		return "", false, err
+	}
+	return value, true, nil
 }

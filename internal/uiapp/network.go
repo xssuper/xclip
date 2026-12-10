@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -181,8 +182,10 @@ func (a *App) publishNotice(deviceID string) {
 	_ = a.MQTT.Publish(topic, payload, 1, false)
 }
 
-// deviceID is the anonymous per-install id (TieZ's app.anon_id): generated
-// once, stored, never synced.
+// deviceID is the anonymous per-install id (TieZ's app.anon_id): derived
+// from the machine id so a reinstall with a wiped data directory keeps the
+// same identity (the server does not see a new device), stored and never
+// synced. Upstream corrects drift the same way (build_anon_id(machine_id)).
 func (a *App) deviceID() string {
 	if v, ok, err := a.Store.SettingGet("app.anon_id"); err == nil && ok && v != "" {
 		return v
@@ -208,6 +211,11 @@ func shortHash(s string) string {
 }
 
 func newDeviceID() string {
+	// The machine id: the Windows MachineGuid registry value, or the host's
+	// machine name where the registry is unreachable (tests, other OS).
+	if id := machineID(); id != "" {
+		return "dev-" + shortHash(id)
+	}
 	return fmt.Sprintf("dev-%x", shortHash(fmt.Sprintf("%d", time.Now().UnixMilli())))
 }
 
@@ -295,4 +303,16 @@ func (a *App) syncStatusView() syncStatusView {
 		State: st.State, LastSyncAt: st.LastSyncAt, LastError: st.LastError,
 		Uploaded: st.Uploaded, Received: st.Received, Skipped: st.Skipped,
 	}
+}
+
+// machineID is the stable per-machine identifier (TieZ's get_machine_id):
+// the Windows MachineGuid when available, else the hostname.
+func machineID() string {
+	if v, ok, err := machineGUID(); err == nil && ok && v != "" {
+		return v
+	}
+	if host, err := os.Hostname(); err == nil && host != "" {
+		return host
+	}
+	return ""
 }
