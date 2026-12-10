@@ -183,3 +183,32 @@ func TestSyncGroupPasswordField(t *testing.T) {
 	}
 	_ = s
 }
+
+func TestContentPrefsSwitchesPersist(t *testing.T) {
+	// The review's important #8: the four 同步内容 switches wrote the
+	// binding with no changed flag, so a widening never persisted and the
+	// engine never re-pulled. Each flip must save.
+	m, s := newSettingsForP3(t)
+	var saved int
+	m.OnSave = func() { saved++ }
+	driver := openTallSettingsPage(t, m, 4000)
+	if !m.Store.CloudSyncContent.Image {
+		t.Fatal("image should default on")
+	}
+	if !clickHit(t, driver, i18nT("sync_content_image")) {
+		t.Fatal("image switch missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.Store.CloudSyncContent.Image {
+		t.Fatal("the image switch did not flip")
+	}
+	if saved == 0 {
+		t.Fatal("the content-prefs flip did not save")
+	}
+	back := LoadSettings(s)
+	if back.CloudSyncContent.Image {
+		t.Fatal("the widened prefs did not persist")
+	}
+}

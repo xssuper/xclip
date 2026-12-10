@@ -419,6 +419,8 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 			"cloudSyncEnabled": settings.CloudSyncEnabled, "mqttEnabled": settings.MqttEnabled,
 			"mqttNotification": settings.MqttNotification, "splitView": settings.SplitView,
 			"autoPaste": settings.AutoPaste,
+			"syncText":  settings.CloudSyncContent.Text, "syncImage": settings.CloudSyncContent.Image,
+			"syncFile": settings.CloudSyncContent.FilePath, "syncEmoji": settings.CloudSyncContent.Emoji,
 		},
 	}
 	for _, k := range settings.PrivacyKinds {

@@ -50,7 +50,9 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "tiez-sync")
 	m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600)
 	m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440)
-	m.contentPrefsRow(c)
+	if m.contentPrefsRow(c) {
+		changed = true
+	}
 
 	// ---- MQTT ----
 	ui.Text(c, i18nT("mqtt_settings")).FontSize(16).Bold()
@@ -117,14 +119,32 @@ func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi i
 	}
 }
 
-// contentPrefsRow is the 同步内容 type filter: four switches.
-func (m *SettingsModel) contentPrefsRow(c ui.C) {
+// contentPrefsRow is the 同步内容 type filter: four switches. Each
+// flip is tracked through the declared-snapshot pattern so the
+// change persists and the engine rebuilds with the new prefs (the
+// review's important #8: the widening re-pull never fired because
+// these switches wrote the binding with no changed flag).
+func (m *SettingsModel) contentPrefsRow(c ui.C) bool {
 	ui.Text(c, i18nT("cloud_sync_content_scope")).Muted()
 	p := &m.Store.CloudSyncContent
+	changed := false
+	if m.toggle("syncText", &p.Text, nil) {
+		changed = true
+	}
 	ui.Switch(c, &p.Text, i18nT("sync_content_text"))
+	if m.toggle("syncImage", &p.Image, nil) {
+		changed = true
+	}
 	ui.Switch(c, &p.Image, i18nT("sync_content_image"))
+	if m.toggle("syncFile", &p.FilePath, nil) {
+		changed = true
+	}
 	ui.Switch(c, &p.FilePath, i18nT("sync_content_file"))
+	if m.toggle("syncEmoji", &p.Emoji, nil) {
+		changed = true
+	}
 	ui.Switch(c, &p.Emoji, i18nT("sync_content_emoji"))
+	return changed
 }
 
 // e2eKeyRow is the key panel: the input plus the fingerprint of the current
