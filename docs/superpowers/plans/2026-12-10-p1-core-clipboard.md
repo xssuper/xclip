@@ -109,7 +109,7 @@
   - `func DetectContentType(text string) string`（url/code/text 规则，照搬 `utils.rs:2436-2500`）
   - `func BuildEntryPreview(contentType, content string, html *string) string`（`[Image Content]`；空白规范化 `visible_whitespace_preview`；rich_text 派生；500 字符截断 + `...`；照搬 `build_entry_preview` + 常量 `TextPreviewMaxChars=500`、`HTMLPreviewMaxChars=5000`、`HTMLPreviewMaxRows=10`、`RemoteImageMaxBytes=8MB`）
   - `type CaptureInput struct { Kind CaptureKind; Text string; HTML string; ImageBytes []byte; ImagePath string; Files []string; SourceApp string; SourceAppPath string; Timestamp int64 }`、`type CaptureKind int`（`CaptureText/CaptureRichText/CaptureImage/CaptureFiles`）
-  - `type Pipeline struct{ Store *store.Store; DataDir string; Dedup bool }`；`func (p *Pipeline) Capture(in CaptureInput) (entry store.Entry, merged bool, err error)`——merged=true 表示并入已有条目（更新 sort_at/use 语义按 TieZ dedup 阶段）
+  - `type Pipeline struct{ Store *store.Store; DataDir string; Dedup bool }`；`func (p *Pipeline) Capture(in CaptureInput) (store.Entry, bool, error)`——第二返回值 merged=true 表示并入已有条目（更新 sort_at/use 语义按 TieZ dedup 阶段）
   - 去重语义（照搬 pipeline.rs Stage 3-5）：相同 content_hash 且非 pinned → 更新已有（sort_at=now，rich 互保：plain 再捕保留已有 html；rich 再捕 plain 升级 content_type 为 rich_text）；图片文件路径 → 拷贝字节进 attachments（persistent）或 session/（persistence off 时）
   - `func (p *Pipeline) SweepSession()`（调 attachments.SweepSessionAttachments，keep=当前 session 条目引用集）
 
@@ -168,7 +168,7 @@
 
 **Interfaces:**
 - Consumes: `app.OnClipboardChange`、`app.ClipboardText/ClipboardFiles/ClipboardImagePNG/HasClipboardImage`、platwin `ClipboardHTMLReader`（CF_HTML 读取）、`clipops.Pipeline`、`platwin.ForegroundApp`
-- Produces: `type Watcher struct{ ... }`；`func New(p *clipops.Pipeline, plat platwin.Platform, onData func(entry clipops.Entry, merged bool)) *Watcher`；`func (w *Watcher) Start() error`（注册 OnClipboardChange + 首次采集当前剪贴板）、`func (w *Watcher) Stop()`；内部：变更 → 读剪贴板（优先级：files > image > html+text(rich) > text，对齐 TieZ listener 语义）→ source_app 经 ForegroundApp → pipeline.Capture → onData 回调（**在窗口线程外**，调用方负责 Post）；防抖：连续相同通知合并（TieZ listener 注释里的 busy 场景）；`SetSelfWindow(hwnd uintptr)` 排除自身窗口触发。
+- Produces: `type Watcher struct{ ... }`；`func New(p *clipops.Pipeline, plat platwin.Platform, onData func(entry store.Entry, merged bool)) *Watcher`；`func (w *Watcher) Start() error`（注册 OnClipboardChange + 首次采集当前剪贴板）、`func (w *Watcher) Stop()`、`func (w *Watcher) Trigger()`（测试/手动注入一次采集）；内部：变更 → 读剪贴板（优先级：files > image > html+text(rich) > text，对齐 TieZ listener 语义）→ source_app 经 ForegroundApp → pipeline.Capture → onData 回调（**在窗口线程外**，调用方负责 Post）；防抖：连续相同通知合并（TieZ listener 注释里的 busy 场景）；`SetSelfWindow(hwnd uintptr)` 排除自身窗口触发。
 - 平台注入：测试用 fake Platform + 内存 Pipeline（store :memory:）+ 手动触发 `w.Trigger()`。
 
 - [ ] **Step 1: 失败测试** `TestCaptureTextOnTrigger`、`TestCaptureImagePriority`（同时有图片和文本→image）、`TestSourceAppFromFake`、`TestDedupAcrossTriggers`（同内容两次 trigger→merged=true 且库中 1 条）、`TestStopIdempotent`。
