@@ -154,10 +154,15 @@ type keybdInput struct {
 	Extra uintptr
 }
 
+// inputRecord mirrors C's INPUT: type (4) + union (36, sized by MOUSEINPUT
+// on win64 so the whole struct is 40 bytes). The Go keybdInput alone is 24
+// bytes; Pad completes the union to C's size — without it SendInput rejects
+// cbSize=32 and sends nothing.
 type inputRecord struct {
 	Type uint32
 	_    uint32
 	KI   keybdInput
+	Pad  [8]byte
 }
 
 func (winPaste) Paste(ctrlKey bool) error {
@@ -171,8 +176,8 @@ func (winPaste) Paste(ctrlKey bool) error {
 	if ctrlKey {
 		inputs = append(inputs, inputRecord{Type: 1, KI: keybdInput{VK: vkControl, Flags: keyeventfKeyup}})
 	}
-	size := unsafe.Sizeof(inputs[0])
-	sendInput(int32(len(inputs)), uintptr(unsafe.Pointer(&inputs[0])), int32(size*uintptr(len(inputs))))
+	// SendInput's third argument is the size of ONE input structure.
+	sendInput(int32(len(inputs)), uintptr(unsafe.Pointer(&inputs[0])), int32(unsafe.Sizeof(inputs[0])))
 	return nil
 }
 
