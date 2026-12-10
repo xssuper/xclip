@@ -78,7 +78,7 @@ func New(cfg Config) (*Client, error) {
 	}
 	return &Client{
 		cfg:      cfg,
-		stop:     make(chan struct{}),
+		stop:     make(chan struct{}, 1),
 		restart:  make(chan struct{}, 1),
 		pending:  map[uint16]chan struct{}{},
 		retained: map[string][]byte{},
@@ -168,7 +168,45 @@ func (c *Client) Dial() error {
 	}
 	c.wg.Add(1)
 	go c.readLoop(gen)
+	c.wg.Add(1)
+	go c.pingLoop(gen)
 	return nil
+}
+
+// pingLoop sends a PINGREQ every keepAlive seconds while the connection is
+// up (a broker that enforces the keepalive drops an idle client otherwise);
+// it ends with the connection's generation. It wakes every 5s to check the
+// generation so a replaced connection's loop exits promptly (the PINGREQ
+// itself still goes out on the keepAlive cadence).
+func (c *Client) pingLoop(gen uint64) {
+	defer c.wg.Done()
+	check := time.NewTicker(5 * time.Second)
+	defer check.Stop()
+	ping := time.NewTicker(time.Duration(keepAlive) * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ping.C:
+			c.mu.Lock()
+			alive := c.connected && c.generation == gen
+			c.mu.Unlock()
+			if !alive {
+				return
+			}
+			if err := c.write([]byte{pktPingReq, 0}); err != nil {
+				return
+			}
+		case <-check.C:
+			c.mu.Lock()
+			alive := c.connected && c.generation == gen
+			c.mu.Unlock()
+			if !alive {
+				return
+			}
+		case <-c.stop:
+			return
+		}
+	}
 }
 
 // handshake sends CONNECT and waits for CONNACK.
@@ -456,6 +494,13 @@ func (c *Client) Close() error {
 	if conn != nil {
 		_ = c.write(append([]byte{pktDisconnect}, 0))
 		conn.Close()
+	}
+	// Wake the ping loop (it selects on c.stop); Stop's send is idempotent
+	// through the channel's buffer-free send — guard with a sync.Once-free
+	// non-blocking send.
+	select {
+	case c.stop <- struct{}{}:
+	default:
 	}
 	c.wg.Wait()
 	return nil
