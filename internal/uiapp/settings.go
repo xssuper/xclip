@@ -1,6 +1,9 @@
 package uiapp
 
 import (
+	"encoding/json"
+	"strings"
+
 	"github.com/vivaui/viva/ui"
 
 	"tiez/internal/i18n"
@@ -17,6 +20,22 @@ const (
 	keyPersistence  = "app.persistence"
 	keyMaxHistory   = "app.max_history"
 	keyAutoPaste    = "app.auto_paste"
+
+	// P2 keys, named as TieZ's settings table names them.
+	keyDeleteAfterPaste    = "app.delete_after_paste"
+	keyMoveToTopAfterPaste = "app.move_to_top_after_paste"
+	keyClickCopyOnly       = "app.click_copy_only"
+	keyPrivacyProtection   = "app.privacy_protection"
+	keyPrivacyKinds        = "app.privacy_protection_kinds"
+	keyPrivacyCustomRules  = "app.privacy_protection_custom_rules"
+	keySequentialMode      = "app.sequential_mode"
+	keySequentialHotkey    = "app.sequential_hotkey"
+	keyPlainPasteHotkey    = "app.plain_paste_hotkey"
+	keyQuickPasteModifier  = "app.quick_paste_modifier"
+	keyArrowKeySelection   = "app.arrow_key_selection"
+	keyCaptureFiles        = "app.capture_files"
+	keyCaptureRichText     = "app.capture_rich_text"
+	keyEmojiFavorites      = "app.emoji_favorites"
 )
 
 // Defaults match TieZ's Windows defaults (setup.rs / settings_cmd.rs).
@@ -24,6 +43,11 @@ const (
 	defaultOpenHotkey   = "Alt+C"
 	defaultSearchHotkey = "Alt+F"
 	defaultMaxHistory   = 500
+
+	defaultSequentialHotkey   = "Alt+V"
+	defaultPlainPasteHotkey   = "Alt+Shift+V"
+	defaultQuickPasteModifier = "disabled"
+	defaultPrivacyKinds       = "phone,idcard,email,secret"
 )
 
 // Settings is the P1 settings surface: language, hotkeys, dedup, persistence,
@@ -40,17 +64,40 @@ type Settings struct {
 	// AutoPaste sends Ctrl+V after the write-back (TieZ's paste-method chain);
 	// off keeps the content on the clipboard for the user's own keys.
 	AutoPaste bool
+
+	// P2 behaviour flags and values (TieZ key names in the const block).
+	DeleteAfterPaste    bool     // delete a plain entry after pasting it
+	MoveToTopAfterPaste bool     // pasted entry moves to the top
+	ClickCopyOnly       bool     // a click only copies; no simulated paste
+	PrivacyProtection   bool     // tag sensitive content
+	PrivacyKinds        []string // url/phone/idcard/email/secret/password
+	PrivacyCustomRules  []string // user regexes
+	SequentialMode      bool     // sequential paste queue on
+	SequentialHotkey    string
+	PlainPasteHotkey    string
+	QuickPasteModifier  string   // ctrl/alt/shift/win/disabled
+	ArrowKeySelection   bool     // arrow keys move the list choice
+	CaptureFiles        bool     // capture file copies
+	CaptureRichText     bool     // capture HTML alongside text
+	EmojiFavorites      []string // favourite image paths (settings JSON + emoji_favorites/)
 }
 
 // LoadSettings reads the settings row by row, falling back to TieZ's defaults.
 func LoadSettings(s *store.Store) *Settings {
 	st := &Settings{
-		Language:     "zh",
-		OpenHotkey:   defaultOpenHotkey,
-		SearchHotkey: defaultSearchHotkey,
-		Dedup:        true,
-		Persistence:  true,
-		MaxHistory:   defaultMaxHistory,
+		Language:            "zh",
+		OpenHotkey:          defaultOpenHotkey,
+		SearchHotkey:        defaultSearchHotkey,
+		Dedup:               true,
+		Persistence:         true,
+		MaxHistory:          defaultMaxHistory,
+		MoveToTopAfterPaste: true,
+		ArrowKeySelection:   true,
+		CaptureFiles:        true,
+		SequentialHotkey:    defaultSequentialHotkey,
+		PlainPasteHotkey:    defaultPlainPasteHotkey,
+		QuickPasteModifier:  defaultQuickPasteModifier,
+		PrivacyKinds:        splitCSV(defaultPrivacyKinds),
 	}
 	if v, ok, err := s.SettingGet(keyLanguage); err == nil && ok && v != "" {
 		st.Language = v
@@ -78,7 +125,64 @@ func LoadSettings(s *store.Store) *Settings {
 	if v, ok, err := s.SettingGet(keyAutoPaste); err == nil && ok {
 		st.AutoPaste = v == "true" || v == "1"
 	}
+	st.DeleteAfterPaste = boolSetting(s, keyDeleteAfterPaste, false)
+	st.MoveToTopAfterPaste = boolSetting(s, keyMoveToTopAfterPaste, true)
+	st.ClickCopyOnly = boolSetting(s, keyClickCopyOnly, false)
+	st.PrivacyProtection = boolSetting(s, keyPrivacyProtection, false)
+	st.SequentialMode = boolSetting(s, keySequentialMode, false)
+	st.ArrowKeySelection = boolSetting(s, keyArrowKeySelection, true)
+	st.CaptureFiles = boolSetting(s, keyCaptureFiles, true)
+	st.CaptureRichText = boolSetting(s, keyCaptureRichText, false)
+	if v, ok, err := s.SettingGet(keySequentialHotkey); err == nil && ok && v != "" {
+		st.SequentialHotkey = v
+	}
+	if v, ok, err := s.SettingGet(keyPlainPasteHotkey); err == nil && ok && v != "" {
+		st.PlainPasteHotkey = v
+	}
+	if v, ok, err := s.SettingGet(keyQuickPasteModifier); err == nil && ok && v != "" {
+		st.QuickPasteModifier = v
+	}
+	if v, ok, err := s.SettingGet(keyPrivacyKinds); err == nil && ok && v != "" {
+		st.PrivacyKinds = splitCSV(v)
+	}
+	if v, ok, err := s.SettingGet(keyPrivacyCustomRules); err == nil && ok && v != "" {
+		st.PrivacyCustomRules = splitCSV(v)
+	}
+	st.EmojiFavorites = jsonList(s, keyEmojiFavorites)
 	return st
+}
+
+// boolSetting reads a "true"/"1" flag with a default.
+func boolSetting(s *store.Store, key string, def bool) bool {
+	v, ok, err := s.SettingGet(key)
+	if err != nil || !ok || v == "" {
+		return def
+	}
+	return v == "true" || v == "1"
+}
+
+// splitCSV splits a comma list, trimming spaces and dropping empties.
+func splitCSV(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if t := strings.TrimSpace(part); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// jsonList reads a JSON string array setting.
+func jsonList(s *store.Store, key string) []string {
+	v, ok, err := s.SettingGet(key)
+	if err != nil || !ok || v == "" {
+		return nil
+	}
+	var out []string
+	if json.Unmarshal([]byte(v), &out) == nil {
+		return out
+	}
+	return nil
 }
 
 // Save writes every field back.
@@ -93,6 +197,22 @@ func (st *Settings) Save(s *store.Store) {
 		_ = s.SettingSet(keyMaxHistory, itoa(st.MaxHistory))
 	}
 	_ = s.SettingSet(keyAutoPaste, boolText(st.AutoPaste))
+	_ = s.SettingSet(keyDeleteAfterPaste, boolText(st.DeleteAfterPaste))
+	_ = s.SettingSet(keyMoveToTopAfterPaste, boolText(st.MoveToTopAfterPaste))
+	_ = s.SettingSet(keyClickCopyOnly, boolText(st.ClickCopyOnly))
+	_ = s.SettingSet(keyPrivacyProtection, boolText(st.PrivacyProtection))
+	_ = s.SettingSet(keyPrivacyKinds, strings.Join(st.PrivacyKinds, ","))
+	_ = s.SettingSet(keyPrivacyCustomRules, strings.Join(st.PrivacyCustomRules, ","))
+	_ = s.SettingSet(keySequentialMode, boolText(st.SequentialMode))
+	_ = s.SettingSet(keySequentialHotkey, st.SequentialHotkey)
+	_ = s.SettingSet(keyPlainPasteHotkey, st.PlainPasteHotkey)
+	_ = s.SettingSet(keyQuickPasteModifier, st.QuickPasteModifier)
+	_ = s.SettingSet(keyArrowKeySelection, boolText(st.ArrowKeySelection))
+	_ = s.SettingSet(keyCaptureFiles, boolText(st.CaptureFiles))
+	_ = s.SettingSet(keyCaptureRichText, boolText(st.CaptureRichText))
+	if data, err := json.Marshal(st.EmojiFavorites); err == nil {
+		_ = s.SettingSet(keyEmojiFavorites, string(data))
+	}
 }
 
 func boolText(v bool) string {

@@ -192,3 +192,90 @@ func TestNoteEditorSeedsExistingNote(t *testing.T) {
 		t.Fatal("confirm did not close the window")
 	}
 }
+
+func TestSettingsP2Defaults(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	cases := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"DeleteAfterPaste", st.DeleteAfterPaste, false},
+		{"MoveToTopAfterPaste", st.MoveToTopAfterPaste, true},
+		{"ClickCopyOnly", st.ClickCopyOnly, false},
+		{"PrivacyProtection", st.PrivacyProtection, false},
+		{"SequentialMode", st.SequentialMode, false},
+		{"ArrowKeySelection", st.ArrowKeySelection, true},
+		{"CaptureFiles", st.CaptureFiles, true},
+		{"CaptureRichText", st.CaptureRichText, false},
+		{"SequentialHotkey", st.SequentialHotkey, "Alt+V"},
+		{"PlainPasteHotkey", st.PlainPasteHotkey, "Alt+Shift+V"},
+		{"QuickPasteModifier", st.QuickPasteModifier, "disabled"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s default = %v, want %v", c.name, c.got, c.want)
+		}
+	}
+	if strings.Join(st.PrivacyKinds, ",") != "phone,idcard,email,secret" {
+		t.Errorf("PrivacyKinds default = %v", st.PrivacyKinds)
+	}
+	if len(st.PrivacyCustomRules) != 0 {
+		t.Errorf("PrivacyCustomRules default = %v", st.PrivacyCustomRules)
+	}
+	if len(st.EmojiFavorites) != 0 {
+		t.Errorf("EmojiFavorites default = %v", st.EmojiFavorites)
+	}
+}
+
+func TestSettingsP2RoundTrip(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	st.DeleteAfterPaste = true
+	st.MoveToTopAfterPaste = false
+	st.ClickCopyOnly = true
+	st.PrivacyProtection = true
+	st.PrivacyKinds = []string{"phone", "email"}
+	st.PrivacyCustomRules = []string{`\d{6}`}
+	st.SequentialMode = true
+	st.SequentialHotkey = "Ctrl+Shift+V"
+	st.PlainPasteHotkey = "Ctrl+Shift+Z"
+	st.QuickPasteModifier = "alt"
+	st.ArrowKeySelection = false
+	st.CaptureFiles = false
+	st.CaptureRichText = true
+	st.EmojiFavorites = []string{"fav_a.png", "fav_b.png"}
+	st.Save(s)
+
+	back := LoadSettings(s)
+	if back.DeleteAfterPaste != true || back.MoveToTopAfterPaste != false || back.ClickCopyOnly != true {
+		t.Errorf("paste toggles: %+v", back)
+	}
+	if !back.PrivacyProtection || strings.Join(back.PrivacyKinds, ",") != "phone,email" {
+		t.Errorf("privacy: %+v", back)
+	}
+	if len(back.PrivacyCustomRules) != 1 || back.PrivacyCustomRules[0] != `\d{6}` {
+		t.Errorf("custom rules: %v", back.PrivacyCustomRules)
+	}
+	if !back.SequentialMode || back.SequentialHotkey != "Ctrl+Shift+V" || back.PlainPasteHotkey != "Ctrl+Shift+Z" {
+		t.Errorf("sequential: %+v", back)
+	}
+	if back.QuickPasteModifier != "alt" || back.ArrowKeySelection != false {
+		t.Errorf("quick paste/arrow: %+v", back)
+	}
+	if back.CaptureFiles != false || back.CaptureRichText != true {
+		t.Errorf("capture: %+v", back)
+	}
+	if strings.Join(back.EmojiFavorites, ",") != "fav_a.png,fav_b.png" {
+		t.Errorf("favorites: %v", back.EmojiFavorites)
+	}
+}
