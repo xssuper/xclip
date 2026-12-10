@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"tiez/internal/i18n"
+	"tiez/internal/platwin"
 	"tiez/internal/store"
 )
 
@@ -473,5 +475,41 @@ func TestContentPrefsWidens(t *testing.T) {
 	grown2 := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
 	if !grown2.Widens(grown) {
 		t.Fatal("emoji off→on should widen")
+	}
+}
+
+func TestSplitViewSettingRoundTrip(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	if !st.SplitView {
+		t.Fatal("split view should default on (the detail pane is reachable)")
+	}
+	st.SplitView = false
+	st.Save(s)
+	if LoadSettings(s).SplitView {
+		t.Fatal("split view off did not persist")
+	}
+}
+
+func TestBootWiresSplitView(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SettingSet("app.split_view", "false"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	if a.main.SplitView {
+		t.Fatal("boot ignored the split_view=false setting")
 	}
 }

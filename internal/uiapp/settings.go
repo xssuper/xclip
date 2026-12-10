@@ -22,6 +22,7 @@ const (
 	keyPersistence  = "app.persistence"
 	keyMaxHistory   = "app.max_history"
 	keyAutoPaste    = "app.auto_paste"
+	keySplitView    = "app.split_view"
 
 	// P2 keys, named as TieZ's settings table names them.
 	keyDeleteAfterPaste    = "app.delete_after_paste"
@@ -131,6 +132,9 @@ type Settings struct {
 	// AutoPaste sends Ctrl+V after the write-back (TieZ's paste-method chain);
 	// off keeps the content on the clipboard for the user's own keys.
 	AutoPaste bool
+	// SplitView shows the detail pane beside the list (the review's critical
+	// #1: the pane existed but nothing turned it on).
+	SplitView bool
 
 	// P2 behaviour flags and values (TieZ key names in the const block).
 	DeleteAfterPaste    bool     // delete a plain entry after pasting it
@@ -178,6 +182,7 @@ func LoadSettings(s *store.Store) *Settings {
 		MoveToTopAfterPaste: true,
 		ArrowKeySelection:   true,
 		CaptureFiles:        true,
+		SplitView:           true,
 		SequentialHotkey:    defaultSequentialHotkey,
 		PlainPasteHotkey:    defaultPlainPasteHotkey,
 		QuickPasteModifier:  defaultQuickPasteModifier,
@@ -226,6 +231,7 @@ func LoadSettings(s *store.Store) *Settings {
 	if v, ok, err := s.SettingGet(keyAutoPaste); err == nil && ok {
 		st.AutoPaste = v == "true" || v == "1"
 	}
+	st.SplitView = boolSetting(s, keySplitView, true)
 	st.DeleteAfterPaste = boolSetting(s, keyDeleteAfterPaste, false)
 	st.MoveToTopAfterPaste = boolSetting(s, keyMoveToTopAfterPaste, true)
 	st.ClickCopyOnly = boolSetting(s, keyClickCopyOnly, false)
@@ -298,6 +304,7 @@ func (st *Settings) Save(s *store.Store) {
 		_ = s.SettingSet(keyMaxHistory, itoa(st.MaxHistory))
 	}
 	_ = s.SettingSet(keyAutoPaste, boolText(st.AutoPaste))
+	_ = s.SettingSet(keySplitView, boolText(st.SplitView))
 	_ = s.SettingSet(keyDeleteAfterPaste, boolText(st.DeleteAfterPaste))
 	_ = s.SettingSet(keyMoveToTopAfterPaste, boolText(st.MoveToTopAfterPaste))
 	_ = s.SettingSet(keyClickCopyOnly, boolText(st.ClickCopyOnly))
@@ -392,7 +399,7 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 			"sequential": settings.SequentialMode, "arrowKey": settings.ArrowKeySelection,
 			"captureFiles": settings.CaptureFiles, "captureRich": settings.CaptureRichText,
 			"cloudSyncEnabled": settings.CloudSyncEnabled, "mqttEnabled": settings.MqttEnabled,
-			"mqttNotification": settings.MqttNotification,
+			"mqttNotification": settings.MqttNotification, "splitView": settings.SplitView,
 		},
 	}
 }

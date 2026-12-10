@@ -172,6 +172,9 @@ func (a *App) boot(opts Options) error {
 	a.applyPipelineSettings()
 
 	a.main = &MainModel{Store: a.Store}
+	// The detail pane's split view comes from the settings (the review's
+	// critical #1: the pane existed but nothing turned it on).
+	a.main.SplitView = a.settings.SplitView
 	a.main.Notify = func(title, body string) { a.notify(title, body) }
 	a.main.Paste = func(e store.Entry) error {
 		// Write-back only: CopyEntry owns the bump (one use per copy).
@@ -558,6 +561,7 @@ func (a *App) onSettingsSaved() {
 	a.applyPipelineSettings()
 	a.settings = LoadSettings(a.Store)
 	a.main.Settings = a.settings
+	a.main.SplitView = a.settings.SplitView
 	a.wireNetwork()
 	a.main.Refresh()
 	a.invalidate()
