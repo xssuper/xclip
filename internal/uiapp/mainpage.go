@@ -265,6 +265,11 @@ func (m *MainModel) syncSelection() {
 	if !m.SplitView {
 		return
 	}
+	// Arrow-key selection off: the pane does not follow the list's
+	// choice (the review's important #8 — the switch was decorative).
+	if m.Settings != nil && !m.Settings.ArrowKeySelection {
+		return
+	}
 	row := m.List.Selected()
 	if row < 0 {
 		return

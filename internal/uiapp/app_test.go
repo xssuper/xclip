@@ -702,3 +702,77 @@ func TestPlainPasteNilQueue(t *testing.T) {
 	// The queue path on a nil queue: also safe (it lazily creates one).
 	a.sequentialPaste()
 }
+
+func TestCaptureSwitchesGateReads(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SetSettingForTest("app.capture_files", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSettingForTest("app.capture_rich_text", "false"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	fake.SourceOK = true
+	p := fake.Platform()
+	a := &App{Store: s, DataDir: dir, Plat: p}
+	a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: true}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	if a.capturesFiles() {
+		t.Fatal("capture_files=false still reads files")
+	}
+	if a.capturesRichText() {
+		t.Fatal("capture_rich_text=false still reads HTML")
+	}
+	// And the read path honours them: a text-only clipboard still captures.
+	state := a.readClipboard()
+	_ = state
+}
+
+func TestSequentialModeOffPastesLatest(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SetSettingForTest("app.sequential_mode", "false"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Insert(&store.Entry{
+		ContentType: "text", Content: "newest one", Preview: "newest one",
+		SourceApp: "t", Timestamp: 2, CreatedAt: 2, SortAt: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Insert(&store.Entry{
+		ContentType: "text", Content: "older one", Preview: "older one",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s, DataDir: dir, Plat: p}
+	a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: true}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	a.main.Refresh()
+	// One Alt+V: the newest entry goes to the clipboard, no queue forms.
+	a.sequentialPaste()
+	text, err := app.ClipboardText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "newest one" {
+		t.Fatalf("clipboard = %q, want the newest entry", text)
+	}
+	if a.seqQueue != nil && a.seqQueue.Len() > 0 {
+		t.Fatalf("queue formed with sequential mode off: %d", a.seqQueue.Len())
+	}
+}

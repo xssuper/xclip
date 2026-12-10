@@ -339,23 +339,39 @@ func (a *App) onCaptured(entry store.Entry, merged bool) {
 // readClipboard snapshots the clipboard for the watcher, TieZ's priority:
 // files > image > rich text > text.
 func (a *App) readClipboard() clipwatch.ClipState {
-	if files, err := app.ClipboardFiles(); err == nil && len(files) > 0 {
-		return clipwatch.ClipState{Kind: clipwatch.ClipFiles, Files: files}
+	// The capture switches gate the two optional reads (the review's
+	// important #8: capture_files / capture_rich_text were decorative).
+	if a.capturesFiles() {
+		if files, err := app.ClipboardFiles(); err == nil && len(files) > 0 {
+			return clipwatch.ClipState{Kind: clipwatch.ClipFiles, Files: files}
+		}
 	}
 	if app.HasClipboardImage() {
 		if png, err := app.ClipboardImagePNG(); err == nil && len(png) > 0 {
 			return clipwatch.ClipState{Kind: clipwatch.ClipImage, ImageBytes: png, ImagesExt: "png"}
 		}
 	}
-	if html, ok := a.Plat.HTML.ReadHTML(); ok && strings.TrimSpace(html) != "" {
-		if text, err := app.ClipboardText(); err == nil {
-			return clipwatch.ClipState{Kind: clipwatch.ClipRichText, Text: text, HTML: html}
+	if a.capturesRichText() {
+		if html, ok := a.Plat.HTML.ReadHTML(); ok && strings.TrimSpace(html) != "" {
+			if text, err := app.ClipboardText(); err == nil {
+				return clipwatch.ClipState{Kind: clipwatch.ClipRichText, Text: text, HTML: html}
+			}
 		}
 	}
 	if text, err := app.ClipboardText(); err == nil && strings.TrimSpace(text) != "" {
 		return clipwatch.ClipState{Kind: clipwatch.ClipText, Text: text}
 	}
 	return clipwatch.ClipState{}
+}
+
+// capturesFiles/capturesRichText read the capture switches; a nil
+// settings (tests) keeps both on, as the defaults do.
+func (a *App) capturesFiles() bool {
+	return a.settings == nil || a.settings.CaptureFiles
+}
+
+func (a *App) capturesRichText() bool {
+	return a.settings == nil || a.settings.CaptureRichText
 }
 
 // clipboardSequence is the platform's change counter (GetClipboardSequenceNumber
@@ -687,6 +703,12 @@ func (a *App) SettingsClickCopyOnly() bool {
 // sequentialPaste queues the visible entries and pastes them in order
 // (TieZ's sequential mode: one Alt+V press pastes the next item).
 func (a *App) sequentialPaste() {
+	// Sequential mode off: Alt+V pastes the newest entry once (the
+	// queue is the mode's deliverable, the review's important #8).
+	if a.settings != nil && !a.settings.SequentialMode {
+		a.pasteLatestPlain()
+		return
+	}
 	if a.seqQueue == nil {
 		a.seqQueue = &clipops.SeqQueue{}
 	}
