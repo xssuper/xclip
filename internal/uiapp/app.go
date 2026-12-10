@@ -19,6 +19,7 @@ import (
 	"tiez/internal/platwin"
 	"tiez/internal/store"
 	"tiez/internal/syncsvc"
+	"tiez/internal/thumbs"
 )
 
 // App wires the whole application: the store, the capture pipeline, the
@@ -203,6 +204,23 @@ func (a *App) boot(opts Options) error {
 	a.main.CopyToClipboard = func(text string) error {
 		a.Watcher.MarkOwnWrite()
 		return app.SetClipboardText(text)
+	}
+	a.main.OnSelectionChanged = func(e store.Entry) {
+		// File/video entries: follow the source file so an external
+		// editor's save refreshes the pane (and drops its stale
+		// thumbnail). Anything else: stop watching.
+		if e.ContentType == "file" || e.ContentType == "video" || e.ContentType == "image" {
+			path := strings.SplitN(e.Content, "\n", 2)[0]
+			if path != "" {
+				a.WatchEntryFile(e.ID, path, func() {
+					thumbs.RemoveCached(path)
+					a.main.Refresh()
+					a.invalidate()
+				})
+				return
+			}
+		}
+		a.UnwatchEntryFile(e.ID)
 	}
 	a.main.SessionEntries = func() []*store.Entry {
 		if a.Pipeline == nil {

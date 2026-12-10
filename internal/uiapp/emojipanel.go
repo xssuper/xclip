@@ -98,7 +98,7 @@ func (m *EmojiPanelModel) emojiPage(c ui.C) {
 				}
 				emojis = filtered
 			}
-			ui.Text(c, g.Name).Muted().FontSize(12)
+			ui.Text(c, groupLabel(g.Name)).Muted().FontSize(12)
 			ui.Grid(c, 44).Gap(4).Children(func() {
 				for _, e := range emojis {
 					m.emojiButton(c, e, locale)
@@ -171,6 +171,29 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 			}
 		})
 	})
+}
+
+// groupLabel maps an emoji-data group name to its locale key (the packs
+// carry emoji_group_* for all ten; TieZ does the same through
+// EMOJI_GROUP_LABEL_KEYS). An unmapped name renders as-is.
+var groupNameKeys = map[string]string{
+	"常用": "emoji_group_frequent",
+	"表情": "emoji_group_smileys",
+	"人物": "emoji_group_people",
+	"手势": "emoji_group_gestures",
+	"动物": "emoji_group_animals",
+	"美食": "emoji_group_food",
+	"活动": "emoji_group_activities",
+	"旅行": "emoji_group_travel",
+	"物品": "emoji_group_objects",
+	"符号": "emoji_group_symbols",
+}
+
+func groupLabel(name string) string {
+	if key, ok := groupNameKeys[name]; ok {
+		return i18n.T(key)
+	}
+	return name
 }
 
 func (m *EmojiPanelModel) insertFileFavorite(path string) {

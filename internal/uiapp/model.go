@@ -76,6 +76,10 @@ type MainModel struct {
 	// copy-and-close flow). The app wires it to the window's Hide.
 	HideAfterCopy func()
 
+	// OnSelectionChanged follows the detail pane's selection (the app
+	// watches a file entry's source for external-editor edits).
+	OnSelectionChanged func(e store.Entry)
+
 	// SessionEntries returns the in-memory session history (persistence off);
 	// the app wires it to the pipeline. Nil in persistent mode.
 	SessionEntries func() []*store.Entry
@@ -213,6 +217,7 @@ func (m *MainModel) ClearHistory() int {
 			continue
 		}
 		if err := m.Store.Delete(e.ID); err == nil {
+			invalidateEntryThumbs(e)
 			removed++
 		}
 	}
@@ -250,7 +255,23 @@ func (m *MainModel) TogglePin(e store.Entry) {
 // DeleteEntry removes one entry.
 func (m *MainModel) DeleteEntry(e store.Entry) {
 	_ = m.Store.Delete(e.ID)
+	// The review's important #9: the thumbnail cache outlived its
+	// source (RemoveCached had no production caller).
+	invalidateEntryThumbs(e)
 	m.Refresh()
+}
+
+// invalidateEntryThumbs drops the thumbnail cache for an entry's
+// attachment (images and files carry their path in Content).
+func invalidateEntryThumbs(e store.Entry) {
+	if e.ContentType != "image" && e.ContentType != "file" && e.ContentType != "video" {
+		return
+	}
+	for _, path := range strings.Split(e.Content, "\n") {
+		if t := strings.TrimSpace(path); t != "" {
+			thumbs.RemoveCached(t)
+		}
+	}
 }
 
 // SetNote writes an entry's remark.

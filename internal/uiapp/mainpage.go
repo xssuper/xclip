@@ -280,6 +280,11 @@ func (m *MainModel) syncSelection() {
 	}
 	e := m.Entries[row]
 	m.Detail.Selected = &e
+	// The app follows a file entry's source file (external-editor
+	// sync-back, the review's important #10).
+	if m.OnSelectionChanged != nil {
+		m.OnSelectionChanged(e)
+	}
 	// Seed the note draft when the selection changes.
 	if m.Detail.noteID != e.ID {
 		m.Detail.NoteDraft = e.Note

@@ -243,3 +243,21 @@ func TestFavoritesRemoveAndImagePaste(t *testing.T) {
 		t.Fatalf("path text also pasted: %q", textPasted)
 	}
 }
+
+func TestEmojiGroupLabelsLocalised(t *testing.T) {
+	// The review's important #11: the headings rendered the raw Chinese
+	// names for en/tw users.
+	if got := groupLabel("人物"); got != i18n.T("emoji_group_people") {
+		t.Fatalf("groupLabel = %q, want the i18n value %q", got, i18n.T("emoji_group_people"))
+	}
+	// An unmapped name renders as-is.
+	if got := groupLabel("未知组"); got != "未知组" {
+		t.Fatalf("unmapped = %q", got)
+	}
+	// And the locale switch changes it.
+	i18n.Set(i18n.Locale("en"))
+	defer i18n.Set(i18n.Locale("zh"))
+	if got := groupLabel("人物"); got != "People" {
+		t.Fatalf("en groupLabel = %q, want People", got)
+	}
+}
