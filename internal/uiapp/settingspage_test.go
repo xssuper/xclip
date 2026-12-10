@@ -144,3 +144,51 @@ func labelValues(snap app.Snapshot) []string {
 	}
 	return out
 }
+
+func TestNoteEditorSeedsExistingNote(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := store.Entry{ContentType: "text", Content: "x", Preview: "x", SourceApp: "t", Note: "existing note", Timestamp: 1, CreatedAt: 1, SortAt: 1}
+	id, err := s.Insert(&e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, _ := s.Get(id)
+	m := &NoteModel{Store: s, Entry: back, Text: back.Note}
+	if m.Text != "existing note" {
+		t.Fatalf("note editor text = %q, want the existing note", m.Text)
+	}
+	// Confirm saves through OnSave; Cancel and Confirm both close.
+	var savedNote string
+	closed := false
+	m.OnSave = func(note string) { savedNote = note }
+	m.Close = func() { closed = true }
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Width: 480, Height: 320}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	m.Text = "edited note"
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == i18n.T("confirm") && !hit.IsLabel {
+			b := hit.Bounds
+			if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if savedNote != "edited note" {
+		t.Fatalf("saved note = %q", savedNote)
+	}
+	if !closed {
+		t.Fatal("confirm did not close the window")
+	}
+}

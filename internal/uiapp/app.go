@@ -343,17 +343,19 @@ func (a *App) openSettings() {
 // openNoteFor opens the note editor for an entry (P2 grows it into the detail
 // pane; P1 writes through a minimal dialog window).
 func (a *App) openNoteFor(e store.Entry) {
-	model := &NoteModel{Store: a.Store, Entry: e}
+	model := &NoteModel{Store: a.Store, Entry: e, Text: e.Note}
 	model.OnSave = func(note string) {
 		_ = a.Store.SetNote(e.ID, note)
 		a.main.Refresh()
 		a.invalidate()
 	}
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
+	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
 		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
 	if err != nil {
 		log.Printf("tiez: note window: %v", err)
+		return
 	}
+	model.Close = window.Close
 }
 
 // onSettingsSaved re-registers the hotkeys and refreshes the UI after a
