@@ -528,6 +528,30 @@ func (e *Engine) setSetting(key, value string) error {
 	return e.cfg.Secrets.SettingSet(key, value)
 }
 
+// prefsWidened compares the current prefs with the recorded ones and
+// updates the record: true when a type came back on (the recorded prefs are
+// the ones the last pull applied).
+func (e *Engine) prefsWidened(prefs ContentPrefs) bool {
+	recorded := e.recordedPrefs()
+	widened := prefs.Widens(recorded)
+	if widened || recorded == (ContentPrefs{}) {
+		if data, err := json.Marshal(prefs); err == nil {
+			_ = e.setSetting("cloud_sync_content_prefs_applied", string(data))
+		}
+	}
+	return widened
+}
+
+func (e *Engine) recordedPrefs() ContentPrefs {
+	out := ContentPrefs{}
+	raw := e.getSetting("cloud_sync_content_prefs_applied")
+	if raw == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
 func (e *Engine) contentPrefs() ContentPrefs {
 	prefs := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
 	raw := e.getSetting("cloud_sync_content_prefs")
@@ -718,6 +742,14 @@ func (e *Engine) hydrateItemBlobs(item *Item) error {
 func (e *Engine) pullSnapshots(head *webdav.SyncHead, prefs ContentPrefs, now int64, st *Status) (int, error) {
 	cursorMap := e.jsonMap("cloud_sync_webdav_snapshot_cursor_map")
 	digests := e.jsonStringSetMap("cloud_sync_webdav_snapshot_digests")
+	// Types 「同步内容」 widened since the last pull: the peers' existing
+	// entries were filtered out then and their cursors say "pulled" — clear
+	// the cursors and digests so they re-arrive (TieZ's
+	// repull_snapshots_if_prefs_widened).
+	if e.prefsWidened(prefs) {
+		cursorMap = map[string]int64{}
+		digests = map[string]map[string]bool{}
+	}
 	type candidate struct {
 		device string
 		at     int64

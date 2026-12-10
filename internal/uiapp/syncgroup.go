@@ -141,7 +141,11 @@ func (m *SettingsModel) e2eKeyRow(c ui.C) {
 		m.generateE2EKey()
 	}
 	if ui.Button(c, i18nT("confirm")).Clicked() && strings.TrimSpace(draft) != "" {
-		m.applyE2EKey(draft)
+		if m.applyE2EKey(draft) {
+			// The key changed: persist so onSettingsSaved rebuilds the
+			// engine with it (the fingerprint alone would lie).
+			m.persist()
+		}
 	}
 }
 

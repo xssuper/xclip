@@ -246,11 +246,12 @@ func (m *SettingsModel) generateE2EKey() {
 	m.e2eDraft = e2e.Generate()
 }
 
-// applyE2EKey stores the key (secret) and records its fingerprint.
-func (m *SettingsModel) applyE2EKey(key string) {
+// applyE2EKey stores the key (secret) and records its fingerprint; it
+// reports whether the key took (the caller persists so the engine rebuilds).
+func (m *SettingsModel) applyE2EKey(key string) bool {
 	keys, ok := e2e.Parse(key)
 	if !ok {
-		return
+		return false
 	}
 	sec := LoadSecrets()
 	sec.E2EKey = key
@@ -258,6 +259,7 @@ func (m *SettingsModel) applyE2EKey(key string) {
 	m.Store.E2EFingerprint = keys.Fingerprint()
 	_ = m.backend.SettingSet(keyE2EFingerprint, m.Store.E2EFingerprint)
 	m.e2eDraft = ""
+	return true
 }
 
 // App.SyncStatus adapts the engine's status for the settings page.

@@ -768,3 +768,51 @@ func TestHeadMergeBeforePut(t *testing.T) {
 		t.Fatalf("own head section lost: %s", finalData)
 	}
 }
+
+func TestPrefsWidenedRepulls(t *testing.T) {
+	f := newFakeDAV(t)
+	ea, sa := testEngine(t, f, "dev-a")
+	// dev-a syncs with files OFF (the default prefs have FilePath on; turn
+	// it off to make the first pull narrow).
+	_ = sa.SettingSet("cloud_sync_content_prefs", `{"text":true,"image":true,"file_path":false,"emoji":true}`)
+	seedSynced(t, sa, "narrow world", 1000)
+	if _, err := ea.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	// dev-b pulls with the SAME narrow prefs.
+	eb, sb := testEngine(t, f, "dev-b")
+	_ = sb.SettingSet("cloud_sync_content_prefs", `{"text":true,"image":true,"file_path":false,"emoji":true}`)
+	st, err := eb.SyncOnce(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Received != 1 {
+		t.Fatalf("first pull received %d", st.Received)
+	}
+	// dev-a widens and pushes a new entry; dev-b widens too — its widened
+	// prefs must clear the cursors so dev-a's new snapshot re-arrives even
+	// though the digests recorded the old entries.
+	_ = sa.SettingSet("cloud_sync_content_prefs", `{"text":true,"image":true,"file_path":true,"emoji":true}`)
+	seedSynced(t, sa, "after the widen", 2000)
+	if _, err := ea.SyncOnce(true); err != nil {
+		t.Fatal(err)
+	}
+	_ = sb.SettingSet("cloud_sync_content_prefs", `{"text":true,"image":true,"file_path":true,"emoji":true}`)
+	stB, err := eb.SyncOnce(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stB.Received == 0 {
+		t.Fatalf("widened pull received nothing: %+v", stB)
+	}
+	entries, _, _ := sb.List(store.ListFilter{Limit: 10})
+	var sawNew bool
+	for _, en := range entries {
+		if en.Content == "after the widen" {
+			sawNew = true
+		}
+	}
+	if !sawNew {
+		t.Fatalf("the widened pull lost the new entry: %+v", entries)
+	}
+}

@@ -168,6 +168,13 @@ func hashableType(t string) bool {
 	return false
 }
 
+// Widens reports whether `p` syncs a type `before` left out (a widened
+// prefs forces a full re-pull of the peers' snapshots).
+func (p ContentPrefs) Widens(before ContentPrefs) bool {
+	return (p.Text && !before.Text) || (p.Image && !before.Image) ||
+		(p.FilePath && !before.FilePath) || (p.Emoji && !before.Emoji)
+}
+
 // cloudContentType is TieZ's is_cloud_clipboard_content_type.
 func cloudContentType(t string) bool {
 	switch t {
