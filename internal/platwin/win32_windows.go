@@ -1,0 +1,233 @@
+//go:build windows
+
+package platwin
+
+import (
+	"path/filepath"
+	"syscall"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+)
+
+// Win32 gaps behind purego: user32 (foreground window, SendInput,
+// SetWindowPos, clipboard) and kernel32/psapi (process image name).
+
+var (
+	user32   = syscall.NewLazyDLL("user32.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+
+	getForegroundWindow    func() uintptr
+	getWindowThreadProcID  func(hwnd, pidOut uintptr) uint32
+	getClassNameW          func(hwnd, buf uintptr) int32
+	isWindowVisible        func(hwnd uintptr) int32
+	getCurrentProcessID    func() uint32
+	openProcess            func(access uint32, inherit int32, pid uint32) uintptr
+	closeHandle            func(handle uintptr) int32
+	queryFullProcessImage  func(handle uintptr, flags uint32, name uintptr, sizeOut *uint32) int32
+	sendInput              func(count int32, inputs uintptr, size int32) uint32
+	setWindowPos           func(hwnd, after uintptr, x, y, cx, cy uint32, flags uint32) int32
+	openClipboard          func() int32
+	closeClipboard         func() int32
+	isClipboardFormatAvail func(format uint32) int32
+	getClipboardData       func(format uint32) uintptr
+	globalLock             func(handle uintptr) unsafe.Pointer
+	globalUnlock           func(handle uintptr) uintptr
+	globalSize             func(handle uintptr) uintptr
+)
+
+const (
+	// process access: query limited information (granted for elevated procs)
+	processQueryLimited = 0x1000
+	processNameWin32    = 0x0
+	// SetWindowPos: NOSIZE | NOZORDER | NOACTIVATE
+	swPNoSize      = 0x1
+	swPNoZOrder    = 0x2
+	swPNoActivate  = 0x10
+	keyeventfKeyup = 0x2
+	vkControl      = 0x11
+	vkV            = 0x56
+)
+
+// bind resolves one export into a Go func value: LazyDLL.NewProc gives the
+// function pointer, purego.RegisterFunc wraps it for the caller's signature.
+func bind(dst any, dll *syscall.LazyDLL, name string) {
+	proc := dll.NewProc(name)
+	purego.RegisterFunc(dst, proc.Addr())
+}
+
+func init() {
+	bind(&getForegroundWindow, user32, "GetForegroundWindow")
+	bind(&getWindowThreadProcID, user32, "GetWindowThreadProcessId")
+	bind(&getClassNameW, user32, "GetClassNameW")
+	bind(&getCurrentProcessID, kernel32, "GetCurrentProcessId")
+	bind(&openProcess, kernel32, "OpenProcess")
+	bind(&closeHandle, kernel32, "CloseHandle")
+	bind(&queryFullProcessImage, kernel32, "QueryFullProcessImageNameW")
+	bind(&sendInput, user32, "SendInput")
+	bind(&setWindowPos, user32, "SetWindowPos")
+	bind(&openClipboard, user32, "OpenClipboard")
+	bind(&closeClipboard, user32, "CloseClipboard")
+	bind(&isClipboardFormatAvail, user32, "IsClipboardFormatAvailable")
+	bind(&getClipboardData, user32, "GetClipboardData")
+	bind(&globalLock, kernel32, "GlobalLock")
+	bind(&globalUnlock, kernel32, "GlobalUnlock")
+	bind(&globalSize, kernel32, "GlobalSize")
+}
+
+func currentPlatform() Platform {
+	return Platform{
+		Foreground: winForeground{},
+		Paste:      winPaste{},
+		Mover:      winMover{},
+		HTML:       winHTMLReader{},
+	}
+}
+
+// systemFocusClasses are the shell surfaces TieZ's window_tracker filters
+// out (window_tracker.rs is_system_focus_window).
+var systemFocusClasses = map[string]bool{
+	"Shell_TrayWnd":            true,
+	"Shell_SecondaryTrayWnd":   true,
+	"TrayNotifyWnd":            true,
+	"NotifyIconOverflowWindow": true,
+	"ReBarWindow32":            true,
+	"MSTaskSwWClass":           true,
+	"Button":                   true,
+	"ImmersiveLauncher":        true,
+	"ShellExperienceHost":      true,
+	"TaskSwitcherWnd":          true,
+	"MultitaskingViewFrame":    true,
+}
+
+type winForeground struct{}
+
+func (winForeground) Source() (string, string, bool) {
+	hwnd := getForegroundWindow()
+	if hwnd == 0 {
+		return "", "", false
+	}
+	var pid uint32
+	getWindowThreadProcID(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if pid == 0 || pid == getCurrentProcessID() {
+		return "", "", false
+	}
+	var buf [256]uint16
+	n := getClassNameW(hwnd, uintptr(unsafe.Pointer(&buf[0])))
+	if n > 0 {
+		class := syscall.UTF16ToString(buf[:n])
+		if systemFocusClasses[class] {
+			return "", "", false
+		}
+	}
+	name, path := processImage(pid)
+	if path == "" {
+		return "", "", false
+	}
+	return name, path, true
+}
+
+func processImage(pid uint32) (string, string) {
+	handle := openProcess(processQueryLimited, 0, pid)
+	if handle == 0 {
+		return "", ""
+	}
+	defer closeHandle(handle)
+	var buf [1024]uint16
+	size := uint32(len(buf))
+	if queryFullProcessImage(handle, processNameWin32, uintptr(unsafe.Pointer(&buf[0])), &size) == 0 || size == 0 {
+		return "", ""
+	}
+	full := syscall.UTF16ToString(buf[:size])
+	return filepath.Base(full), full
+}
+
+type winPaste struct{}
+
+// keybdInput is WIN32's KEYBDINPUT; input is WIN32's INPUT with the
+// keyboard member (type 1 = INPUT_KEYBOARD).
+type keybdInput struct {
+	VK    uint16
+	Scan  uint16
+	Flags uint32
+	Time  uint32
+	Extra uintptr
+}
+
+type inputRecord struct {
+	Type uint32
+	_    uint32
+	KI   keybdInput
+}
+
+func (winPaste) Paste(ctrlKey bool) error {
+	var inputs []inputRecord
+	if ctrlKey {
+		inputs = append(inputs, inputRecord{Type: 1, KI: keybdInput{VK: vkControl}})
+	}
+	inputs = append(inputs,
+		inputRecord{Type: 1, KI: keybdInput{VK: vkV}},
+		inputRecord{Type: 1, KI: keybdInput{VK: vkV, Flags: keyeventfKeyup}})
+	if ctrlKey {
+		inputs = append(inputs, inputRecord{Type: 1, KI: keybdInput{VK: vkControl, Flags: keyeventfKeyup}})
+	}
+	size := unsafe.Sizeof(inputs[0])
+	sendInput(int32(len(inputs)), uintptr(unsafe.Pointer(&inputs[0])), int32(size*uintptr(len(inputs))))
+	return nil
+}
+
+type winMover struct{}
+
+func (winMover) MoveTo(hwnd uintptr, x, y int) {
+	if hwnd == 0 {
+		return
+	}
+	setWindowPos(hwnd, 0, uint32(x), uint32(y), 0, 0, swPNoSize|swPNoZOrder|swPNoActivate)
+}
+
+type winHTMLReader struct{}
+
+func (winHTMLReader) ReadHTML() (string, bool) {
+	if openClipboard() == 0 {
+		return "", false
+	}
+	defer closeClipboard()
+	format := registeredHTMLFormat()
+	if format == 0 || isClipboardFormatAvail(format) == 0 {
+		return "", false
+	}
+	handle := getClipboardData(format)
+	if handle == 0 {
+		return "", false
+	}
+	ptr := globalLock(handle)
+	if ptr == nil {
+		return "", false
+	}
+	defer globalUnlock(handle)
+	size := globalSize(handle)
+	if size == 0 {
+		return "", false
+	}
+	// GlobalLock returns the locked memory's address as a live pointer; the
+	// slice reads it directly. The memory stays locked for the duration.
+	block := unsafe.Slice((*byte)(ptr), size)
+	return ParseCFHTML(block)
+}
+
+var htmlFormatCache struct {
+	once bool
+	id   uint32
+}
+
+func registeredHTMLFormat() uint32 {
+	if htmlFormatCache.once {
+		return htmlFormatCache.id
+	}
+	htmlFormatCache.once = true
+	name, _ := syscall.UTF16PtrFromString("HTML Format")
+	var registerClipboardFormat func(*uint16) uint32
+	bind(&registerClipboardFormat, user32, "RegisterClipboardFormatW")
+	htmlFormatCache.id = registerClipboardFormat(name)
+	return htmlFormatCache.id
+}
