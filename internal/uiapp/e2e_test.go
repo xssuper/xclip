@@ -234,3 +234,16 @@ func TestE2EPersistence(t *testing.T) {
 		t.Fatalf("orphan survived the sweep: %v", err)
 	}
 }
+
+func TestE2EHideAfterCopy(t *testing.T) {
+	e := bootE2E(t)
+	e.capture(t, clipwatch.ClipState{Kind: clipwatch.ClipText, Text: "hide after copy"})
+	var hidden bool
+	e.a.main.HideAfterCopy = func() { hidden = true }
+	clipops.WireClipboard(func(string) error { return nil }, nil, nil, nil)
+	e.a.main.activate(0)
+	if !hidden {
+		t.Fatal("HideAfterCopy did not fire after activation")
+	}
+	clipops.WireClipboard(nil, nil, nil, nil)
+}

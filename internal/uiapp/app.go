@@ -118,6 +118,7 @@ func (a *App) boot(opts Options) error {
 	}
 	a.main.OpenSettings = a.openSettings
 	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
+	a.main.HideAfterCopy = a.hideMain
 	// The clipboard writers: Viva's APIs, marked as TieZ's own write so the
 	// watcher does not capture the paste echo.
 	clipops.WireClipboard(
@@ -303,6 +304,18 @@ func (a *App) toggleMain() {
 		w.Show()
 	} else {
 		w.Hide()
+	}
+}
+
+// hideMain hides the main window (both window paths).
+func (a *App) hideMain() {
+	if a.testWindow != nil {
+		a.testWindow.Hide()
+		a.testWindowHidden = true
+		return
+	}
+	if a.window != nil {
+		a.window.Hide()
 	}
 }
 

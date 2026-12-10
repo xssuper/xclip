@@ -60,6 +60,11 @@ type MainModel struct {
 	OpenSettings func()
 	OpenNote     func(e store.Entry)
 
+	// HideAfterCopy hides the main window after an activation copy, so the
+	// simulated Ctrl+V reaches the user's app instead of TieZ (TieZ's
+	// copy-and-close flow). The app wires it to the window's Hide.
+	HideAfterCopy func()
+
 	// searchDebounce counts paints since the last search change; the page
 	// re-queries when it reaches the debounce threshold.
 	searchDebounce int

@@ -142,7 +142,9 @@ func (m *MainModel) handleSubmitted() {
 	}
 }
 
-// activate copies an entry to the clipboard and records the use.
+// activate copies an entry to the clipboard and records the use, then hides
+// the window so a simulated paste reaches the user's app (TieZ's
+// copy-and-close flow).
 func (m *MainModel) activate(index int) {
 	e, ok := m.EntryAt(index)
 	if !ok {
@@ -156,6 +158,9 @@ func (m *MainModel) activate(index int) {
 	m.Refresh()
 	if m.OnChange != nil {
 		m.OnChange()
+	}
+	if m.HideAfterCopy != nil {
+		m.HideAfterCopy()
 	}
 }
 
