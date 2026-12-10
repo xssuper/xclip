@@ -334,6 +334,13 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 		}
 		headDirty = true
 		st.Skipped += len(skipped)
+		// TieZ's cleanup_local_webdav_ops: the snapshot carries
+		// everything up to the head seq, so the device's older op
+		// batches are dead weight (a peer that already pulled them
+		// keeps its cursor; one that did not, pulls the snapshot).
+		if d := headDevice(head, e.cfg.DeviceID); d != nil {
+			e.cleanupLocalOps(paths.ops, d.LatestOpSeq)
+		}
 	}
 	// 6. Head upload + notify. The PUT merges with whatever a peer wrote
 	// meanwhile (fetch→merge→verify, up to 3 tries — TieZ's
@@ -1526,4 +1533,33 @@ func (e *Engine) StoreForTest() *store.Store { return e.cfg.Store }
 // path asserts it).
 func (e *Engine) WakePending() bool {
 	return len(e.wake) > 0
+}
+
+// cleanupLocalOps deletes the device's op batch files at or below maxSeq
+// (TieZ's cleanup_local_webdav_ops, called right after a snapshot push).
+// A missing collection or an unreadable listing is a no-op: compaction is
+// housekeeping, never a sync failure.
+func (e *Engine) cleanupLocalOps(opsPath string, maxSeq int64) {
+	if maxSeq <= 0 {
+		return
+	}
+	names, err := e.client.ListDevices(opsPath)
+	if err != nil {
+		return
+	}
+	prefix := e.cfg.DeviceID + "__"
+	for _, name := range names {
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		seqText := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json")
+		var seq int64
+		if _, err := fmt.Sscanf(seqText, "%d", &seq); err != nil {
+			continue
+		}
+		if seq > maxSeq {
+			continue
+		}
+		_ = e.client.Delete(opsPath + "/" + name)
+	}
 }

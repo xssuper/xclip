@@ -199,9 +199,18 @@ func (c *Client) ListDevices(rel string) ([]string, error) {
 		if name == "" {
 			continue
 		}
-		// Only children of the requested collection count.
-		if rel != "" && !strings.HasPrefix(href, rel+"/") {
-			continue
+		// Only children of the requested collection count. The href
+		// is server-absolute (it carries the base path), so compare
+		// the href's parent segment against the collection's own
+		// last segment — not the raw prefix.
+		if rel != "" {
+			coll := strings.Trim(rel, "/")
+			collLast := coll[strings.LastIndex(coll, "/")+1:]
+			hrefParent := href[:strings.LastIndex(href, "/")]
+			parentLast := hrefParent[strings.LastIndex(hrefParent, "/")+1:]
+			if parentLast != collLast {
+				continue
+			}
 		}
 		out = append(out, name)
 	}

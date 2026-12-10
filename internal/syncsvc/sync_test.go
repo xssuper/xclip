@@ -143,18 +143,20 @@ func TestSyncOnceFullCycle(t *testing.T) {
 	if !ok || head.Devices["dev-a"] == nil {
 		t.Fatalf("head = %s", headData)
 	}
-	// The ops batch exists with both items.
-	opsKey := "tiez-sync/ops/dev-a__00000000000000000001.json"
-	opsData, ok := f.files[opsKey]
+	// The snapshot carries both items (the ops batches were pushed
+	// first, then compacted away by the snapshot — TieZ's ordering:
+	// cleanup_local_webdav_ops runs right after the snapshot push).
+	snapKey := "tiez-sync/devices/dev-a.json"
+	snapData, ok := f.files[snapKey]
 	if !ok {
-		t.Fatalf("ops batch missing; files: %v", keys(f.files))
+		t.Fatalf("snapshot missing; files: %v", keys(f.files))
 	}
-	var batch OpsBatch
-	if err := json.Unmarshal(opsData, &batch); err != nil {
+	var snap DeviceSnapshot
+	if err := json.Unmarshal(snapData, &snap); err != nil {
 		t.Fatal(err)
 	}
-	if batch.DeviceID != "dev-a" || len(batch.Entries) != 2 {
-		t.Fatalf("batch = %+v", batch)
+	if snap.DeviceID != "dev-a" || len(snap.Entries) != 2 {
+		t.Fatalf("snapshot = %+v", snap)
 	}
 	// The local index recorded both pushes.
 	index, _ := s.LocalSyncIndex()
@@ -316,15 +318,18 @@ func TestSeqAlignsToHead(t *testing.T) {
 	if _, err := e.SyncOnce(false); err != nil {
 		t.Fatal(err)
 	}
-	// The local seq moved up, so the new ops file is numbered 6+, not 1.
-	var found bool
-	for name := range f.files {
-		if strings.HasPrefix(name, "tiez-sync/ops/dev-a__0000000000000000000") {
-			found = true
-		}
+	// The local seq moved up (the ops file is numbered 6+; the first
+	// cycle's snapshot then compacts it away — TieZ's ordering).
+	snapData, ok := f.files["tiez-sync/devices/dev-a.json"]
+	if !ok {
+		t.Fatalf("snapshot missing; files: %v", keys(f.files))
 	}
-	if !found {
-		t.Fatalf("ops files: %v", keys(f.files))
+	var snap DeviceSnapshot
+	if err := json.Unmarshal(snapData, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.LatestOpSeq < 5 {
+		t.Fatalf("snapshot seq = %d, want >= 5", snap.LatestOpSeq)
 	}
 	seq := e.getInt("cloud_sync_webdav_local_seq")
 	if seq < 5 {
@@ -815,4 +820,38 @@ func TestPrefsWidenedRepulls(t *testing.T) {
 	if !sawNew {
 		t.Fatalf("the widened pull lost the new entry: %+v", entries)
 	}
+}
+
+func TestCleanupLocalOpsDeletesOldBatches(t *testing.T) {
+	// TieZ's cleanup_local_webdav_ops: after a snapshot push the device's
+	// op batches at or below the head seq are deleted; newer ones stay.
+	f := newFakeDAV(t)
+	engine, _ := testEngine(t, f, "dev-cleanup")
+	opsPath := webdav.OpsPath
+	device := engine.cfg.DeviceID
+	// Seed op files: seq 1, 2, 3 (zero-padded 20 like OpsFilename).
+	for _, seq := range []int64{1, 2, 3} {
+		rel := opsPath + "/" + webdav.OpsFilename(device, seq)
+		if err := engine.client.Put(rel, []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine.cleanupLocalOps(opsPath, 2)
+	names, err := engine.client.ListDevices(opsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("DBG names=%v", names)
+	kept := map[string]bool{}
+	for _, n := range names {
+		kept[n] = true
+	}
+	if kept[webdav.OpsFilename(device, 1)] {
+		t.Fatal("seq 1 should be deleted")
+	}
+	if !kept[webdav.OpsFilename(device, 3)] {
+		t.Fatal("seq 3 should survive")
+	}
+	// A missing collection is a no-op, not an error.
+	engine.cleanupLocalOps("nosuch", 5)
 }
