@@ -1,0 +1,262 @@
+// Package uiapp is the application's windows: the main clipboard list, the
+// settings panel, and the assembly that wires them to the services.
+package uiapp
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/ui"
+
+	"tiez/internal/clipops"
+	"tiez/internal/i18n"
+	"tiez/internal/store"
+)
+
+// PageSize is how many entries one page loads (TieZ paginates the history).
+const PageSize = 100
+
+// typeFilter values, in UI order; "" is "all types".
+var typeFilters = []string{"", "text", "code", "url", "rich_text", "image", "file", "video"}
+
+// MainModel is everything the main window shows: the entry page, the search
+// text, the type filter and the list state. The page function only reads it;
+// actions mutate it and ask for a repaint.
+type MainModel struct {
+	Store *store.Store
+
+	List   ui.ListState
+	Search string
+	Type   string
+
+	// Entries is the loaded page (newest first). Total is the match count.
+	Entries []store.Entry
+	Total   int
+	// Loaded says how many entries the store has served for the current
+	// filter; AtEnd drives pagination.
+	Loaded int
+
+	// MenuOpen is the row context menu's open state, MenuRow its row index.
+	MenuOpen bool
+	MenuRow  int
+
+	// ConfirmClear is the clear-history dialog's open state.
+	ConfirmClear bool
+
+	// Notify is set by the app to send system notifications (Task 9); the
+	// model calls it after user actions, nil in tests.
+	Notify func(title, body string)
+
+	// OnChange is set by the app to repaint the window after a mutation.
+	OnChange func()
+
+	// Paste writes an entry back to the clipboard (Task 11's chain); the
+	// model calls it on row activation. Nil in tests that only check UI.
+	Paste func(e store.Entry) error
+
+	// searchDebounce counts paints since the last search change; the page
+	// re-queries when it reaches the debounce threshold.
+	searchDebounce int
+}
+
+// rowKey names list row i by its entry id, so focus survives list changes
+// (ListState.Key wants ids in [0, 2^31-1]; entry ids are positive).
+func (m *MainModel) rowKey(i int) int {
+	if i < 0 || i >= len(m.Entries) {
+		return 0
+	}
+	id := m.Entries[i].ID
+	if id < 0 {
+		return 0
+	}
+	if id > 1<<31-1 {
+		return int(int64(id) % (1 << 31))
+	}
+	return int(id)
+}
+
+// rowLabel is the row's text for type-ahead and screen readers.
+func (m *MainModel) rowLabel(i int) string {
+	if i < 0 || i >= len(m.Entries) {
+		return ""
+	}
+	e := m.Entries[i]
+	return e.Preview
+}
+
+// Refresh re-queries the store for the current filter (first page).
+func (m *MainModel) Refresh() {
+	m.loadPage(0)
+}
+
+func (m *MainModel) loadPage(offset int) {
+	filter := store.ListFilter{
+		Query:       strings.TrimSpace(m.Search),
+		ContentType: m.Type,
+		Offset:      offset,
+		Limit:       PageSize,
+	}
+	entries, total, err := m.Store.List(filter)
+	if err != nil {
+		return
+	}
+	if offset == 0 {
+		m.Entries = entries
+		m.Loaded = len(entries)
+	} else {
+		m.Entries = append(m.Entries, entries...)
+		m.Loaded += len(entries)
+	}
+	m.Total = total
+}
+
+// LoadMore appends the next page when more rows exist.
+func (m *MainModel) LoadMore() {
+	if m.Loaded >= m.Total {
+		return
+	}
+	m.loadPage(m.Loaded)
+}
+
+// FilterChanged reports whether the search or type filter changed since the
+// last refresh; the page calls it after every paint and re-queries when it
+// did (debounced by one paint).
+func (m *MainModel) FilterChanged() bool {
+	return m.searchDebounce > 0
+}
+
+// TouchSearch marks the search text dirty; the page calls it from the
+// TextField binding's Changed().
+func (m *MainModel) TouchSearch() { m.searchDebounce++ }
+
+// ApplySearch re-queries after the debounce settles.
+func (m *MainModel) ApplySearch() {
+	m.searchDebounce = 0
+	m.Refresh()
+}
+
+// ClearHistory empties the history (pinned and tagged entries survive, as
+// TieZ's clear does) and reports how many went.
+func (m *MainModel) ClearHistory() int {
+	if _, _, err := m.Store.List(store.ListFilter{Limit: 1 << 20}); err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range m.Entries {
+		if e.IsPinned || len(e.Tags) > 0 {
+			continue
+		}
+		if err := m.Store.Delete(e.ID); err == nil {
+			removed++
+		}
+	}
+	m.Refresh()
+	return removed
+}
+
+// CopyEntry puts an entry on the clipboard and records the use (TieZ's
+// paste-and-bump: the write-back happens first, then use_count/sort_at move).
+func (m *MainModel) CopyEntry(e store.Entry) error {
+	if m.Paste != nil {
+		if err := m.Paste(e); err != nil {
+			return err
+		}
+	}
+	if err := m.Store.BumpUse(e.ID, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// TogglePin pins or unpins an entry.
+func (m *MainModel) TogglePin(e store.Entry) {
+	order := int64(0)
+	if !e.IsPinned {
+		order = time.Now().UnixMilli()
+	}
+	_ = m.Store.SetPinned(e.ID, !e.IsPinned, order)
+	m.Refresh()
+}
+
+// DeleteEntry removes one entry.
+func (m *MainModel) DeleteEntry(e store.Entry) {
+	_ = m.Store.Delete(e.ID)
+	m.Refresh()
+}
+
+// SetNote writes an entry's remark.
+func (m *MainModel) SetNote(e store.Entry, note string) {
+	_ = m.Store.SetNote(e.ID, note)
+	m.Refresh()
+}
+
+// EntryAt returns the entry at a list row, or false.
+func (m *MainModel) EntryAt(row int) (store.Entry, bool) {
+	if row < 0 || row >= len(m.Entries) {
+		return store.Entry{}, false
+	}
+	return m.Entries[row], true
+}
+
+// TimeLabel renders an entry's timestamp the way TieZ does: today as
+// HH:MM, yesterday as i18n "yesterday", older as a date.
+func (m *MainModel) TimeLabel(e store.Entry) string {
+	ts := time.UnixMilli(e.SortAt)
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if ts.After(today) {
+		return ts.Format("15:04")
+	}
+	yesterday := today.AddDate(0, 0, -1)
+	if ts.After(yesterday) {
+		return i18n.T("ft_yesterday")
+	}
+	return ts.Format("2006-01-02")
+}
+
+// TypeLabel renders a content type's filter label.
+func TypeLabel(t string) string {
+	switch t {
+	case "":
+		return i18n.T("all_types")
+	case "text":
+		return i18n.T("type_text")
+	case "code":
+		return i18n.T("type_code")
+	case "url":
+		return i18n.T("type_url")
+	case "rich_text":
+		return i18n.T("type_rich_text")
+	case "image":
+		return i18n.T("type_image")
+	case "file":
+		return i18n.T("type_file")
+	case "video":
+		return i18n.T("type_video")
+	}
+	return t
+}
+
+// TypeChoices is the Select's option list (labels via TypeLabel).
+func TypeChoices() []string { return append([]string{}, typeFilters...) }
+
+// sortEntries keeps the store's order (pinned first, sort_at desc) — exported
+// for tests that seed the store directly.
+func sortEntries(entries []store.Entry) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.IsPinned != b.IsPinned {
+			return a.IsPinned
+		}
+		if a.SortAt != b.SortAt {
+			return a.SortAt > b.SortAt
+		}
+		return a.ID > b.ID
+	})
+}
+
+var _ = clipops.IsTextType
+
+// millisNow is time.Now().UnixMilli, split out so tests can freeze it.
+var millisNow = func() int64 { return time.Now().UnixMilli() }
