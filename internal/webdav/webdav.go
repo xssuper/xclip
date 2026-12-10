@@ -206,7 +206,11 @@ func (c *Client) ListDevices(rel string) ([]string, error) {
 		if rel != "" {
 			coll := strings.Trim(rel, "/")
 			collLast := coll[strings.LastIndex(coll, "/")+1:]
-			hrefParent := href[:strings.LastIndex(href, "/")]
+			cut := strings.LastIndex(href, "/")
+			if cut <= 0 {
+				continue // no parent: not a child of anything
+			}
+			hrefParent := href[:cut]
 			parentLast := hrefParent[strings.LastIndex(hrefParent, "/")+1:]
 			if parentLast != collLast {
 				continue
