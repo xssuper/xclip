@@ -33,7 +33,6 @@ const (
 // hashed, under the notice namespace.
 func NotificationTopic(mqttTopic string) string {
 	root := strings.TrimRight(strings.TrimSpace(mqttTopic), "/")
-	root = strings.TrimSpace(root) // a space before the slashes must not survive
 	sum := sha256.Sum256([]byte(root))
 	return fmt.Sprintf("%sv1/%s/changed", noticeNamespace, hex.EncodeToString(sum[:]))
 }

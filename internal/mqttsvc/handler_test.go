@@ -12,9 +12,17 @@ func TestNoticeTopicAndScope(t *testing.T) {
 	if !strings.HasPrefix(got, "tiez-sync/v1/") || !strings.HasSuffix(got, "/changed") {
 		t.Fatalf("topic = %q", got)
 	}
-	// Trailing slashes and whitespace do not change it.
-	if NotificationTopic(" tiez/tiez_abc /// ") != got {
-		t.Fatal("topic not normalised")
+	// Surrounding whitespace and trailing slashes are trimmed (upstream's
+	// trim→trim_end('/') order: a space BEFORE a slash survives, exactly
+	// as the Rust original keeps it).
+	if NotificationTopic("tiez/tiez_abc   ") != got {
+		t.Fatal("trailing whitespace not trimmed")
+	}
+	if NotificationTopic("tiez/tiez_abc///") != got {
+		t.Fatal("trailing slashes not trimmed")
+	}
+	if NotificationTopic("tiez/tiez_abc /") == got {
+		t.Fatal("space-before-slash should survive (upstream fidelity)")
 	}
 	// A different topic gives a different notice topic.
 	if NotificationTopic("tiez/tiez_xyz") == got {

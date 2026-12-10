@@ -359,18 +359,22 @@ func CollectLocalIncremental(items []Item, index map[string]string) (deltas []It
 }
 
 // ShouldPushSnapshot is TieZ's should_push_webdav_snapshot plus the
-// has-deltas guard: periodic snapshots fire on the interval; an interval of 0
-// or less means manual/forced only.
+// has-deltas guard: periodic snapshots fire on the interval (a first push
+// when lastTS is 0); the delta-driven early push needs a PREVIOUS push
+// (lastTS > 0, TieZ's guard) and the 5-minute floor.
 func ShouldPushSnapshot(lastTS, now int64, intervalSecs int, hasDeltas bool) bool {
 	if intervalSecs <= 0 {
 		return false
+	}
+	if lastTS <= 0 {
+		return true // no snapshot yet: the first cycle pushes one
 	}
 	if now-lastTS >= int64(intervalSecs)*1000 {
 		return true
 	}
 	// TieZ pushes sooner when there are deltas to carry (the snapshot is the
 	// only way peers see a full picture), bounded by the 5-minute floor.
-	return hasDeltas && now-lastTS >= 5*60*1000
+	return hasDeltas && lastTS > 0 && now-lastTS >= 5*60*1000
 }
 
 // WithoutSyncKeys drops the items whose blob upload failed (their sync keys

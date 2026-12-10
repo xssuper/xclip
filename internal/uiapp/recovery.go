@@ -83,14 +83,18 @@ func (d *RecoveryDetector) Observe(wake bool) bool {
 
 // startRecoveryLoop polls the detector and runs the recovery (MQTT
 // reconnect + a queued sync) when it fires. The loop runs on the app's
-// PostAfter schedule in production; tests drive Observe directly.
+// PostAfter schedule in production; tests drive Observe directly. It starts
+// once: wireNetwork runs on every settings save, and a second chain would
+// pile up timers (the detector's cooldown hides the duplicates, but the
+// chain itself would grow without bound).
 func (a *App) startRecoveryLoop() {
 	if a.recovery == nil {
 		a.recovery = NewRecoveryDetector()
 	}
-	if a.app == nil {
+	if a.recoveryStarted || a.app == nil {
 		return
 	}
+	a.recoveryStarted = true
 	var tick func()
 	tick = func() {
 		if a.recovery.Observe(false) {

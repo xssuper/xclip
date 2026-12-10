@@ -53,7 +53,10 @@ func OpsFilename(device string, seq int64) string {
 	return fmt.Sprintf("%s__%020d.json", device, seq)
 }
 
-// urlFor joins the base, the base path and a relative path.
+// urlFor joins the base, the base path and a relative path, percent-encoding
+// every segment (a base path with a space must not reach the request line
+// raw). Slashes inside a segment stay separators; the encoding is per
+// segment so the path structure survives.
 func (c *Client) urlFor(rel string) string {
 	rel = strings.TrimLeft(rel, "/")
 	parts := make([]string, 0, 3)
@@ -65,15 +68,30 @@ func (c *Client) urlFor(rel string) string {
 	}
 	joined := c.baseURL
 	for _, p := range parts {
-		joined += "/" + p
+		segments := strings.Split(p, "/")
+		for _, seg := range segments {
+			joined += "/" + escapeSegment(seg)
+		}
 	}
 	return joined
+}
+
+// escapeSegment percent-encodes one path segment (url.PathEscape keeps "/"
+// and encodes spaces as %20 — exactly what a request line needs).
+func escapeSegment(seg string) string {
+	return url.PathEscape(seg)
 }
 
 // Do issues one request and returns the response (the caller closes the
 // body). contentType may be empty. Non-2xx is not an error here: callers
 // branch on the status.
 func (c *Client) Do(method, rel string, body []byte, contentType string) (*http.Response, error) {
+	return c.do(method, rel, body, contentType, "")
+}
+
+// do is Do with optional extra headers (PROPFIND's Depth must be set BEFORE
+// the request goes out — the caller cannot set it on a sent request).
+func (c *Client) do(method, rel string, body []byte, contentType, depth string) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -85,20 +103,18 @@ func (c *Client) Do(method, rel string, body []byte, contentType string) (*http.
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	if depth != "" {
+		req.Header.Set("Depth", depth)
+	}
 	if c.user != "" || c.pass != "" {
 		req.SetBasicAuth(c.user, c.pass)
 	}
 	return c.http.Do(req)
 }
 
-// doDepth is Do with a Depth header (PROPFIND).
+// doDepth is do with a Depth header (PROPFIND).
 func (c *Client) doDepth(method, rel string, body []byte, contentType, depth string) (*http.Response, error) {
-	resp, err := c.Do(method, rel, body, contentType)
-	if err != nil {
-		return nil, err
-	}
-	resp.Request.Header.Set("Depth", depth)
-	return resp, nil
+	return c.do(method, rel, body, contentType, depth)
 }
 
 // EnsureCollections MKCOLs every relative collection; one that already
@@ -226,9 +242,15 @@ func (c *Client) GetFound(rel string) ([]byte, bool, error) {
 	}
 }
 
-// Put writes a resource's whole body.
+// Put writes a resource's whole body as JSON.
 func (c *Client) Put(rel string, body []byte) error {
-	resp, err := c.Do("PUT", rel, body, "application/json")
+	return c.PutType(rel, body, "application/json")
+}
+
+// PutType writes a resource's whole body with an explicit content type (the
+// blob path uses application/octet-stream, as TieZ does).
+func (c *Client) PutType(rel string, body []byte, contentType string) error {
+	resp, err := c.Do("PUT", rel, body, contentType)
 	if err != nil {
 		return err
 	}

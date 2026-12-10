@@ -263,7 +263,7 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 			}
 		}
 		headDirty = true
-		st.Skipped = len(skipped)
+		st.Skipped += len(skipped)
 	}
 	// 5. Snapshot (periodic, forced, or when the E2E key changed).
 	shouldSnap := force || e.e2eChanged() || ShouldPushSnapshot(e.getInt("cloud_sync_webdav_last_snapshot_push_at"), now, e.snapshotIntervalSecs(), len(deltas) > 0)
@@ -569,6 +569,13 @@ func (e *Engine) snapshotIntervalSecs() int {
 	if mins <= 0 {
 		mins = 720
 	}
+	// TieZ clamps to [5, 1440] minutes.
+	if mins < 5 {
+		mins = 5
+	}
+	if mins > 1440 {
+		mins = 1440
+	}
 	return int(mins) * 60
 }
 
@@ -672,7 +679,7 @@ func (e *Engine) putBlobIfAbsent(rel, name string, data []byte) error {
 	if _, ok := e.blobCache[rel]; ok {
 		return nil
 	}
-	if err := e.client.Put(rel, e.seal(e2e.KindBlob, data)); err != nil {
+	if err := e.client.PutType(rel, e.seal(e2e.KindBlob, data), "application/octet-stream"); err != nil {
 		return err
 	}
 	e.blobCache[rel] = e.cfg.NowFunc()

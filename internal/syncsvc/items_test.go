@@ -157,20 +157,24 @@ func TestIncrementalDeltaDetectsChanged(t *testing.T) {
 }
 
 func TestShouldPushSnapshot(t *testing.T) {
+	// First push (lastTS 0): yes, always.
+	if !ShouldPushSnapshot(0, 1, 120, false) {
+		t.Fatal("first cycle did not push")
+	}
 	// Interval passed: yes.
-	if !ShouldPushSnapshot(0, 121_000, 120, false) {
+	if !ShouldPushSnapshot(100_000, 221_000, 120, false) {
 		t.Fatal("interval passed but no push")
 	}
 	// Interval not passed, no deltas: no.
 	if ShouldPushSnapshot(100_000, 121_000, 120, false) {
 		t.Fatal("early push with no deltas")
 	}
-	// Deltas + the 5-minute floor: yes.
-	if !ShouldPushSnapshot(0, 5*60*1000, 120, true) {
+	// Deltas + the 5-minute floor (with a previous push): yes.
+	if !ShouldPushSnapshot(100_000, 100_000+5*60*1000, 120, true) {
 		t.Fatal("deltas past the floor but no push")
 	}
-	// Deltas below the floor: no.
-	if ShouldPushSnapshot(0, 60*1000, 120, true) {
+	// Deltas below the floor (with a previous push): no.
+	if ShouldPushSnapshot(100_000, 160_000, 120, true) {
 		t.Fatal("deltas below the floor pushed")
 	}
 	// Interval <= 0: manual only.

@@ -62,6 +62,9 @@ type App struct {
 	// lastNotified is the MQTT notification's same-text dedup (TieZ's
 	// LAST_NOTIFIED).
 	lastNotified string
+	// recoveryStarted guards the recovery loop's single start (wireNetwork
+	// runs on every settings save).
+	recoveryStarted bool
 	// seqQueue/seqPaster drive sequential paste.
 	seqQueue  *clipops.SeqQueue
 	seqPaster *clipops.SeqPaster
