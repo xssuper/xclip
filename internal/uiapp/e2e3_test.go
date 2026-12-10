@@ -132,14 +132,15 @@ func TestE2ESyncTwoDevices(t *testing.T) {
 	if _, ok := f.files["tiez-sync/head.json"]; !ok {
 		t.Fatal("head.json missing")
 	}
-	var opsFound bool
-	for name := range f.files {
-		if strings.HasPrefix(name, "tiez-sync/ops/dev-a__") {
-			opsFound = true
-		}
+	// The ops batches were pushed and then compacted into the snapshot
+	// (TieZ's cleanup_local_webdav_ops ordering): the snapshot carries
+	// the items.
+	snapData, ok := f.files["tiez-sync/devices/dev-a.json"]
+	if !ok {
+		t.Fatalf("snapshot missing: %v", fileKeys(f.files))
 	}
-	if !opsFound {
-		t.Fatalf("ops batch missing: %v", fileKeys(f.files))
+	if len(snapData) == 0 {
+		t.Fatal("snapshot empty")
 	}
 	// Device B pulls both.
 	eb := newTestEngine(t, f, "dev-b", nil)
@@ -365,14 +366,11 @@ func TestE2ECaptureThenSync(t *testing.T) {
 	if st.Uploaded < 1 {
 		t.Fatalf("upload = %+v", st)
 	}
-	var opsFound bool
-	for name := range f.files {
-		if strings.HasPrefix(name, "tiez-sync/ops/dev-app__") {
-			opsFound = true
-		}
-	}
-	if !opsFound {
-		t.Fatal("captured entry never reached the ops batch")
+	// The captured entry reached the server (the ops batch, then
+	// compacted into the snapshot by the same cycle — TieZ's
+	// cleanup ordering).
+	if _, ok := f.files["tiez-sync/devices/dev-app.json"]; !ok {
+		t.Fatalf("captured entry never reached the server: %v", fileKeys(f.files))
 	}
 }
 
