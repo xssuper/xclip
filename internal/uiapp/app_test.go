@@ -667,3 +667,38 @@ func openTmpStore(t *testing.T) *store.Store {
 	t.Cleanup(func() { s.Close() })
 	return s
 }
+
+func TestPlainPasteNilQueue(t *testing.T) {
+	// The review's critical #2: the plain hotkey on a fresh install (nil
+	// queue) panicked the whole process. It now pastes the latest entry.
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, err = s.Insert(&store.Entry{
+		ContentType: "text", Content: "latest plain", Preview: "latest plain",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s, DataDir: dir, Plat: p}
+	a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: true}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	a.main.Refresh()
+	// No panic, and the entry reached the clipboard.
+	a.sequentialPastePlain()
+	text, err := app.ClipboardText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "latest plain" {
+		t.Fatalf("clipboard = %q, want the latest entry", text)
+	}
+	// The queue path on a nil queue: also safe (it lazily creates one).
+	a.sequentialPaste()
+}

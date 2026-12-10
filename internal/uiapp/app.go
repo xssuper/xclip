@@ -675,10 +675,15 @@ func (a *App) sequentialPaste() {
 }
 
 func (a *App) sequentialPastePlain() {
-	a.pasteNextSequential(true)
+	// TieZ's plain hotkey pastes the LATEST entry as plain text; the queue
+	// path stays on Alt+V (sequential mode).
+	a.pasteLatestPlain()
 }
 
 func (a *App) pasteNextSequential(plain bool) {
+	if a.seqQueue == nil {
+		a.seqQueue = &clipops.SeqQueue{}
+	}
 	if a.seqPaster == nil {
 		a.seqPaster = &clipops.SeqPaster{Store: a.Store, Plat: a.Plat, Plain: plain, MarkOwn: a.Watcher.MarkOwnWrite}
 	}
@@ -687,6 +692,22 @@ func (a *App) pasteNextSequential(plain bool) {
 		return
 	}
 	a.main.Refresh()
+	a.invalidate()
+	a.hideMain()
+}
+
+// pasteLatestPlain is TieZ's paste_latest (the plain hotkey's real meaning):
+// the newest entry goes to the clipboard as plain text, with the post-paste
+// policies. It does not touch the sequential queue.
+func (a *App) pasteLatestPlain() {
+	if a.main == nil || len(a.main.Entries) == 0 {
+		return
+	}
+	e := a.main.Entries[0]
+	if err := clipops.Paste(a.Plat, a.Store, e, true, a.settings != nil && a.settings.AutoPaste); err != nil {
+		return
+	}
+	a.main.AfterPaste(e)
 	a.invalidate()
 	a.hideMain()
 }
