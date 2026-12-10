@@ -7,11 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
 	"tiez/internal/clipops"
 	"tiez/internal/i18n"
 	"tiez/internal/store"
+	"tiez/internal/thumbs"
 )
 
 // PageSize is how many entries one page loads (TieZ paginates the history).
@@ -73,6 +75,9 @@ type MainModel struct {
 	// SessionEntries returns the in-memory session history (persistence off);
 	// the app wires it to the pipeline. Nil in persistent mode.
 	SessionEntries func() []*store.Entry
+
+	// leadCache memoises RowLead bitmaps per entry id.
+	leadCache map[int64]*ui.Bitmap
 
 	// searchDebounce counts paints since the last search change; the page
 	// re-queries when it reaches the debounce threshold.
@@ -304,3 +309,43 @@ var _ = clipops.IsTextType
 
 // millisNow is time.Now().UnixMilli, split out so tests can freeze it.
 var millisNow = func() int64 { return time.Now().UnixMilli() }
+
+// RowLead returns the row's leading picture: an image thumbnail for image
+// entries, the file icon for file/video entries, nil otherwise (or on failure
+// — the row falls back to its text). Results are cached by the thumbs package;
+// the model memoises per entry id so a repaint does not re-decode.
+func (m *MainModel) RowLead(e store.Entry) *ui.Bitmap {
+	switch e.ContentType {
+	case "image":
+		if e.Content == "" || strings.HasPrefix(e.Content, "data:") {
+			return nil
+		}
+		if m.leadCache == nil {
+			m.leadCache = map[int64]*ui.Bitmap{}
+		}
+		if bm, ok := m.leadCache[e.ID]; ok {
+			return bm
+		}
+		bm, err := thumbs.Thumbnail(e.Content, thumbs.MaxSide)
+		if err != nil {
+			return nil
+		}
+		m.leadCache[e.ID] = &bm
+		return &bm
+	case "file", "video":
+		if e.Content == "" {
+			return nil
+		}
+		if bm, ok := m.leadCache[e.ID]; ok {
+			return bm
+		}
+		path := strings.SplitN(e.Content, "\n", 2)[0]
+		bm, err := app.FileIcon(path, 32)
+		if err != nil {
+			return nil
+		}
+		m.leadCache[e.ID] = &bm
+		return &bm
+	}
+	return nil
+}

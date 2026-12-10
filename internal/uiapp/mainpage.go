@@ -105,6 +105,9 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		preview = typeName(e.ContentType)
 	}
 	row.Element.Children(func() {
+		if lead := m.RowLead(e); lead != nil {
+			ui.Image(c, *lead)
+		}
 		ui.Text(c, preview).Ellipsis().Grow(1)
 		ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
 		ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11)
