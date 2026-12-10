@@ -16,6 +16,7 @@ const (
 	keyDedup        = "app.deduplication"
 	keyPersistence  = "app.persistence"
 	keyMaxHistory   = "app.max_history"
+	keyAutoPaste    = "app.auto_paste"
 )
 
 // Defaults match TieZ's Windows defaults (setup.rs / settings_cmd.rs).
@@ -26,8 +27,8 @@ const (
 )
 
 // Settings is the P1 settings surface: language, hotkeys, dedup, persistence,
-// autostart and the history cap. Every field reads and writes the store, so
-// a change survives a restart without extra plumbing.
+// autostart, the history cap and simulated paste. Every field reads and writes
+// the store, so a change survives a restart without extra plumbing.
 type Settings struct {
 	Language     string
 	OpenHotkey   string
@@ -36,6 +37,9 @@ type Settings struct {
 	Dedup        bool
 	Persistence  bool
 	MaxHistory   int
+	// AutoPaste sends Ctrl+V after the write-back (TieZ's paste-method chain);
+	// off keeps the content on the clipboard for the user's own keys.
+	AutoPaste bool
 }
 
 // LoadSettings reads the settings row by row, falling back to TieZ's defaults.
@@ -71,6 +75,9 @@ func LoadSettings(s *store.Store) *Settings {
 			st.MaxHistory = n
 		}
 	}
+	if v, ok, err := s.SettingGet(keyAutoPaste); err == nil && ok {
+		st.AutoPaste = v == "true" || v == "1"
+	}
 	return st
 }
 
@@ -85,6 +92,7 @@ func (st *Settings) Save(s *store.Store) {
 	if st.MaxHistory > 0 {
 		_ = s.SettingSet(keyMaxHistory, itoa(st.MaxHistory))
 	}
+	_ = s.SettingSet(keyAutoPaste, boolText(st.AutoPaste))
 }
 
 func boolText(v bool) string {

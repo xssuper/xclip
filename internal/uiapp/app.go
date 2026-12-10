@@ -113,6 +113,17 @@ func (a *App) boot(opts Options) error {
 
 	a.main = &MainModel{Store: a.Store}
 	a.main.Notify = func(title, body string) { a.notify(title, body) }
+	a.main.Paste = func(e store.Entry) error {
+		return clipops.Paste(a.Plat, a.Store, e, false, a.settings != nil && a.settings.AutoPaste)
+	}
+	// The clipboard writers: Viva's APIs, marked as TieZ's own write so the
+	// watcher does not capture the paste echo.
+	clipops.WireClipboard(
+		func(text string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardText(text) },
+		func(html, alt string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardHTML(html, alt) },
+		func(png []byte) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardImage(png) },
+		func(files []string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardFiles(files) },
+	)
 	a.Watcher = clipwatch.New(a.Pipeline, a.Plat, a.onCaptured)
 	a.Watcher.SetClipboard(a.readClipboard)
 	a.Watcher.SetSequence(a.clipboardSequence)
