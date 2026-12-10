@@ -23,6 +23,8 @@ func (m *MainModel) Page(c ui.C) {
 	}
 	// Enter / double-click activation from the previous paint.
 	m.handleSubmitted()
+	// Selection sync: the detail pane follows the list's choice.
+	m.syncSelection()
 
 	// Top bar.
 	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
@@ -44,16 +46,38 @@ func (m *MainModel) Page(c ui.C) {
 	})
 
 	// The list takes the room left over; an empty list shows the empty state.
-	list := ui.List(c, &m.List, len(m.Entries), func(row ui.ListRow) {
-		m.row(row, theme)
-	}).Label(i18nT("search")).Grow(1)
-	_ = list
-
-	if len(m.Entries) == 0 {
-		ui.Column(c).Fill().Items(ui.Center).Children(func() {
-			ui.Text(c, i18nT("no_items")).FontSize(15).Muted()
+	// With the split view on, the detail pane sits beside it.
+	ui.Row(c).Fill().Grow(1).Children(func() {
+		// Split view: the list column takes the splitter's chosen width
+		// (default 420 when unset); the detail column takes the rest.
+		listWidth := float32(0)
+		if m.SplitView {
+			listWidth = m.Split.Pos
+			if listWidth <= 0 {
+				listWidth = 420
+			}
+		}
+		listCol := ui.Column(c).Grow(1)
+		if listWidth > 0 {
+			listCol = ui.Column(c).Width(listWidth)
+		}
+		listCol.Children(func() {
+			ui.List(c, &m.List, len(m.Entries), func(row ui.ListRow) {
+				m.row(row, theme)
+			}).Label(i18nT("search")).Grow(1)
+			if len(m.Entries) == 0 {
+				ui.Column(c).Fill().Items(ui.Center).Children(func() {
+					ui.Text(c, i18nT("no_items")).FontSize(15).Muted()
+				})
+			}
 		})
-	}
+		if m.SplitView {
+			ui.Splitter(c, &m.Split).Mins(280, 240).Label(i18nT("detail"))
+			ui.Column(c).Grow(1).Children(func() {
+				m.Detail.DetailPane(c)
+			})
+		}
+	})
 
 	// Pagination footer: a "load more" button while pages remain.
 	if m.Loaded < m.Total {
@@ -229,5 +253,30 @@ func copyEntryPath(m *MainModel, e store.Entry) {
 	path := strings.SplitN(e.Content, "\n", 2)[0]
 	if m.CopyToClipboard != nil {
 		_ = m.CopyToClipboard(path)
+	}
+}
+
+// syncSelection mirrors the list's chosen row into the detail model. A list
+// without a choice yet (Selected() == -1, before any click) keeps whatever
+// the app seeded — the pane shows the first entry or nothing by its own rule.
+func (m *MainModel) syncSelection() {
+	if !m.SplitView {
+		return
+	}
+	row := m.List.Selected()
+	if row < 0 {
+		return
+	}
+	if row >= len(m.Entries) {
+		m.Detail.Selected = nil
+		return
+	}
+	e := m.Entries[row]
+	m.Detail.Selected = &e
+	// Seed the note draft when the selection changes.
+	if m.Detail.noteID != e.ID {
+		m.Detail.NoteDraft = e.Note
+		m.Detail.TagInput = ""
+		m.Detail.noteID = e.ID
 	}
 }

@@ -143,6 +143,7 @@ func (a *App) boot(opts Options) error {
 	a.main.Settings = a.settings
 	a.main.OpenEntry = func(e store.Entry) { _ = a.OpenEntry(e) }
 	a.main.RevealEntry = func(e store.Entry) { _ = a.RevealEntry(e) }
+	a.wireDetail()
 	a.main.CopyToClipboard = func(text string) error {
 		a.Watcher.MarkOwnWrite()
 		return app.SetClipboardText(text)
@@ -345,6 +346,40 @@ func (a *App) toggleMain() {
 		w.Show()
 	} else {
 		w.Hide()
+	}
+}
+
+// wireDetail connects the detail pane's actions to the app.
+func (a *App) wireDetail() {
+	d := &a.main.Detail
+	d.Store = a.Store
+	d.Copy = func(e store.Entry) {
+		_ = a.main.CopyEntry(e)
+		if a.main.Notify != nil {
+			a.main.Notify(i18n.T("app_name"), i18n.T("copied_to_clipboard"))
+		}
+		a.main.Refresh()
+		a.invalidate()
+	}
+	d.TogglePin = func(e store.Entry) {
+		a.main.TogglePin(e)
+		a.invalidate()
+	}
+	d.Delete = func(e store.Entry) {
+		a.main.DeleteEntry(e)
+		a.invalidate()
+	}
+	d.Open = func(e store.Entry) { _ = a.OpenEntry(e) }
+	d.Reveal = func(e store.Entry) { _ = a.RevealEntry(e) }
+	d.SaveNote = func(e store.Entry, note string) {
+		_ = a.Store.SetNote(e.ID, note)
+		a.main.Refresh()
+		a.invalidate()
+	}
+	d.SetTags = func(e store.Entry, tags []string) {
+		_ = a.Store.SetTags(e.ID, tags)
+		a.main.Refresh()
+		a.invalidate()
 	}
 }
 

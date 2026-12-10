@@ -89,6 +89,14 @@ type MainModel struct {
 	// behaviour; the app keeps it loaded. Nil = defaults (no policies).
 	Settings *Settings
 
+	// SplitView shows the detail pane beside the list; Split is the divider
+	// (its Pos defaults to a usable list width — a zero Pos collapses the pane).
+	SplitView bool
+	Split     ui.SplitterState
+
+	// Detail is the right-hand pane's model (selected entry + actions).
+	Detail DetailModel
+
 	// searchDebounce counts paints since the last search change; the page
 	// re-queries when it reaches the debounce threshold.
 	searchDebounce int
