@@ -118,7 +118,10 @@ func openMQTTFor(key string) func(string, int64) (string, mqttsvc.Rejector) {
 
 // ingestMQTT lands a broker clipboard message: through the capture pipeline
 // (so dedup and the privacy rules apply) with source_app "mqtt", marked as
-// the app's own write so the watcher does not capture the echo.
+// the app's own write so the watcher does not capture the echo. With the
+// notification switch on, a system notification announces it (the hint's
+// promise: "新消息提醒，不自动打开主窗口"), and the same text twice in a
+// row notifies once (TieZ's LAST_NOTIFIED).
 func (a *App) ingestMQTT(text string) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if a.Watcher != nil {
@@ -138,6 +141,26 @@ func (a *App) ingestMQTT(text string) {
 	if a.main != nil && entry.ID != 0 {
 		a.onCaptured(entry, false)
 	}
+	if a.settings != nil && a.settings.MqttNotification {
+		a.notifyIncoming(text)
+	}
+}
+
+// notifyIncoming is the MQTT message notification with same-text dedup.
+func (a *App) notifyIncoming(text string) {
+	folded := strings.Join(strings.Fields(text), " ")
+	if len(folded) > 120 {
+		folded = folded[:120] + "…"
+	}
+	if folded == a.lastNotified {
+		return
+	}
+	a.lastNotified = folded
+	if a.main != nil && a.main.Notify != nil {
+		a.main.Notify(i18n.T("app_name"), folded)
+		return
+	}
+	a.notify(i18n.T("app_name"), folded)
 }
 
 // publishNotice announces a committed WebDAV state (best effort: a failed

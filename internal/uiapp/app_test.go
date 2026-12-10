@@ -596,3 +596,44 @@ func TestActivateWithoutHooks(t *testing.T) {
 		t.Fatalf("entries = %d", len(entries))
 	}
 }
+
+func TestMqttNotificationOnIngest(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SettingSet("mqtt_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("mqtt_server", "broker.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("mqtt_notification_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	a.wireNetwork()
+	var notified []string
+	a.main.Notify = func(title, body string) { notified = append(notified, body) }
+	a.ingestMQTT("hello from the broker")
+	a.ingestMQTT("hello from the broker") // same text: deduped
+	a.ingestMQTT("a different message")
+	if len(notified) != 2 {
+		t.Fatalf("notifications = %v, want two (dedup the repeat)", notified)
+	}
+	if notified[0] != "hello from the broker" || notified[1] != "a different message" {
+		t.Fatalf("notifications = %v", notified)
+	}
+	// The switch off: silent.
+	a.settings.MqttNotification = false
+	notified = nil
+	a.ingestMQTT("silent now")
+	if len(notified) != 0 {
+		t.Fatalf("notifications with the switch off = %v", notified)
+	}
+}

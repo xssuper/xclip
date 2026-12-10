@@ -59,6 +59,9 @@ type App struct {
 	mqttH *mqttsvc.Handler
 	// recovery watches the network for wake/change events.
 	recovery *RecoveryDetector
+	// lastNotified is the MQTT notification's same-text dedup (TieZ's
+	// LAST_NOTIFIED).
+	lastNotified string
 	// seqQueue/seqPaster drive sequential paste.
 	seqQueue  *clipops.SeqQueue
 	seqPaster *clipops.SeqPaster
