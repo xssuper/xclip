@@ -2,9 +2,25 @@ module tiez
 
 go 1.27.5
 
-require github.com/vivaui/viva v0.6.12
+require (
+	github.com/ebitengine/purego v0.11.1
+	github.com/vivaui/viva v0.6.12
+	modernc.org/sqlite v1.64.0
+)
 
 require (
-	github.com/ebitengine/purego v0.11.1 // indirect
+	github.com/dsnet/compress v0.0.0-20171208185109-cc9eb1d7ad76 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/gabstv/go-bsdiff v1.0.5 // indirect
+	github.com/google/uuid v1.6.0 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
+	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/sys v0.51.0 // indirect
+	modernc.org/libc v1.80.1 // indirect
+	modernc.org/mathutil v1.7.1 // indirect
+	modernc.org/memory v1.12.1 // indirect
 )
+
+tool github.com/vivaui/viva/cmd/viva

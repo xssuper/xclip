@@ -1,0 +1,197 @@
+package uiapp
+
+import (
+	"strconv"
+
+	"github.com/vivaui/viva/ui"
+
+	"tiez/internal/i18n"
+	"tiez/internal/store"
+)
+
+// Page declares the main window: a search bar with a type filter and the
+// clear-history button on top, the virtualised entry list filling the middle,
+// and the clear-confirm dialog over it. It reads MainModel; the clicks handled
+// where their controls are declared are the only mutations.
+func (m *MainModel) Page(c ui.C) {
+	theme := *c.Theme()
+
+	// Search debounce: a changed search re-queries on the next paint.
+	if m.searchDebounce > 0 {
+		m.ApplySearch()
+	}
+	// Enter / double-click activation from the previous paint.
+	m.handleSubmitted()
+
+	// Top bar.
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		search := ui.TextField(c, &m.Search, "", typeSearchPlaceholder()).Grow(1)
+		if search.Changed() {
+			m.TouchSearch()
+		}
+		choices := TypeChoices()
+		filter := ui.Select(c, &m.Type, choices, TypeLabel)
+		if _, ok := filter.Picked(); ok {
+			m.Refresh()
+		}
+		if ui.Button(c, i18nT("clear_history")).Outline().Clicked() {
+			m.ConfirmClear = true
+		}
+		if ui.Button(c, i18nT("settings")).Ghost().Clicked() {
+			m.OpenSettings()
+		}
+	})
+
+	// The list takes the room left over; an empty list shows the empty state.
+	list := ui.List(c, &m.List, len(m.Entries), func(row ui.ListRow) {
+		m.row(row, theme)
+	}).Label(i18nT("search")).Grow(1)
+	_ = list
+
+	if len(m.Entries) == 0 {
+		ui.Column(c).Fill().Items(ui.Center).Children(func() {
+			ui.Text(c, i18nT("no_items")).FontSize(15).Muted()
+		})
+	}
+
+	// Pagination footer: a "load more" button while pages remain.
+	if m.Loaded < m.Total {
+		ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
+			if ui.Button(c, i18nT("load_more")).Ghost().Clicked() {
+				m.LoadMore()
+				if m.OnChange != nil {
+					m.OnChange()
+				}
+			}
+		})
+	}
+
+	// Clear-history confirmation.
+	ui.Modal(c, &m.ConfirmClear, i18nT("clear_confirm_title"), ui.ModalSpec{}, func() {
+		ui.Paragraph(c, i18nT("clear_confirm_message"), 3)
+	}, func() {
+		if ui.Button(c, i18nT("cancel")).Ghost().Clicked() {
+			m.ConfirmClear = false
+		}
+		if ui.Button(c, i18nT("clear_confirm_action")).Destructive().Clicked() {
+			m.ConfirmClear = false
+			removed := m.ClearHistory()
+			if m.Notify != nil && removed > 0 {
+				m.Notify(i18nT("clear_history"), itoa(removed))
+			}
+			if m.OnChange != nil {
+				m.OnChange()
+			}
+		}
+	})
+}
+
+// row is one entry: preview text, type and time on the left, a pin marker and
+// the row's context menu on the right. A click chooses; Enter/double-click
+// copies; the context menu carries pin/delete/note.
+func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
+	e, ok := m.EntryAt(row.Index)
+	if !ok {
+		return
+	}
+	c := row.C
+	row.Element.Pad(8).PadX(12).Gap(8).Items(ui.Center).Hover(ui.Look{}.Background(theme.Hover))
+	if row.Current() {
+		row.Element.Background(theme.Hover)
+	}
+
+	preview := e.Preview
+	if preview == "" {
+		preview = typeName(e.ContentType)
+	}
+	row.Element.Children(func() {
+		ui.Text(c, preview).Ellipsis().Grow(1)
+		ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
+		ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11)
+		if e.IsPinned {
+			ui.Text(c, "📌")
+		}
+	})
+
+	// Context menu: copy, pin toggle, note, delete. The menu body runs while
+	// the menu is open, inside the paint that declared it, so capturing c here
+	// is safe — but viva vet flags any C kept in a closure; the open functions
+	// take the context through the model instead.
+	ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
+		if menu.Item(i18nT("copy")).Clicked() {
+			m.activate(row.Index)
+		}
+		if menu.Item(pinLabel(e.IsPinned)).Clicked() {
+			m.TogglePin(e)
+			notifyPin(m, e)
+		}
+		if menu.Item(i18nT("edit_note")).Clicked() {
+			m.OpenNote(e)
+		}
+		if menu.Item(i18nT("delete")).Destructive().Clicked() {
+			m.DeleteEntry(e)
+		}
+	})
+}
+
+// handleSubmitted runs after the paint: Enter or a double click on a row
+// copies that entry.
+func (m *MainModel) handleSubmitted() {
+	if row, ok := m.List.Submitted(); ok {
+		m.activate(row)
+	}
+}
+
+// activate copies an entry to the clipboard and records the use, then hides
+// the window so a simulated paste reaches the user's app (TieZ's
+// copy-and-close flow).
+func (m *MainModel) activate(index int) {
+	e, ok := m.EntryAt(index)
+	if !ok {
+		return
+	}
+	if err := m.CopyEntry(e); err == nil {
+		if m.Notify != nil {
+			m.Notify(i18nT("app_name"), i18nT("copied_to_clipboard"))
+		}
+	}
+	m.Refresh()
+	if m.OnChange != nil {
+		m.OnChange()
+	}
+	if m.HideAfterCopy != nil {
+		m.HideAfterCopy()
+	}
+}
+
+func pinLabel(pinned bool) string {
+	if pinned {
+		return i18nT("unpin")
+	}
+	return i18nT("pin")
+}
+
+func notifyPin(m *MainModel, e store.Entry) {
+	if m.Notify == nil {
+		return
+	}
+	if e.IsPinned {
+		m.Notify(i18nT("app_name"), i18nT("pinned"))
+	} else {
+		m.Notify(i18nT("app_name"), i18nT("unpin"))
+	}
+}
+
+func typeName(t string) string {
+	if t == "" {
+		return ""
+	}
+	return TypeLabel(t)
+}
+
+// i18nT is i18n.T under a shorter name the page uses constantly.
+func i18nT(key string) string { return i18n.T(key) }
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }

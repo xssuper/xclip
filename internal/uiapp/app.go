@@ -1,0 +1,486 @@
+package uiapp
+
+import (
+	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+
+	"tiez/internal/clipops"
+	"tiez/internal/clipwatch"
+	"tiez/internal/i18n"
+	"tiez/internal/platwin"
+	"tiez/internal/store"
+)
+
+// App wires the whole application: the store, the capture pipeline, the
+// clipboard watcher, the main window, the tray status item, the global
+// shortcuts and the notifications. Run boots it on the platform; the tests
+// drive the same wiring through a headless host.
+type App struct {
+	Store    *store.Store
+	Pipeline *clipops.Pipeline
+	Watcher  *clipwatch.Watcher
+	Plat     platwin.Platform
+
+	// DataDir is where attachments and the session directory live.
+	DataDir string
+
+	main             *MainModel
+	window           *app.Window
+	status           *app.StatusItem
+	invalid          *app.Invalidator
+	app              *app.Application
+	application      *app.Application
+	settingsModel    *SettingsModel
+	hotkeys          []func() // stop functions
+	settings         *Settings
+	testHost         app.Host
+	testWindow       app.WindowControl
+	testStatus       app.StatusItemControl
+	testWindowHidden bool
+	// quitAfterBoot ends the native message loop right after boot (tests:
+	// the wiring is asserted from the App, the loop has nothing to serve).
+	quitAfterBoot bool
+}
+
+// Options configures Run.
+type Options struct {
+	DataDir string
+	// Platform overrides platwin.Current() (tests inject a fake).
+	Platform *platwin.Platform
+	// NoTray skips the status item (headless tests without a tray host).
+	NoTray bool
+}
+
+// Run boots the application and blocks until its last window closes.
+func Run(opts Options) error {
+	dataDir := opts.DataDir
+	if dataDir == "" {
+		home, err := userDataDir()
+		if err != nil {
+			return err
+		}
+		dataDir = home
+	}
+	s, err := store.Open(filepath.Join(dataDir, "tiez.db"))
+	if err != nil {
+		return fmt.Errorf("tiez: open store: %w", err)
+	}
+	plat := platwin.Current()
+	if opts.Platform != nil {
+		plat = *opts.Platform
+	}
+	a := &App{
+		Store:    s,
+		Pipeline: &clipops.Pipeline{Store: s, DataDir: dataDir, Dedup: true, Persistent: true},
+		Plat:     plat,
+		DataDir:  dataDir,
+	}
+	return app.RunApplication(func(application *app.Application) error {
+		return a.start(application, opts)
+	})
+}
+
+// start is the RunApplication body: it boots against the concrete
+// *app.Application (production) or, under a test runner, against the host
+// RunApplication handed it.
+func (a *App) start(application *app.Application, opts Options) error {
+	a.app = application
+	a.application = application
+	return a.boot(opts)
+}
+
+// startWithHost boots against a test app.Host (no native windows).
+func (a *App) startWithHost(application *app.Application, host app.Host, opts Options) error {
+	a.app = application
+	a.application = application
+	a.testHost = host
+	return a.boot(opts)
+}
+
+// boot is the shared body: settings, watcher, window, tray, hotkeys.
+func (a *App) boot(opts Options) error {
+	// Settings first: the language and the hotkeys come from the store.
+	a.settings = LoadSettings(a.Store)
+	i18n.Set(i18n.Locale(a.settings.Language))
+	a.settingsModel = NewSettingsModel(a.Store, a.settings)
+	a.settingsModel.OnSave = a.onSettingsSaved
+	a.settingsModel.OnAutostart = func(enabled bool) {
+		_ = app.SetAutostart(app.Autostart{ID: "name.tiez", Name: "TieZ"}, enabled)
+	}
+	// Calibrate the autostart setting from the OS: the registry/startup list
+	// is the truth, the settings row can drift.
+	if enabled, err := app.AutostartEnabled("name.tiez"); err == nil && enabled != a.settings.Autostart {
+		a.settings.Autostart = enabled
+		a.settings.Save(a.Store)
+	}
+	a.applyPipelineSettings()
+
+	a.main = &MainModel{Store: a.Store}
+	a.main.Notify = func(title, body string) { a.notify(title, body) }
+	a.main.Paste = func(e store.Entry) error {
+		return clipops.Paste(a.Plat, a.Store, e, false, a.settings != nil && a.settings.AutoPaste)
+	}
+	a.main.OpenSettings = a.openSettings
+	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
+	a.main.HideAfterCopy = a.hideMain
+	a.main.SessionEntries = func() []*store.Entry {
+		if a.Pipeline == nil {
+			return nil
+		}
+		return a.Pipeline.SessionEntries()
+	}
+	// TieZ's startup sweep: the previous run's session images are unreachable.
+	_ = store.ClearSessionRoot(a.DataDir)
+	// The clipboard writers: Viva's APIs, marked as TieZ's own write so the
+	// watcher does not capture the paste echo.
+	clipops.WireClipboard(
+		func(text string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardText(text) },
+		func(html, alt string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardHTML(html, alt) },
+		func(png []byte) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardImage(png) },
+		func(files []string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardFiles(files) },
+	)
+	a.Watcher = clipwatch.New(a.Pipeline, a.Plat, a.onCaptured)
+	a.Watcher.SetClipboard(a.readClipboard)
+	a.Watcher.SetSequence(a.clipboardSequence)
+
+	// The main window: close hides it (the tray keeps the app alive).
+	a.invalid = &app.Invalidator{}
+	a.main.OnChange = a.invalidate
+	page := ui.NewPage(ui.PageConfig{View: a.main.Page, FollowSystemTheme: true})
+	config := app.Config{
+		Title:       "TieZ",
+		Width:       760,
+		Height:      520,
+		MinWidth:    480,
+		MinHeight:   320,
+		Invalidator: a.invalid,
+		OnCloseRequest: func(allow func()) {
+			// TieZ semantics: closing hides to the tray; Quit is the tray's.
+			a.toggleMain()
+		},
+		OnClosed: func() { a.window = nil },
+	}
+	declared := ui.Configure(page, config)
+	if a.testHost != nil {
+		// RunApplication counts windows the *Application opened; open one
+		// through it (the test host records and drives it) so the count holds.
+		w, err := a.application.OpenWindow(declared, nil)
+		if err != nil {
+			return fmt.Errorf("tiez: open main window: %w", err)
+		}
+		a.window = w
+		a.testWindow = w
+	} else {
+		window, err := a.application.OpenWindow(declared, nil)
+		if err != nil {
+			return fmt.Errorf("tiez: open main window: %w", err)
+		}
+		a.window = window
+	}
+	a.main.Refresh()
+
+	// Tray.
+	if !opts.NoTray {
+		if a.testHost != nil {
+			item, err := a.testHost.AddStatusItem(a.trayConfig())
+			if err != nil {
+				return fmt.Errorf("tiez: tray: %w", err)
+			}
+			a.testStatus = item
+		} else {
+			item, err := a.application.AddStatusItem(a.trayConfig())
+			if err != nil {
+				return fmt.Errorf("tiez: tray: %w", err)
+			}
+			a.status = item
+		}
+	}
+
+	// Global shortcuts.
+	a.registerHotkeys()
+
+	// Clipboard watching starts last: everything it captures has a UI to land in.
+	if err := a.Watcher.Start(); err != nil {
+		return fmt.Errorf("tiez: clipboard watch: %w", err)
+	}
+	// The platform listener: every clipboard change triggers a capture.
+	// Trigger is non-blocking (a pending flag + a capacity-1 channel), so
+	// calling it from the event-loop thread is safe.
+	if err := app.OnClipboardChange(a.Watcher.Trigger); err != nil {
+		return fmt.Errorf("tiez: clipboard listener: %w", err)
+	}
+	if a.quitAfterBoot && a.app != nil {
+		a.app.Quit()
+	}
+	return nil
+}
+
+func (a *App) mainWindow() *app.Window {
+	if a.window != nil {
+		return a.window
+	}
+	return nil
+}
+
+func (a *App) invalidate() {
+	if a.invalid != nil {
+		a.invalid.Invalidate()
+	}
+}
+
+func (a *App) notify(title, body string) {
+	_ = app.SendNotification(app.Notification{Title: title, Body: body})
+}
+
+// onCaptured runs on the watcher's worker goroutine: hand the entry to the
+// window thread, then repaint.
+func (a *App) onCaptured(entry store.Entry, merged bool) {
+	update := func() {
+		a.main.Refresh()
+		a.invalidate()
+	}
+	if a.invalid == nil {
+		update()
+		return
+	}
+	if !a.invalid.Post(update) {
+		// The invalidator is not open (a host that never wakes, as the test
+		// host): apply the update inline so the model stays current.
+		update()
+	}
+}
+
+// readClipboard snapshots the clipboard for the watcher, TieZ's priority:
+// files > image > rich text > text.
+func (a *App) readClipboard() clipwatch.ClipState {
+	if files, err := app.ClipboardFiles(); err == nil && len(files) > 0 {
+		return clipwatch.ClipState{Kind: clipwatch.ClipFiles, Files: files}
+	}
+	if app.HasClipboardImage() {
+		if png, err := app.ClipboardImagePNG(); err == nil && len(png) > 0 {
+			return clipwatch.ClipState{Kind: clipwatch.ClipImage, ImageBytes: png, ImagesExt: "png"}
+		}
+	}
+	if html, ok := a.Plat.HTML.ReadHTML(); ok && strings.TrimSpace(html) != "" {
+		if text, err := app.ClipboardText(); err == nil {
+			return clipwatch.ClipState{Kind: clipwatch.ClipRichText, Text: text, HTML: html}
+		}
+	}
+	if text, err := app.ClipboardText(); err == nil && strings.TrimSpace(text) != "" {
+		return clipwatch.ClipState{Kind: clipwatch.ClipText, Text: text}
+	}
+	return clipwatch.ClipState{}
+}
+
+// clipboardSequence is the platform's change counter; 0 when it has none.
+func (a *App) clipboardSequence() int64 { return 0 }
+
+// trayConfig builds the status item: the tray.rs Labels, the open/pause/
+// settings/check-update/help/quit menu.
+func (a *App) trayConfig() app.StatusItemConfig {
+	return app.StatusItemConfig{
+		Tooltip: i18n.T("tray_tooltip"),
+		Icon:    trayIcon(),
+		OnClick: func(app.StatusClick) { a.toggleMain() },
+		Menu: func() []app.MenuItem {
+			return []app.MenuItem{
+				{Title: i18n.T("tray_open"), ID: "open", OnSelect: func() { a.toggleMain() }},
+				{Title: i18n.T("tray_settings"), ID: "settings", OnSelect: func() { a.openSettings() }},
+				{Separator: true},
+				{Title: i18n.T("tray_check_update"), ID: "update", Disabled: true},
+				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://tiez.name666.top/") }},
+				{Separator: true},
+				{Title: i18n.T("tray_quit"), ID: "quit", OnSelect: func() { a.quit() }},
+			}
+		},
+	}
+}
+
+// toggleMain shows or hides the main window (the tray's primary action).
+func (a *App) toggleMain() {
+	if a.testWindow != nil {
+		if a.testWindowHidden {
+			a.testWindow.Show()
+			a.testWindowHidden = false
+		} else {
+			a.testWindow.Hide()
+			a.testWindowHidden = true
+		}
+		return
+	}
+	w := a.mainWindow()
+	if w == nil {
+		return
+	}
+	if w.Hidden() {
+		w.Show()
+	} else {
+		w.Hide()
+	}
+}
+
+// hideMain hides the main window (both window paths).
+func (a *App) hideMain() {
+	if a.testWindow != nil {
+		a.testWindow.Hide()
+		a.testWindowHidden = true
+		return
+	}
+	if a.window != nil {
+		a.window.Hide()
+	}
+}
+
+func (a *App) openSettings() {
+	if a.settingsModel == nil {
+		return
+	}
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 560},
+		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
+	if err != nil {
+		log.Printf("tiez: settings window: %v", err)
+	}
+}
+
+// openNoteFor opens the note editor for an entry (P2 grows it into the detail
+// pane; P1 writes through a minimal dialog window).
+func (a *App) openNoteFor(e store.Entry) {
+	model := &NoteModel{Store: a.Store, Entry: e, Text: e.Note}
+	model.OnSave = func(note string) {
+		_ = a.Store.SetNote(e.ID, note)
+		a.main.Refresh()
+		a.invalidate()
+	}
+	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
+		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+	if err != nil {
+		log.Printf("tiez: note window: %v", err)
+		return
+	}
+	model.Close = window.Close
+}
+
+// onSettingsSaved re-registers the hotkeys and refreshes the UI after a
+// settings change (language switch, toggle flips).
+func (a *App) onSettingsSaved() {
+	for _, stop := range a.hotkeys {
+		stop()
+	}
+	a.hotkeys = nil
+	a.registerHotkeys()
+	a.applyPipelineSettings()
+	a.main.Refresh()
+	a.invalidate()
+}
+
+// applyPipelineSettings pushes the settings' behavioural flags into the
+// capture pipeline (dedup, persistence) — the toggles are only real when the
+// pipeline reads them.
+func (a *App) applyPipelineSettings() {
+	if a.Pipeline == nil || a.settings == nil {
+		return
+	}
+	a.Pipeline.Dedup = a.settings.Dedup
+	a.Pipeline.Persistent = a.settings.Persistence
+}
+
+func (a *App) quit() {
+	a.Watcher.Stop()
+	for _, stop := range a.hotkeys {
+		stop()
+	}
+	if a.app != nil {
+		a.app.Quit()
+	}
+}
+
+// registerHotkeys binds the global shortcuts from the settings.
+func (a *App) registerHotkeys() {
+	bind := func(shortcut, action string, fn func()) {
+		gs, err := parseHotkey(shortcut)
+		if err != nil {
+			log.Printf("tiez: hotkey %q: %v", shortcut, err)
+			return
+		}
+		stop, err := app.RegisterGlobalShortcut(gs, fn)
+		if err != nil {
+			// A second App in one process (tests) hits Win32's
+			// "hot key already registered"; the first registration stays.
+			log.Printf("tiez: register %s: %v", action, err)
+			return
+		}
+		a.hotkeys = append(a.hotkeys, stop)
+	}
+	bind(a.settings.OpenHotkey, "open", a.toggleMain)
+	bind(a.settings.SearchHotkey, "search", func() { a.toggleMain(); a.main.Search = ""; a.main.Refresh(); a.invalidate() })
+}
+
+// parseHotkey turns "Alt+C" / "Ctrl+Shift+V" into a GlobalShortcut.
+func parseHotkey(s string) (app.GlobalShortcut, error) {
+	var gs app.GlobalShortcut
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == '+' || r == '-' })
+	if len(parts) == 0 {
+		return gs, fmt.Errorf("empty hotkey")
+	}
+	key := parts[len(parts)-1]
+	if key == "" {
+		return gs, fmt.Errorf("no key in %q", s)
+	}
+	for _, mod := range parts[:len(parts)-1] {
+		switch strings.ToLower(mod) {
+		case "ctrl", "control":
+			gs.Modifiers |= gfx.ModifierControl
+		case "alt", "option":
+			gs.Modifiers |= gfx.ModifierAlt
+		case "shift":
+			gs.Modifiers |= gfx.ModifierShift
+		case "super", "win", "cmd", "command":
+			gs.Modifiers |= gfx.ModifierMeta
+		default:
+			return gs, fmt.Errorf("unknown modifier %q", mod)
+		}
+	}
+	gs.Key = strings.ToLower(key)
+	return gs, nil
+}
+
+// trayIcon is the tray/status icon: a simple mark until the real logo lands
+// in P5. StatusIcon wants straight RGBA.
+func trayIcon() app.StatusIcon {
+	const size = 32
+	rgba := make([]byte, size*size*4)
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			// A rounded square with a lighter inner square: enough to see.
+			inOuter := x > 1 && x < size-2 && y > 1 && y < size-2
+			corner := (x <= 3 || x >= size-4) && (y <= 3 || y >= size-4)
+			i := (y*size + x) * 4
+			if inOuter && !corner {
+				inner := x > 7 && x < size-8 && y > 7 && y < size-8
+				if inner {
+					rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = 0x4C, 0xAF, 0x50, 0xFF
+				} else {
+					rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = 0x2E, 0x7D, 0x32, 0xFF
+				}
+			}
+		}
+	}
+	return app.StatusIcon{Size: size, RGBA: rgba}
+}
+
+// userDataDir is TieZ's data directory: %APPDATA%/tiez on Windows,
+// ~/Library/Application Support/tiez on macOS, ~/.local/share/tiez elsewhere.
+func userDataDir() (string, error) {
+	base, err := appDataDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, "tiez")
+	return dir, nil
+}

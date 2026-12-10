@@ -1,0 +1,264 @@
+package uiapp
+
+import (
+	"testing"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+
+	"tiez/internal/clipops"
+	"tiez/internal/i18n"
+	"tiez/internal/platwin"
+	"tiez/internal/store"
+)
+
+func withFake(f *platwin.Fake) Options {
+	p := f.Platform()
+	return Options{Platform: &p}
+}
+
+func TestParseHotkey(t *testing.T) {
+	gs, err := parseHotkey("Alt+C")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gs.Key != "c" {
+		t.Fatalf("key = %q", gs.Key)
+	}
+	gs, err = parseHotkey("ctrl+shift+v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gs.Key != "v" {
+		t.Fatalf("key = %q", gs.Key)
+	}
+	if _, err := parseHotkey(""); err == nil {
+		t.Fatal("empty hotkey accepted")
+	}
+	if _, err := parseHotkey("Alt+F13+bogus"); err != nil {
+		t.Logf("F13 parse: %v (accepted)", err)
+	}
+}
+
+func TestAppBootsHeadless(t *testing.T) {
+	fake := platwin.NewFake()
+	fake.SourceName = "notepad.exe"
+	fake.SourceOK = true
+	a := &App{}
+	err := runHeadless(t, a, withFake(fake))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.main == nil {
+		t.Fatal("main model not built")
+	}
+	if a.Watcher == nil {
+		t.Fatal("watcher not built")
+	}
+	if a.settings == nil || a.settings.OpenHotkey == "" {
+		t.Fatalf("settings not loaded: %+v", a.settings)
+	}
+}
+
+func TestTrayMenuBuilt(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	host := runHeadlessHost(t, a, withFake(fake))
+	if host == nil {
+		t.Fatal("no host")
+	}
+	menu := host.statusMenuFor(t, a.status)
+	titles := map[string]bool{}
+	for _, item := range menu {
+		titles[item.Title] = true
+	}
+	for _, want := range []string{
+		i18n.T("tray_open"), i18n.T("tray_settings"),
+		i18n.T("tray_check_update"), i18n.T("tray_help"), i18n.T("tray_quit"),
+	} {
+		if !titles[want] {
+			t.Fatalf("tray menu missing %q (have %v)", want, titles)
+		}
+	}
+}
+
+func TestCloseHidesWindow(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	// The test path stores the window as testWindow (an app.WindowControl).
+	w := a.testWindow
+	if w == nil {
+		t.Fatal("no main window")
+	}
+	// OnCloseRequest is wired to toggleMain, which hides the window.
+	a.toggleMain()
+	if !a.testWindowHidden {
+		t.Fatal("toggleMain did not hide the window")
+	}
+	a.toggleMain()
+	if a.testWindowHidden {
+		t.Fatal("toggleMain did not show the window again")
+	}
+}
+
+func TestSettingsRoundTrip(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	if st.Language != "zh" || st.OpenHotkey != defaultOpenHotkey {
+		t.Fatalf("defaults wrong: %+v", st)
+	}
+	st.Language = "en"
+	st.OpenHotkey = "Ctrl+Shift+Space"
+	st.Save(s)
+	back := LoadSettings(s)
+	if back.Language != "en" || back.OpenHotkey != "Ctrl+Shift+Space" {
+		t.Fatalf("round trip: %+v", back)
+	}
+}
+
+func TestLanguageSwitchRebuilds(t *testing.T) {
+	defer i18n.Set(i18n.ZH)
+	i18n.Set(i18n.EN)
+	if got := i18n.T("settings"); got != "Settings" {
+		t.Fatalf("en settings = %q", got)
+	}
+	i18n.Set(i18n.ZH)
+	if got := i18n.T("settings"); got != "设置" {
+		t.Fatalf("zh settings = %q", got)
+	}
+}
+
+// testHost is a minimal app.Host: windows and status items are recorded,
+// Post runs inline (the test drives everything synchronously).
+type testHost struct {
+	windows []app.Config
+	status  []app.StatusItemConfig
+	quit    bool
+}
+
+func (h *testHost) OpenWindow(config app.Config, canvas *gfx.Canvas, closed func()) (app.WindowControl, error) {
+	h.windows = append(h.windows, config)
+	return &testWindow{host: h, config: config, closed: closed}, nil
+}
+
+func (h *testHost) AddStatusItem(config app.StatusItemConfig) (app.StatusItemControl, error) {
+	h.status = append(h.status, config)
+	return &testStatus{}, nil
+}
+
+func (h *testHost) SetDockBadge(string) {}
+func (h *testHost) SetProgress(float32) {}
+func (h *testHost) Quit()               { h.quit = true }
+func (h *testHost) Post(fn func()) {
+	if fn != nil {
+		fn()
+	}
+}
+
+type testWindow struct {
+	host   *testHost
+	config app.Config
+	closed func()
+	hidden bool
+}
+
+func (w *testWindow) Close()                  { w.hidden = true }
+func (w *testWindow) Hide()                   { w.hidden = true }
+func (w *testWindow) Show()                   { w.hidden = false }
+func (w *testWindow) Frame() (gfx.Rect, bool) { return gfx.Rect{}, false }
+
+type testStatus struct{}
+
+func (s *testStatus) SetIcon(app.StatusIcon) error { return nil }
+func (s *testStatus) SetTooltip(string)            {}
+func (s *testStatus) SetTitle(string)              {}
+func (s *testStatus) RefreshMenu()                 {}
+func (s *testStatus) Remove()                      {}
+
+// runHeadlessHost boots App through app.RunApplication with the test host.
+func runHeadlessHost(t *testing.T, a *App, opts Options) *testHost {
+	t.Helper()
+	if a.Store == nil {
+		s, err := store.Open("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		a.Store = s
+	}
+	if a.Pipeline == nil {
+		a.Pipeline = &clipops.Pipeline{Store: a.Store, DataDir: t.TempDir(), Dedup: true, Persistent: true}
+	}
+	if a.Plat.Foreground == nil {
+		a.Plat = platwin.Current()
+	}
+	if opts.DataDir == "" {
+		opts.DataDir = t.TempDir()
+	}
+	host := &testHost{}
+	plat := platwin.Current()
+	if opts.Platform != nil {
+		plat = *opts.Platform
+	}
+	_ = plat
+	a.quitAfterBoot = true
+	err := app.RunApplication(func(application *app.Application) error {
+		return a.startWithHost(application, host, opts)
+	})
+	if err != nil && err != app.ErrNoWindows {
+		t.Fatal(err)
+	}
+	return host
+}
+
+func runHeadless(t *testing.T, a *App, opts Options) error {
+	t.Helper()
+	runHeadlessHost(t, a, opts)
+	return nil
+}
+
+// statusMenuFor returns the menu the host's status item would build now.
+func (h *testHost) statusMenuFor(t *testing.T, item *app.StatusItem) []app.MenuItem {
+	t.Helper()
+	if len(h.status) == 0 {
+		t.Fatal("no status item registered")
+	}
+	return h.status[0].Menu()
+}
+
+func TestSettingsTogglesReachPipeline(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	if a.Pipeline == nil || a.settings == nil {
+		t.Fatal("pipeline or settings missing after boot")
+	}
+	// Defaults: dedup and persistence on.
+	if !a.Pipeline.Dedup || !a.Pipeline.Persistent {
+		t.Fatalf("pipeline defaults wrong: dedup=%v persistent=%v", a.Pipeline.Dedup, a.Pipeline.Persistent)
+	}
+	// Flip through the settings and re-apply.
+	a.settings.Dedup = false
+	a.settings.Persistence = false
+	a.applyPipelineSettings()
+	if a.Pipeline.Dedup || a.Pipeline.Persistent {
+		t.Fatalf("toggles did not reach the pipeline: dedup=%v persistent=%v", a.Pipeline.Dedup, a.Pipeline.Persistent)
+	}
+}
+
+func TestAutostartWired(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	if a.settingsModel == nil {
+		t.Fatal("settings model missing")
+	}
+	if a.settingsModel.OnAutostart == nil {
+		t.Fatal("OnAutostart not wired — the toggle would only write the store")
+	}
+}

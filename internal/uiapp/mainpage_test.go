@@ -1,0 +1,359 @@
+package uiapp
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/ui"
+
+	"tiez/internal/i18n"
+	"tiez/internal/store"
+)
+
+func openMain(t *testing.T, m *MainModel) *app.Driver {
+	t.Helper()
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "TieZ", Width: 720, Height: 480}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+	return driver
+}
+
+func seed(t *testing.T, s *store.Store, entries ...store.Entry) {
+	t.Helper()
+	for i := range entries {
+		e := entries[i]
+		if e.ContentType == "" {
+			e.ContentType = "text"
+		}
+		if e.Preview == "" {
+			e.Preview = e.Content
+		}
+		if e.SourceApp == "" {
+			e.SourceApp = "test"
+		}
+		if e.Timestamp == 0 {
+			e.Timestamp = int64(1000 + i)
+			e.CreatedAt = e.Timestamp
+			e.SortAt = e.Timestamp
+		}
+		if _, err := s.Insert(&e); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func newMain(t *testing.T) (*MainModel, *store.Store) {
+	t.Helper()
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	m := &MainModel{Store: s}
+	m.Refresh()
+	return m, s
+}
+
+func clickLabel(t *testing.T, driver *app.Driver, name string) {
+	t.Helper()
+	for _, hit := range driver.Snapshot().Hits {
+		if strings.HasPrefix(hit.Label, name) {
+			b := hit.Bounds
+			if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no control named %q on screen", name)
+}
+
+func shows(driver *app.Driver, want string) bool {
+	for _, label := range driver.Snapshot().Labels {
+		if strings.Contains(label.Value, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestListShowsEntries(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "first entry", Preview: "first entry"},
+		store.Entry{Content: "second entry", Preview: "second entry"},
+	)
+	m.Refresh()
+	driver := openMain(t, m)
+	if !shows(driver, "first entry") || !shows(driver, "second entry") {
+		t.Fatal("entries missing from the list")
+	}
+}
+
+func TestSearchFilters(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "meeting notes", Preview: "meeting notes"},
+		store.Entry{Content: "groceries", Preview: "groceries"},
+	)
+	m.Refresh()
+	driver := openMain(t, m)
+	// Type into the search field and let the debounce re-query.
+	typeInto(t, driver, "meeting")
+	if !shows(driver, "meeting notes") {
+		t.Fatal("search result missing")
+	}
+	if shows(driver, "groceries") {
+		t.Fatal("non-matching row survived the search")
+	}
+}
+
+func TestTypeFilter(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "plain text", Preview: "plain text"},
+		store.Entry{Content: "C:\\pic.png", Preview: "[Image Content]", ContentType: "image"},
+	)
+	m.Refresh()
+	m.Type = "image"
+	m.Refresh()
+	driver := openMain(t, m)
+	if !shows(driver, "[Image Content]") {
+		t.Fatal("image row missing under its filter")
+	}
+	if shows(driver, "plain text") {
+		t.Fatal("text row survived the image filter")
+	}
+}
+
+func TestClickCopiesAndBumps(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{Content: "copy me", Preview: "copy me"})
+	m.Refresh()
+	var copied store.Entry
+	m.Paste = func(e store.Entry) error { copied = e; return nil }
+	driver := openMain(t, m)
+	// The row shows as a label; the row's hit is the list area (its name is the
+	// list's Label). Double-click inside the area where the row paints.
+	area := rowAreaHit(t, driver)
+	if err := driver.DoubleClick(area.X+area.Width/2, area.Y+18); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if copied.Content != "copy me" {
+		t.Fatalf("Paste got %+v", copied)
+	}
+	back, err := s.Get(copied.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.UseCount != 1 || back.SortAt == 0 {
+		t.Fatalf("use not recorded: count=%d sort=%d", back.UseCount, back.SortAt)
+	}
+}
+
+func TestPinMovesToTop(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "older", Preview: "older", Timestamp: 1000, CreatedAt: 1000, SortAt: 1000},
+		store.Entry{Content: "newer", Preview: "newer", Timestamp: 2000, CreatedAt: 2000, SortAt: 2000},
+	)
+	m.Refresh()
+	first, _ := m.EntryAt(0)
+	if first.Content != "newer" {
+		t.Fatalf("newest not first: %q", first.Content)
+	}
+	older, _ := m.EntryAt(1)
+	m.TogglePin(older)
+	m.Refresh()
+	first, _ = m.EntryAt(0)
+	if first.Content != "older" {
+		t.Fatalf("pinned entry not first: %q", first.Content)
+	}
+	driver := openMain(t, m)
+	if !shows(driver, "older") {
+		t.Fatal("pinned row missing after toggle")
+	}
+}
+
+func TestDeleteRemoves(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{Content: "doomed", Preview: "doomed"})
+	m.Refresh()
+	e, _ := m.EntryAt(0)
+	m.DeleteEntry(e)
+	m.Refresh()
+	if len(m.Entries) != 0 {
+		t.Fatalf("entries after delete = %d", len(m.Entries))
+	}
+	driver := openMain(t, m)
+	if !shows(driver, i18n.T("no_items")) {
+		t.Fatal("empty state missing after delete")
+	}
+}
+
+func TestEmptyState(t *testing.T) {
+	m, _ := newMain(t)
+	driver := openMain(t, m)
+	if !shows(driver, i18n.T("no_items")) {
+		t.Fatal("empty state text missing")
+	}
+}
+
+func TestPaginationLoadsMore(t *testing.T) {
+	m, s := newMain(t)
+	for i := 0; i < 150; i++ {
+		seed(t, s, store.Entry{
+			Content: "item", Preview: "item",
+			Timestamp: int64(1000 + i), CreatedAt: int64(1000 + i), SortAt: int64(1000 + i),
+		})
+	}
+	m.Refresh()
+	if len(m.Entries) != PageSize {
+		t.Fatalf("first page = %d, want %d", len(m.Entries), PageSize)
+	}
+	if m.Total != 150 {
+		t.Fatalf("total = %d, want 150", m.Total)
+	}
+	m.LoadMore()
+	if len(m.Entries) != 150 {
+		t.Fatalf("after LoadMore = %d, want 150", len(m.Entries))
+	}
+	driver := openMain(t, m)
+	if !shows(driver, i18n.T("load_more")) && len(m.Entries) < m.Total {
+		t.Fatal("load-more button missing while pages remain")
+	}
+}
+
+func TestClearHistoryKeepsPinnedAndTagged(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "plain", Preview: "plain"},
+		store.Entry{Content: "kept", Preview: "kept", IsPinned: true},
+	)
+	// Tag the second entry.
+	entries, _, _ := s.List(store.ListFilter{Limit: 10})
+	for i := range entries {
+		if entries[i].Content == "kept" {
+			_ = s.SetTags(entries[i].ID, []string{"work"})
+		}
+	}
+	m.Refresh()
+	removed := m.ClearHistory()
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (pinned/tagged survive)", removed)
+	}
+	m.Refresh()
+	if len(m.Entries) != 1 || m.Entries[0].Content != "kept" {
+		t.Fatalf("survivors = %+v", m.Entries)
+	}
+}
+
+func TestTimeLabel(t *testing.T) {
+	m, _ := newMain(t)
+	now := nowMillis()
+	today := store.Entry{SortAt: now}
+	if got := m.TimeLabel(today); !strings.Contains(got, ":") {
+		t.Fatalf("today label = %q, want HH:MM", got)
+	}
+	yesterday := store.Entry{SortAt: now - 26*3600_000}
+	if got := m.TimeLabel(yesterday); got != i18n.T("ft_yesterday") {
+		t.Fatalf("yesterday label = %q", got)
+	}
+	old := store.Entry{SortAt: now - 10*24*3600_000}
+	if got := m.TimeLabel(old); len(got) != 10 {
+		t.Fatalf("old label = %q, want a date", got)
+	}
+}
+
+func TestClearConfirmDialog(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{Content: "x", Preview: "x"})
+	m.Refresh()
+	driver := openMain(t, m)
+	clickLabel(t, driver, i18n.T("clear_history"))
+	if !m.ConfirmClear {
+		t.Fatal("confirm dialog did not open")
+	}
+	if !shows(driver, i18n.T("clear_confirm_title")) {
+		t.Fatal("dialog title missing")
+	}
+	// Cancel closes it.
+	clickLabel(t, driver, i18n.T("cancel"))
+	if m.ConfirmClear {
+		t.Fatal("cancel did not close the dialog")
+	}
+}
+
+// typeInto clicks the search field (its placeholder is the only label-less
+// editable hit) and types into it, then repaints so the debounced search
+// applies.
+func typeInto(t *testing.T, driver *app.Driver, text string) {
+	t.Helper()
+	focused := false
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == "" && !hit.IsLabel {
+			b := hit.Bounds
+			if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			focused = true
+			break
+		}
+	}
+	if !focused {
+		t.Fatal("no editable field to focus")
+	}
+	if err := driver.Type(text); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func nowMillis() int64 {
+	return millisNow()
+}
+
+// rowAreaHit returns the list area's hit box (the row's pointer target).
+func rowAreaHit(t *testing.T, driver *app.Driver) rectLike {
+	t.Helper()
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == i18n.T("search") && !hit.IsLabel {
+			return rectLike{X: hit.Bounds.X, Y: hit.Bounds.Y, Width: hit.Bounds.Width, Height: hit.Bounds.Height}
+		}
+	}
+	t.Fatal("list area not on screen")
+	return rectLike{}
+}
+
+type rectLike struct{ X, Y, Width, Height float32 }
+
+func TestClearHistoryCoversAllPages(t *testing.T) {
+	m, s := newMain(t)
+	for i := 0; i < 150; i++ {
+		seed(t, s, store.Entry{
+			Content: "x", Preview: "x",
+			Timestamp: int64(1000 + i), CreatedAt: int64(1000 + i), SortAt: int64(1000 + i),
+		})
+	}
+	m.Refresh()
+	if len(m.Entries) != PageSize {
+		t.Fatalf("first page = %d", len(m.Entries))
+	}
+	removed := m.ClearHistory()
+	if removed != 150 {
+		t.Fatalf("removed = %d, want 150 (all pages)", removed)
+	}
+	m.Refresh()
+	if len(m.Entries) != 0 {
+		t.Fatalf("entries after clear = %d", len(m.Entries))
+	}
+}

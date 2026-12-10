@@ -17,7 +17,9 @@ func (m *model) page(c ui.C) {
 	ui.Column(c).Fill().Pad(24).Gap(12).Children(func() {
 		ui.Text(c, "tiez-rewrite spike").FontSize(20).Bold()
 		ui.Text(c, fmt.Sprintf("count: %d", m.n)).FontSize(28)
-		if ui.Button(c, "count").Clicked() { m.n++ }
+		if ui.Button(c, "count").Clicked() {
+			m.n++
+		}
 	})
 }
 
