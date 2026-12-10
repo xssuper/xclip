@@ -77,7 +77,7 @@ func (m *TagManagerModel) Page(c ui.C) {
 					ui.Text(c, ti.Name).Grow(1)
 					ui.Text(c, itoa(ti.Count)).Muted()
 					if m.Renaming == ti.Name {
-						ui.TextField(c, &m.RenameTo, "", ti.Name).Grow(1)
+						ui.TextField(c, &m.RenameTo, ti.Name, i18n.T("rename")).Grow(1)
 						if ui.Button(c, i18n.T("confirm")).Clicked() {
 							m.commitRename(ti.Name)
 						}

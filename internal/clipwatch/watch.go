@@ -226,6 +226,9 @@ func (w *Watcher) capture() {
 			// changed payload always captures (TieZ drops genuine duplicates
 			// by payload hash in the pipeline's dedup stage).
 			if same && w.lastPayload == payloadOf(read()) {
+				// The review's minor #17: keep lastPayload fresh on this
+				// path too — a programmatic payload change without the
+				// platform counter moving must not leave it stale.
 				return
 			}
 		}

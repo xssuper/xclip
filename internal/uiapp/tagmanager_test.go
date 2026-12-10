@@ -171,3 +171,36 @@ func TestEntryTagMenuToggles(t *testing.T) {
 		t.Fatalf("tags after toggle = %v", back.Tags)
 	}
 }
+
+func TestTagRenameMergeIntoExisting(t *testing.T) {
+	// The review's minor #18: renaming onto an existing tag must merge
+	// (RenameTag's contract) rather than leave a duplicate or a clobber.
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, name := range []string{"alpha", "beta"} {
+		if err := s.CreateTag(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RenameTag("alpha", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := s.TagInfo()
+	count := 0
+	for _, ti := range info {
+		if ti.Name == "beta" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("beta appears %d times after the merge", count)
+	}
+	for _, ti := range info {
+		if ti.Name == "alpha" {
+			t.Fatal("alpha survives the merge")
+		}
+	}
+}
