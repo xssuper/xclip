@@ -44,6 +44,9 @@ func (a *App) wireNetwork() {
 			Password: secrets.WebDAVPassword, BasePath: a.settings.CloudSyncBasePath,
 			E2E: keys, Store: a.Store, DataDir: a.DataDir, Secrets: a.Store,
 			Notifier: func() { a.publishNotice(deviceID) },
+			// The tray tooltip follows the sync state (the review's
+			// minor #11: it was computed once at tray creation).
+			OnStatus: func(syncsvc.Status) { a.refreshTrayTooltip() },
 		})
 		a.Sync = engine
 		engine.Start(a.settings.CloudSyncIntervalSec)
@@ -315,4 +318,22 @@ func machineID() string {
 		return host
 	}
 	return ""
+}
+
+// refreshTrayTooltip re-renders the status item's tooltip (viva requires the
+// event-loop thread; Post routes through the invalidator's queue when the
+// host has one, and applies inline on the test host).
+func (a *App) refreshTrayTooltip() {
+	apply := func() {
+		if a.status != nil {
+			a.status.SetTooltip(a.trayTooltip())
+		}
+	}
+	if a.invalid != nil {
+		if !a.invalid.Post(apply) {
+			apply()
+		}
+		return
+	}
+	apply()
 }

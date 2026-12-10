@@ -161,15 +161,19 @@ func (c *Client) Dial() error {
 	if onStatus != nil {
 		onStatus(true)
 	}
+	// The read loop starts BEFORE the callback: OnConnect subscribes,
+	// and the subscription needs the SUBACK the read loop delivers
+	// (a callback that blocks in Subscribe would otherwise deadlock
+	// against its own acknowledgement).
+	c.wg.Add(1)
+	go c.readLoop(gen)
+	c.wg.Add(1)
+	go c.pingLoop(gen)
 	// Subscribe on this connection (the broker may have dropped the old
 	// subscription with the old session).
 	if onConnect != nil {
 		onConnect()
 	}
-	c.wg.Add(1)
-	go c.readLoop(gen)
-	c.wg.Add(1)
-	go c.pingLoop(gen)
 	return nil
 }
 
@@ -313,8 +317,19 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool) er
 	header := []byte{typeByte}
 	header = appendVarLen(header, len(body))
 	if err := c.write(append(header, body...)); err != nil {
-		return err
+		// One retry: a publish that races the reconnect loop must not
+		// drop a notice on a connection that died microseconds ago
+		// (the review's minor #12 — publishNotice failed silently).
+		if err2 := c.rewrite(header, body); err2 != nil {
+			return err
+		}
+		return c.awaitPuback(ack, qos)
 	}
+	return c.awaitPuback(ack, qos)
+}
+
+// awaitPuback waits for the QoS 1 acknowledgement (qos != 1 returns at once).
+func (c *Client) awaitPuback(ack chan struct{}, qos byte) error {
 	if qos != 1 {
 		return nil
 	}
@@ -325,6 +340,18 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool) er
 	case <-deadline:
 		return errors.New("mqtt: PUBACK timeout")
 	}
+}
+
+// rewrite re-sends an already-encoded packet on whatever connection
+// is live now (the retry path of Publish).
+func (c *Client) rewrite(header, body []byte) error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return errors.New("mqtt: not connected")
+	}
+	return c.write(append(header, body...))
 }
 
 // allocID mints a packet id and its completion channel (the caller keeps the

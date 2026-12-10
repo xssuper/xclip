@@ -37,7 +37,10 @@ const (
 
 // OpSeqFloor / head rebuild interval (TieZ's WEBDAV_HEAD_REBUILD_INTERVAL_SECS
 // is 12 hours; the head is small and the rebuild is cheap).
-const HeadRebuildIntervalSecs = 12 * 3600
+// HeadRebuildIntervalSecs is TieZ's WEBDAV_HEAD_REBUILD_INTERVAL_SECS
+// (cloud_sync.rs:64): 5 minutes — the staleness check for a
+// head that may have been corrupted or replaced.
+const HeadRebuildIntervalSecs = 5 * 60
 
 // SensitiveTags never sync (TieZ's SENSITIVE_TAGS).
 var sensitiveTags = []string{"sensitive", "密码", "password"}

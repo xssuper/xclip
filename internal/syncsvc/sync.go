@@ -36,6 +36,9 @@ type Config struct {
 	Secrets  SettingsKey // settings table (cloud_sync_* state keys)
 	Notifier func()      // announce after a successful head upload (MQTT)
 	NowFunc  func() int64
+	// OnStatus fires after every status change (the tray tooltip
+	// refresh, the review's minor #11).
+	OnStatus func(Status)
 }
 
 // Engine runs the sync cycles against one WebDAV target.
@@ -82,7 +85,11 @@ func (e *Engine) Status() Status {
 func (e *Engine) setStatus(s Status) {
 	e.mu.Lock()
 	e.status = s
+	onStatus := e.cfg.OnStatus
 	e.mu.Unlock()
+	if onStatus != nil {
+		onStatus(s)
+	}
 }
 
 // RequestSync wakes the loop for one immediate cycle (the notification
@@ -398,10 +405,6 @@ func (e *Engine) rebuildHead() *webdav.SyncHead {
 			LatestOpSeq:       snap.LatestOpSeq,
 			SnapshotUpdatedAt: snap.UpdatedAt,
 			SnapshotOpSeq:     snap.LatestOpSeq,
-		}
-		// A device's settings snapshot counts as its settings head.
-		if _, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {
-			head.Devices[device].SettingsUpdatedAt = snap.UpdatedAt
 		}
 		// A device's settings snapshot counts as its settings head.
 		if _, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {

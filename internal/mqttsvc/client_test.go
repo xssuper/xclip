@@ -459,3 +459,63 @@ func TestRestartAllowsRunAgain(t *testing.T) {
 	c.Stop()
 	c.Close()
 }
+
+// waitConnected polls until the client reports a live connection.
+func waitConnected(t *testing.T, c *Client) {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if c.Connected() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("never connected (waitConnected)")
+}
+
+func TestRestartReDialsAndReSubscribes(t *testing.T) {
+	// The review's critical #2 residue: recovery used Close+Dial, which
+	// left Run stopped forever. Restart keeps Run alive; the new connection
+	// re-subscribes through OnConnect.
+	b := newBroker(t)
+	_, port := b.addr(t)
+	c, err := New(Config{Host: "127.0.0.1", Port: port, ClientID: "restart-test", Topic: "tiez/x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subs := 0
+	c.OnConnect(func() {
+		subs++
+		_ = c.Subscribe("tiez/x")
+	})
+	go c.Run()
+	deadline0 := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline0) && !c.Connected() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !c.Connected() {
+		t.Fatalf("DBG never connected; broker conns=%d", b.connsCount())
+	}
+	// Give OnConnect (the Subscribe) a moment to land.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if subs >= 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if subs != 1 {
+		t.Fatalf("first connect subscribed %d times, want 1", subs)
+	}
+	c.Restart()
+	waitConnected(t, c)
+	if subs < 2 {
+		t.Fatalf("reconnect did not re-subscribe (subs=%d)", subs)
+	}
+	c.Close()
+}
+
+func (b *fakeBroker) connsCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.conns
+}

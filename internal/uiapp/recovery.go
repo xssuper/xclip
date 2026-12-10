@@ -107,15 +107,13 @@ func (a *App) startRecoveryLoop() {
 	a.app.PostAfter(recoveryPollInterval, tick)
 }
 
-// runRecovery reconnects the MQTT client and queues a sync.
+// runRecovery reconnects the MQTT client and queues a sync. The
+// client keeps running: Restart drops the connection and wakes the
+// Run loop, which dials again and re-subscribes through OnConnect
+// (the review's critical #2 — Close+Dial left Run stopped forever).
 func (a *App) runRecovery() {
 	if a.MQTT != nil {
-		a.MQTT.Close()
-		if err := a.MQTT.Dial(); err == nil {
-			if a.settings != nil && a.settings.MqttTopic != "" {
-				_ = a.MQTT.Subscribe(a.settings.MqttTopic)
-			}
-		}
+		a.MQTT.Restart()
 	}
 	if a.Sync != nil {
 		a.Sync.RequestSync()
