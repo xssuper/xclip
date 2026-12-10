@@ -342,7 +342,7 @@ func TestSettingsDataGroup(t *testing.T) {
 	m := NewSettingsModel(s, st)
 	var opened bool
 	m.OpenDataFolder = func() { opened = true }
-	driver := openSettingsPage(t, m)
+	driver := openTallSettingsPage(t, m, 4000)
 	joined := strings.Join(labelValues(driver.Snapshot()), "|")
 	if !strings.Contains(joined, i18n.T("data_management")) {
 		t.Fatal("data group missing")
