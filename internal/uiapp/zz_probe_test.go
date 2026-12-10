@@ -15,7 +15,7 @@ import (
 	"tiez/internal/store"
 )
 
-func probePNG3(t *testing.T, dir string) string {
+func probePNG5(t *testing.T, dir string) string {
 	path := filepath.Join(dir, "pic.png")
 	img := image.NewNRGBA(image.Rect(0, 0, 640, 480))
 	for y := 0; y < 480; y++ {
@@ -29,13 +29,10 @@ func probePNG3(t *testing.T, dir string) string {
 	return path
 }
 
-func TestProbeImageLeads(t *testing.T) {
+func TestProbeImageDrawnSize(t *testing.T) {
 	m, s := newMain(t)
-	path := probePNG3(t, t.TempDir())
-	seed(t, s,
-		store.Entry{ContentType: "image", Content: path, Preview: "pic.png", Timestamp: 2, CreatedAt: 2, SortAt: 2},
-		store.Entry{ContentType: "text", Content: "a plain text entry", Preview: "a plain text entry", Timestamp: 1, CreatedAt: 1, SortAt: 1},
-	)
+	path := probePNG5(t, t.TempDir())
+	seed(t, s, store.Entry{ContentType: "image", Content: path, Preview: "pic.png", Timestamp: 1, CreatedAt: 1, SortAt: 1})
 	m.Refresh()
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
 	d, err := app.NewDriver(ui.Configure(page, app.Config{Title: "T", Width: 760, Height: 520}), nil)
@@ -48,6 +45,9 @@ func TestProbeImageLeads(t *testing.T) {
 	}
 	for i, p := range d.Snapshot().Primitives {
 		b := p.Bounds
-		t.Logf("prim#%d kind=%v bounds=(%.0f,%.0f,%.0f,%.0f)", i, p.Kind, b.X, b.Y, b.Width, b.Height)
+		t.Logf("prim#%d kind=%v bounds=(%.0f,%.0f %.0fx%.0f) pts=%v", i, p.Kind, b.X, b.Y, b.Width, b.Height, p.Points)
+		if i > 12 {
+			break
+		}
 	}
 }
