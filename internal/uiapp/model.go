@@ -55,6 +55,11 @@ type MainModel struct {
 	// model calls it on row activation. Nil in tests that only check UI.
 	Paste func(e store.Entry) error
 
+	// OpenSettings and OpenNote open the second windows; the app wires them.
+	// Nil keeps the page testable without them.
+	OpenSettings func()
+	OpenNote     func(e store.Entry)
+
 	// searchDebounce counts paints since the last search change; the page
 	// re-queries when it reaches the debounce threshold.
 	searchDebounce int

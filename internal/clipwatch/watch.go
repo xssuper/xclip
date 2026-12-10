@@ -182,17 +182,20 @@ func (w *Watcher) capture() {
 	w.mu.Unlock()
 
 	// Sequence dedup: an event queued while a slow capture ran carries the
-	// same sequence number as the one already captured.
+	// same sequence number as the one already captured. A platform without a
+	// counter (seqFn returns 0) never dedups — every event is a real change.
 	if seqFn != nil {
 		current := seqFn()
-		w.mu.Lock()
-		same := current == w.lastSeq
-		if !same && current != 0 {
-			w.lastSeq = current
-		}
-		w.mu.Unlock()
-		if same {
-			return
+		if current != 0 {
+			w.mu.Lock()
+			same := current == w.lastSeq
+			if !same {
+				w.lastSeq = current
+			}
+			w.mu.Unlock()
+			if same {
+				return
+			}
 		}
 	}
 	// TieZ wrote the clipboard for a paste: not a user capture.

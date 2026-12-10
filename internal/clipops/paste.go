@@ -99,3 +99,9 @@ func WireClipboard(text func(string) error, html func(string, string) error, ima
 		setClipFiles = files
 	}
 }
+
+// WriteClipboardForTest is writeClipboard exported for the e2e tests: the
+// write-back half of Paste without the bump (the model bumps separately).
+func WriteClipboardForTest(e store.Entry, plainText bool) error {
+	return writeClipboard(e, plainText)
+}

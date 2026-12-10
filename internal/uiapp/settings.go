@@ -215,3 +215,32 @@ func languageLabel(l string) string {
 	}
 	return l
 }
+
+// NoteModel is the note editor window's state: one entry's remark.
+type NoteModel struct {
+	Store  *store.Store
+	Entry  store.Entry
+	Text   string
+	OnSave func(note string)
+	saved  bool
+}
+
+// Page declares the note window.
+func (m *NoteModel) Page(c ui.C) {
+	ui.Column(c).Fill().Pad(24).Gap(12).Children(func() {
+		ui.Text(c, i18n.T("edit_note")).FontSize(16).Bold()
+		area := ui.TextArea(c, &m.Text, "", i18n.T("note_placeholder"))
+		_ = area
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.Button(c, i18n.T("confirm")).Clicked() {
+				m.saved = true
+				if m.OnSave != nil {
+					m.OnSave(m.Text)
+				}
+			}
+			if ui.Button(c, i18n.T("cancel")).Ghost().Clicked() {
+				m.saved = true // close without saving
+			}
+		})
+	})
+}

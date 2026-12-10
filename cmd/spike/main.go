@@ -12,7 +12,9 @@ type model struct{ n int }
 func (m *model) page(c ui.C) {
 	ui.Column(c).Fill().Pad(24).Gap(12).Children(func() {
 		ui.Text(c, fmt.Sprintf("spike %d", m.n)).FontSize(20)
-		if ui.Button(c, "count").Clicked() { m.n++ }
+		if ui.Button(c, "count").Clicked() {
+			m.n++
+		}
 	})
 }
 

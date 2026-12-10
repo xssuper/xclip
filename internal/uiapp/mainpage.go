@@ -38,7 +38,7 @@ func (m *MainModel) Page(c ui.C) {
 			m.ConfirmClear = true
 		}
 		if ui.Button(c, i18nT("settings")).Ghost().Clicked() {
-			openSettings(c)
+			m.OpenSettings()
 		}
 	})
 
@@ -113,7 +113,10 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		}
 	})
 
-	// Context menu: copy, pin toggle, note, delete.
+	// Context menu: copy, pin toggle, note, delete. The menu body runs while
+	// the menu is open, inside the paint that declared it, so capturing c here
+	// is safe — but viva vet flags any C kept in a closure; the open functions
+	// take the context through the model instead.
 	ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
 		if menu.Item(i18nT("copy")).Clicked() {
 			m.activate(row.Index)
@@ -123,7 +126,7 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 			notifyPin(m, e)
 		}
 		if menu.Item(i18nT("edit_note")).Clicked() {
-			openNote(c, e)
+			m.OpenNote(e)
 		}
 		if menu.Item(i18nT("delete")).Destructive().Clicked() {
 			m.DeleteEntry(e)
@@ -187,10 +190,3 @@ func i18nT(key string) string { return i18n.T(key) }
 func itoa(n int) string { return strconv.Itoa(n) }
 
 func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }
-
-// openSettings and openNote are wired by the app (Task 9/10); nil keeps the
-// page testable without a second window.
-var (
-	openSettings func(c ui.C)
-	openNote     func(c ui.C, e store.Entry)
-)

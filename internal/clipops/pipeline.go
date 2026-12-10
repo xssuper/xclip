@@ -52,6 +52,9 @@ const sessionCap = 500
 // Capture runs one clipboard event through the pipeline. merged reports
 // whether the result updated an existing entry instead of creating one.
 func (p *Pipeline) Capture(in CaptureInput) (store.Entry, bool, error) {
+	if emptyCapture(in) {
+		return store.Entry{}, false, nil
+	}
 	entry, err := p.discover(in)
 	if err != nil {
 		return store.Entry{}, false, err
@@ -353,3 +356,16 @@ func (p *Pipeline) SessionEntries() []*store.Entry { return p.session }
 // clipTextHash delegates to the store's hash so dedup queries and inserts
 // agree on one function (store.CalcTextHash).
 func clipTextHash(content string) int64 { return store.CalcTextHash(content) }
+
+// emptyCapture reports whether the clipboard held nothing to capture: the
+// listener's empty-pasteboard case (TieZ returns before building an entry).
+func emptyCapture(in CaptureInput) bool {
+	switch in.Kind {
+	case CaptureImage:
+		return len(in.ImageBytes) == 0
+	case CaptureFiles:
+		return len(in.Files) == 0
+	default:
+		return strings.TrimSpace(in.Text) == "" && strings.TrimSpace(in.HTML) == ""
+	}
+}

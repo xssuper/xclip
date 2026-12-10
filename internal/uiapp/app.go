@@ -116,6 +116,8 @@ func (a *App) boot(opts Options) error {
 	a.main.Paste = func(e store.Entry) error {
 		return clipops.Paste(a.Plat, a.Store, e, false, a.settings != nil && a.settings.AutoPaste)
 	}
+	a.main.OpenSettings = a.openSettings
+	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
 	// The clipboard writers: Viva's APIs, marked as TieZ's own write so the
 	// watcher does not capture the paste echo.
 	clipops.WireClipboard(
@@ -214,13 +216,19 @@ func (a *App) notify(title, body string) {
 // onCaptured runs on the watcher's worker goroutine: hand the entry to the
 // window thread, then repaint.
 func (a *App) onCaptured(entry store.Entry, merged bool) {
-	if a.invalid == nil {
-		return
-	}
-	a.invalid.Post(func() {
+	update := func() {
 		a.main.Refresh()
 		a.invalidate()
-	})
+	}
+	if a.invalid == nil {
+		update()
+		return
+	}
+	if !a.invalid.Post(update) {
+		// The invalidator is not open (a host that never wakes, as the test
+		// host): apply the update inline so the model stays current.
+		update()
+	}
 }
 
 // readClipboard snapshots the clipboard for the watcher, TieZ's priority:
@@ -300,6 +308,22 @@ func (a *App) openSettings() {
 		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
 	if err != nil {
 		log.Printf("tiez: settings window: %v", err)
+	}
+}
+
+// openNoteFor opens the note editor for an entry (P2 grows it into the detail
+// pane; P1 writes through a minimal dialog window).
+func (a *App) openNoteFor(e store.Entry) {
+	model := &NoteModel{Store: a.Store, Entry: e}
+	model.OnSave = func(note string) {
+		_ = a.Store.SetNote(e.ID, note)
+		a.main.Refresh()
+		a.invalidate()
+	}
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
+		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+	if err != nil {
+		log.Printf("tiez: note window: %v", err)
 	}
 }
 
