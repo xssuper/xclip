@@ -109,3 +109,22 @@ tiez-rewrite/
 3. 模拟粘贴按键（顺序粘贴）→ purego SendInput/CGEvent；X11 后置。
 4. modernc/sqlite 性能弱于 rusqlite，但剪贴板库写入频率低，预计够用；不够再换。
 5. Viva v0.6.12 较新（2026-10 发布），API 可能微调——go.mod 钉版本，升级走测试。
+
+---
+
+## 构建者审查结论与裁定（2026-12-10）
+
+独立 subagent 审查提出 6 问。逐条核实 TieZ 源码后裁定如下：
+
+### 已答（审查后查证 TieZ 源码直接定案）
+
+1. **存量兼容边界** → **全兼容，逐字节对齐**。E2E 文档明写对端是 `tiez-mobile/src/lib/e2e.ts`；cloud_sync 有 head.json、ops_path、cursor map、snapshot digests、`last_snapshot_push_at` 等既定线上格式；E2E 向量文件（e2e_vector_snapshot.hex）就是跨实现测试向量。**决定**：store schema、blob/hash 命名、op/snapshot 游标语义、sealed 消息格式从 P1 起按旧格式设计；E2E 向量 hex 文件直接当 Go 单测夹具。旧 TieZ SQLite 导入放 P5（数据设置组本来就有导入导出）。
+2. **i18n** → **P1 内建三语（zh/en/tw）**。`src/shared/types/locale.ts` = `"zh" | "en" | "tw"`，locales.ts 2834 行（zh 943 / en 944 / tw 947）。**决定**：`internal/i18n` 包 = 同样的三语言 map + `t(key)`，每页面从第一天走 i18n，语言包逐段移植；emoji 名、主题名、时间格式按语言分支照搬。
+3. **AI 协议范围** → **三协议全移植**。aiProviders.ts：11 个供应商预设（deepseek/openai/anthropic/gemini/qwen/zhipu/moonshot/siliconflow/openrouter/ollama/custom），3 种请求协议（OpenAI chat/completions、Anthropic messages、Gemini generateContent），4 种思考模式（effort/budget/toggle/model）+ reasoning 显示开关 + host→provider 自动识别。**决定**：aisvc 按 provider 预设表驱动设计，P4 工作量按三协议估。
+4. **上游 PR 通道** → **双轨：先兜底，PR 并行**。本机有 GitHub 推送通道（github-auth skill），但合并节奏不可控。**决定**：CF_HTML 读、SendInput 模拟粘贴、MoveTo 全部先以应用层 purego/Win32 实现保进度；同时给 vivaui/viva 提 PR（导出 `Window.MoveTo`、公开剪贴板 HTML 读 API），合并后切上游、删兜底。
+5. **存储语义** → **照搬 TieZ，不借重写改产品**。session/persistent 分流（persistence 关 → 附件落 `session/`，sweeper 清理；置顶/打标签即升 persistent）与 cleanup_rules（settings `app.cleanup_rules` JSON）原样移植。**PROJECT_REVIEW 指出的「持久库无界增长」是产品决策未决**——重写保持行为一致，修不修留给用户日后定。
+6. **更新 feed** → **复用现有基础设施**。TieZ 已有 `https://tiez.name666.top/api/v1/latest-version` + minisign pubkey（tauri.conf updater 块）。viva update 包要 Ed25519 签名 feed（latest.json + .sig）。**决定**：P5 在 name666.top 加一个签名 feed 端点（`viva feed` 签名，密钥归用户/服务器），客户端接 `update` 包；feed 基础设施算 P5 的一部分，不阻塞 P1–P4。
+
+### 留给用户的（不阻塞排计划）
+
+- 无。6 问全部可裁定或已有答案；「持久库增长是否修」是唯一产品决策，默认=与 TieZ 一致。
