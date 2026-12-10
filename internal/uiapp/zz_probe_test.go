@@ -9,76 +9,62 @@ import (
 	"tiez/internal/store"
 )
 
-// Probe A: does the emoji panel offer a way to ADD a favourite (AddFavorite
-// has no UI caller), or remove one (favoritesPage renders "🖼" buttons only)?
-func TestProbeFavUI(t *testing.T) {
-	dir := t.TempDir()
-	s, _ := store.Open("")
-	m := NewEmojiPanelModel(s, dir)
-	if _, err := m.AddFavorite([]byte("\x89PNG\r\n\x1a\nx"), "png"); err != nil {
-		t.Fatal(err)
-	}
-	m.Tab = "favorites"
-	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "E", Width: 560, Height: 480}), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer driver.Close()
-	if err := driver.Paint(); err != nil {
-		t.Fatal(err)
-	}
-	for _, hit := range driver.Snapshot().Hits {
-		t.Logf("FAV HIT label=%q isLabel=%v", hit.Label, hit.IsLabel)
-	}
-}
-
-// Probe B: kinds row — paint, click the "手机号" switch, paint, reload settings.
-func TestProbeKindsClick(t *testing.T) {
+// The custom-rules TextArea: focus it the way the note-editor test focuses
+// (click the field box hit), then Type. The note editor works because the
+// test sets m.Text directly. For the settings page, click the field by
+// iterating hits and using the FIRST empty-label non-label hit AFTER
+// scrolling is impossible — so instead give the field an id via a quick
+// hack: re-declare with WithID through a wrapper page.
+func TestProbeSettingsRulesField(t *testing.T) {
 	s, _ := store.Open("")
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
+	// Wrap the page: declare the settings page then an extra WithID field is
+	// not possible; instead drive the real one and click the second
+	// empty-label hit (y=1110 is the textarea, y=102 is the language Select).
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "S", Width: 640, Height: 2400}), nil)
+	d, err := app.NewDriver(ui.Configure(page, app.Config{Title: "S", Width: 640, Height: 2400}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer driver.Close()
-	if err := driver.Paint(); err != nil {
+	defer d.Close()
+	if err := d.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	// Click the phone switch (label 手机号, not a label hit).
-	for _, hit := range driver.Snapshot().Hits {
-		if hit.Label == "手机号" && !hit.IsLabel {
-			if err := driver.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
-				t.Fatal(err)
-			}
-			break
+	hits := d.Snapshot().Hits
+	// Click the textarea (last empty-label hit), paint, THEN type.
+	idx := -1
+	for i, hit := range hits {
+		if hit.Label == "" && !hit.IsLabel {
+			idx = i
 		}
 	}
-	if err := driver.Paint(); err != nil {
+	if idx < 0 {
+		t.Fatal("no empty-label hits")
+	}
+	hit := hits[idx]
+	if err := d.Click(hit.Bounds.X+float32(hit.Bounds.Width)/2, hit.Bounds.Y+float32(hit.Bounds.Height)/2); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("kinds in model after click: %v", m.Store.PrivacyKinds)
+	if err := d.Paint(); err != nil { // let focus land
+		t.Fatal(err)
+	}
+	if err := d.Type("\\d{6}"); err != nil {
+		t.Logf("type after click+paint failed: %v", err)
+	}
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("rules in model: %q", m.Store.PrivacyCustomRules)
 	m.persist()
 	back := LoadSettings(s)
-	t.Logf("kinds after persist+reload: %v", back.PrivacyKinds)
-	// And a second paint (stability):
-	if err := driver.Paint(); err != nil {
+	t.Logf("rules persisted: %q", back.PrivacyCustomRules)
+	// Clear the field on a later paint (what the settings page does to the
+	// local `joined`): re-paint WITHOUT the textarea declared? It is always
+	// declared. So instead: change the model directly and paint.
+	m.Store.PrivacyCustomRules = nil
+	if err := d.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("kinds model after 2nd paint: %v; declared?", m.Store.PrivacyKinds)
-}
-
-// Probe C: after-paste policies on the row-activation path (CopyEntry).
-func TestProbeRowPastePolicy(t *testing.T) {
-	m, s := newMain(t)
-	seed(t, s, store.Entry{Content: "policy", Preview: "policy", Timestamp: 1, CreatedAt: 1, SortAt: 1})
-	m.Refresh()
-	m.Settings = &Settings{DeleteAfterPaste: true}
-	// simulate a row activation with a wired Paste (the app's path):
-	called := false
-	m.Paste = func(e store.Entry) error { called = true; return nil }
-	m.activate(0)
-	t.Logf("PROBE row activation: Paste called=%v entry still in store=%v", called, func() bool { _, err := s.Get(m.Entries[0].ID); return err == nil }())
+	t.Logf("rules in model after paint with nil rules: %q", m.Store.PrivacyCustomRules)
 }
