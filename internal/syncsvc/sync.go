@@ -40,15 +40,18 @@ type Config struct {
 
 // Engine runs the sync cycles against one WebDAV target.
 type Engine struct {
-	cfg       Config
-	client    *webdav.Client
-	mu        sync.Mutex
-	wake      chan struct{}
-	stop      chan struct{}
-	cancel    bool
-	status    Status
+	cfg    Config
+	client *webdav.Client
+	mu     sync.Mutex
+	wake   chan struct{}
+	stop   chan struct{}
+	status Status
+	// running is the single-flight gate: one cycle at a time; a request
+	// that arrives during a cycle sets pending, and the cycle runs it once
+	// more before returning (the wake channel merges the queue side).
+	running   bool
+	pending   bool
 	blobCache map[string]int64 // relative blob path → uploaded-at ms
-	snapCache map[string]*DeviceSnapshot
 }
 
 // NewEngine builds the engine; a disabled or unconfigured engine still
@@ -62,7 +65,6 @@ func NewEngine(cfg Config) *Engine {
 		wake:      make(chan struct{}, 1),
 		stop:      make(chan struct{}, 1),
 		blobCache: map[string]int64{},
-		snapCache: map[string]*DeviceSnapshot{},
 	}
 	if cfg.URL != "" {
 		e.client = webdav.NewClient(cfg.URL, cfg.User, cfg.Password, cfg.BasePath)
@@ -83,7 +85,9 @@ func (e *Engine) setStatus(s Status) {
 	e.mu.Unlock()
 }
 
-// RequestSync wakes the loop for one immediate cycle (the notification path).
+// RequestSync wakes the loop for one immediate cycle (the notification
+// path): a cycle already running merges this request into one more cycle
+// after it, instead of racing it.
 func (e *Engine) RequestSync() {
 	select {
 	case e.wake <- struct{}{}:
@@ -129,14 +133,31 @@ func (e *Engine) SyncOnce(force bool) (Status, error) {
 		e.setStatus(Disabled())
 		return Disabled(), nil
 	}
+	// Single flight: a cycle already running takes this call's place as the
+	// pending one and returns the running cycle's status when it is done
+	// (the loop's next wake runs the pending cycle).
+	e.mu.Lock()
+	if e.running {
+		e.pending = true
+		e.mu.Unlock()
+		return e.Status(), nil
+	}
+	e.running = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.running = false
+		again := e.pending
+		e.pending = false
+		e.mu.Unlock()
+		if again {
+			e.RequestSync()
+		}
+	}()
 	e.setStatus(Status{State: "syncing", Running: true})
 	now := e.cfg.NowFunc()
 	st, err := e.syncOnce(force, now)
 	if err != nil {
-		if e.cancel {
-			e.setStatus(Disabled())
-			return Disabled(), nil
-		}
 		bad := Status{State: "error", Running: true, LastError: fmt.Sprintf("webdav: %v", err)}
 		e.setStatus(bad)
 		return bad, err

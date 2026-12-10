@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tiez/internal/e2e"
 	"tiez/internal/store"
@@ -683,4 +684,53 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+func TestSyncOnceSingleFlight(t *testing.T) {
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-a")
+	// A slow server: every request blocks until released.
+	release := make(chan struct{})
+	inner := f.srv.Config.Handler
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		inner.ServeHTTP(w, r)
+	})
+	seedSynced(t, s, "single flight", 1000)
+	done := make(chan struct{})
+	var first Status
+	go func() {
+		first, _ = e.SyncOnce(false)
+		close(done)
+	}()
+	// While the first cycle runs, a second request merges (returns the
+	// running status, does not block, does not run concurrently).
+	time.Sleep(100 * time.Millisecond)
+	second, _ := e.SyncOnce(false)
+	if second.State != "syncing" && second.State != "" {
+		t.Fatalf("merged call returned %+v, want the running status", second)
+	}
+	e.mu.Lock()
+	pending := e.pending
+	e.mu.Unlock()
+	if !pending {
+		t.Fatal("the merged request did not set pending")
+	}
+	close(release)
+	<-done
+	if first.State != "idle" {
+		t.Fatalf("first cycle = %+v", first)
+	}
+	// The pending cycle ran: the engine is no longer running and a fresh
+	// SyncOnce works.
+	e.mu.Lock()
+	running := e.running
+	e.mu.Unlock()
+	if running {
+		t.Fatal("engine still running after the cycles")
+	}
+	st, err := e.SyncOnce(false)
+	if err != nil || st.State != "idle" {
+		t.Fatalf("post-cycle = %+v %v", st, err)
+	}
 }
