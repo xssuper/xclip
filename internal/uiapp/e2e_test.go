@@ -247,3 +247,36 @@ func TestE2EHideAfterCopy(t *testing.T) {
 	}
 	clipops.WireClipboard(nil, nil, nil, nil)
 }
+
+func TestE2ESessionModeShowsEntries(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	fake := platwin.NewFake()
+	fake.SourceOK = true
+	p := fake.Platform()
+	e := &e2eApp{a: &App{}, host: nil, fake: fake, dir: dir, store: s}
+	e.a.Store = s
+	e.a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: false}
+	e.a.Plat = p
+	e.a.DataDir = dir
+	// Persistence off in the settings too: boot re-applies them to the
+	// pipeline, and the list must show session entries.
+	if err := s.SettingSet("app.persistence", "false"); err != nil {
+		t.Fatal(err)
+	}
+	runHeadlessHost(t, e.a, Options{Platform: &p, DataDir: dir})
+	e.capture(t, clipwatch.ClipState{Kind: clipwatch.ClipText, Text: "session visible"})
+	if len(e.a.main.Entries) != 1 {
+		t.Fatalf("session entries in list = %d, want 1", len(e.a.main.Entries))
+	}
+	if e.a.main.Entries[0].Content != "session visible" {
+		t.Fatalf("session entry content = %q", e.a.main.Entries[0].Content)
+	}
+	if e.a.main.Entries[0].ID >= 0 {
+		t.Fatalf("session entry id = %d, want negative", e.a.main.Entries[0].ID)
+	}
+}

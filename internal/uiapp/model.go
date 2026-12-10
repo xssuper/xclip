@@ -65,6 +65,10 @@ type MainModel struct {
 	// copy-and-close flow). The app wires it to the window's Hide.
 	HideAfterCopy func()
 
+	// SessionEntries returns the in-memory session history (persistence off);
+	// the app wires it to the pipeline. Nil in persistent mode.
+	SessionEntries func() []*store.Entry
+
 	// searchDebounce counts paints since the last search change; the page
 	// re-queries when it reaches the debounce threshold.
 	searchDebounce int
@@ -110,6 +114,27 @@ func (m *MainModel) loadPage(offset int) {
 	entries, total, err := m.Store.List(filter)
 	if err != nil {
 		return
+	}
+	// Session mode keeps its entries in memory only; prepend them (newest
+	// first) so the list shows what persistence-off produced.
+	if m.SessionEntries != nil {
+		sess := m.SessionEntries()
+		if len(sess) > 0 {
+			query := strings.TrimSpace(m.Search)
+			merged := make([]store.Entry, 0, len(sess)+len(entries))
+			for i := len(sess) - 1; i >= 0; i-- {
+				e := *sess[i]
+				if m.Type != "" && e.ContentType != m.Type {
+					continue
+				}
+				if query != "" && !strings.Contains(e.Preview, query) && !strings.Contains(e.Content, query) {
+					continue
+				}
+				merged = append(merged, e)
+			}
+			entries = append(merged, entries...)
+			total += len(merged)
+		}
 	}
 	if offset == 0 {
 		m.Entries = entries

@@ -309,3 +309,48 @@ func hexOf(b []byte) string {
 func hashOf(b []byte) uint64 {
 	return stablehash.Bytes(b)
 }
+
+func TestSessionDedupMergesInMemory(t *testing.T) {
+	p, _, _ := newPipeline(t)
+	p.Persistent = false
+	// Same text twice in session mode: the second merges into the first
+	// (in-memory match), not a duplicate row.
+	first, _, err := p.Capture(CaptureInput{Kind: CaptureText, Text: "session dup", Timestamp: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, merged, err := p.Capture(CaptureInput{Kind: CaptureText, Text: "session dup", Timestamp: 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !merged {
+		t.Fatal("session re-capture did not merge")
+	}
+	if second.ID != first.ID {
+		t.Fatalf("session ids differ: %d vs %d", second.ID, first.ID)
+	}
+	if len(p.SessionEntries()) != 1 {
+		t.Fatalf("session entries = %d, want 1", len(p.SessionEntries()))
+	}
+}
+
+func TestSessionIDsAreMonotonic(t *testing.T) {
+	p, _, _ := newPipeline(t)
+	p.Persistent = false
+	// Two captures in the same millisecond get distinct ids (the old
+	// -timestamp/1000 collided).
+	a, _, err := p.Capture(CaptureInput{Kind: CaptureText, Text: "a", Timestamp: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := p.Capture(CaptureInput{Kind: CaptureText, Text: "b", Timestamp: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ID == b.ID {
+		t.Fatalf("same-millisecond session ids collide: %d", a.ID)
+	}
+	if a.ID >= 0 || b.ID >= 0 {
+		t.Fatalf("session ids not negative: %d %d", a.ID, b.ID)
+	}
+}

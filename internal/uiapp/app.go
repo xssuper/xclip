@@ -129,6 +129,14 @@ func (a *App) boot(opts Options) error {
 	a.main.OpenSettings = a.openSettings
 	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
 	a.main.HideAfterCopy = a.hideMain
+	a.main.SessionEntries = func() []*store.Entry {
+		if a.Pipeline == nil {
+			return nil
+		}
+		return a.Pipeline.SessionEntries()
+	}
+	// TieZ's startup sweep: the previous run's session images are unreachable.
+	_ = store.ClearSessionRoot(a.DataDir)
 	// The clipboard writers: Viva's APIs, marked as TieZ's own write so the
 	// watcher does not capture the paste echo.
 	clipops.WireClipboard(

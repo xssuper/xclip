@@ -45,6 +45,8 @@ type Pipeline struct {
 	// session holds session-only entries in memory, as TieZ's SessionHistory
 	// does (capped at 500, oldest evicted).
 	session []*store.Entry
+	// sessionSeq mints the negative ids of session entries, monotonically.
+	sessionSeq int64
 }
 
 const sessionCap = 500
@@ -196,6 +198,34 @@ func duplicateContentMatches(content, kind string, html *string, oldContent, old
 	return true
 }
 
+// matchSession finds a session entry the capture merges into.
+func (p *Pipeline) matchSession(e *store.Entry) (int64, bool) {
+	for i := len(p.session) - 1; i >= 0; i-- {
+		item := p.session[i]
+		var oldHTML *string
+		if item.HTMLContent != nil {
+			h := *item.HTMLContent
+			oldHTML = &h
+		}
+		var newHTML *string
+		if e.HTMLContent != nil {
+			h := *e.HTMLContent
+			newHTML = &h
+		}
+		if duplicateContentMatches(e.Content, e.ContentType, newHTML, item.Content, item.ContentType, oldHTML) {
+			return item.ID, true
+		}
+	}
+	return 0, false
+}
+
+// nextSessionID is a monotonic negative id: same-millisecond captures never
+// collide (TieZ's -timestamp/1000 did).
+func (p *Pipeline) nextSessionID() int64 {
+	p.sessionSeq--
+	return p.sessionSeq
+}
+
 // preserveRICHFormat upgrades a plain re-capture onto an existing rich entry
 // (pipeline.rs preserve_rich_format).
 func preserveRichFormat(e *store.Entry, existing store.Entry) {
@@ -206,9 +236,17 @@ func preserveRichFormat(e *store.Entry, existing store.Entry) {
 }
 
 // dedup finds the existing entry a capture merges into (DeduplicationStage).
+// In session mode the in-memory session history is matched first (TieZ's
+// SessionHistory path), then the database.
 func (p *Pipeline) dedup(e *store.Entry) (bool, error) {
 	if !p.Dedup {
 		return false, nil
+	}
+	if !p.Persistent {
+		if id, ok := p.matchSession(e); ok {
+			e.ID = id
+			return true, nil
+		}
 	}
 	var existingID int64 = 0
 	if IsTextType(e.ContentType) {
@@ -301,10 +339,7 @@ func (p *Pipeline) persist(e *store.Entry, merged bool, in CaptureInput) error {
 				}
 			}
 		}
-		e.ID = -in.Timestamp / 1000
-		if e.ID == 0 {
-			e.ID = -1
-		}
+		e.ID = p.nextSessionID()
 		p.session = append(p.session, e)
 		if len(p.session) > sessionCap {
 			p.session = p.session[1:]
@@ -313,11 +348,10 @@ func (p *Pipeline) persist(e *store.Entry, merged bool, in CaptureInput) error {
 		return nil
 	}
 	if merged {
-		if e.ImageHash != 0 {
-			// Keep the stored hash in sync with the new bytes.
-		}
 		if e.ContentType == "image" {
-			e.ContentHash = e.ImageHash
+			if e.ImageHash != 0 {
+				e.ContentHash = e.ImageHash
+			}
 		} else if IsTextType(e.ContentType) {
 			e.ContentHash = clipTextHash(e.Content)
 		}
