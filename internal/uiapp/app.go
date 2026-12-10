@@ -465,7 +465,9 @@ func (a *App) openSettings() {
 	if a.settingsModel == nil {
 		return
 	}
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 560},
+	a.settingsModel.DataDir = a.DataDir
+	a.settingsModel.OpenDataFolder = func() { _ = app.OpenPath(a.DataDir) }
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 720},
 		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
 	if err != nil {
 		log.Printf("tiez: settings window: %v", err)

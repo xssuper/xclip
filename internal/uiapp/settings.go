@@ -244,9 +244,11 @@ type SettingsModel struct {
 	// declared snapshots the toggle values as the last paint declared them,
 	// so a click that flips one is detected exactly once (Switch writes the
 	// bound value; there is no Changed() on it).
-	declaredAutostart   bool
-	declaredDedup       bool
-	declaredPersistence bool
+	declared map[string]bool
+	// DataDir is shown by the data group's open-folder button.
+	DataDir string
+	// OpenDataFolder opens the data directory (the app wires app.OpenPath).
+	OpenDataFolder func()
 }
 
 // NewSettingsModel loads the settings for a page. The declared snapshots start
@@ -254,59 +256,208 @@ type SettingsModel struct {
 func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 	return &SettingsModel{
 		Store: settings, backend: s,
-		declaredAutostart:   settings.Autostart,
-		declaredDedup:       settings.Dedup,
-		declaredPersistence: settings.Persistence,
+		declared: map[string]bool{
+			"autostart": settings.Autostart, "dedup": settings.Dedup, "persistence": settings.Persistence,
+			"deleteAfterPaste": settings.DeleteAfterPaste, "moveToTop": settings.MoveToTopAfterPaste,
+			"clickCopyOnly": settings.ClickCopyOnly, "privacy": settings.PrivacyProtection,
+			"sequential": settings.SequentialMode, "arrowKey": settings.ArrowKeySelection,
+			"captureFiles": settings.CaptureFiles, "captureRich": settings.CaptureRichText,
+		},
 	}
 }
 
-// Page declares the settings window.
+// toggle flips a setting through the declared-snapshot pattern: the page
+// declares every toggle each paint; the first paint that sees a difference
+// persists once and fires the change hook.
+func (m *SettingsModel) toggle(name string, value *bool, onFlip func()) bool {
+	if m.declared[name] != *value {
+		m.declared[name] = *value
+		if onFlip != nil {
+			onFlip()
+		}
+		return true
+	}
+	return false
+}
+
+// Page declares the settings window: general (language, autostart),
+// clipboard (dedup, persistence, capture, paste policies), privacy
+// (protection + kinds + custom rules), shortcuts (display) and data (open
+// the data folder).
 func (m *SettingsModel) Page(c ui.C) {
-	ui.Column(c).Fill().Pad(24).Gap(16).Children(func() {
-		ui.Text(c, i18n.T("general_settings")).FontSize(18).Bold()
+	ui.Scroll(c).Fill().Children(func() {
+		ui.Column(c).FillWidth().Pad(24).Gap(16).Children(func() {
+			changed := false
 
-		// Language.
-		ui.Text(c, i18n.T("language")).Muted()
-		langs := []string{"zh", "en", "tw"}
-		lang := m.Store.Language
-		box := ui.Select(c, &lang, langs, languageLabel)
-		if _, ok := box.Picked(); ok && lang != m.Store.Language {
-			m.Store.Language = lang
-			i18n.Set(i18n.Locale(lang))
-			m.Store.Save(m.backend)
-			if m.OnSave != nil {
-				m.OnSave()
+			// ---- General ----
+			ui.Text(c, i18n.T("general_settings")).FontSize(18).Bold()
+			ui.Text(c, i18n.T("language")).Muted()
+			langs := []string{"zh", "en", "tw"}
+			lang := m.Store.Language
+			box := ui.Select(c, &lang, langs, languageLabel)
+			if _, ok := box.Picked(); ok && lang != m.Store.Language {
+				m.Store.Language = lang
+				i18n.Set(i18n.Locale(lang))
+				m.Store.Save(m.backend)
+				if m.OnSave != nil {
+					m.OnSave()
+				}
 			}
-		}
-
-		// Hotkeys (read-only display in P1; editing lands with the full panel).
-		ui.Text(c, i18n.T("global_hotkey")+": "+m.Store.OpenHotkey).Muted()
-		ui.Text(c, i18n.T("search_hotkey_label")+": "+m.Store.SearchHotkey).Muted()
-
-		// Toggles: a flip against the last declared value persists once.
-		changed := false
-		if m.declaredAutostart != m.Store.Autostart {
-			m.declaredAutostart = m.Store.Autostart
-			changed = true
-			if m.OnAutostart != nil {
-				m.OnAutostart(m.Store.Autostart)
+			if m.toggle("autostart", &m.Store.Autostart, func() {
+				if m.OnAutostart != nil {
+					m.OnAutostart(m.Store.Autostart)
+				}
+			}) {
+				changed = true
 			}
-		}
-		toggleRow(c, m, i18n.T("autostart"), &m.Store.Autostart)
-		if m.declaredDedup != m.Store.Dedup {
-			m.declaredDedup = m.Store.Dedup
-			changed = true
-		}
-		toggleRow(c, m, i18n.T("merge_duplicates"), &m.Store.Dedup)
-		if m.declaredPersistence != m.Store.Persistence {
-			m.declaredPersistence = m.Store.Persistence
-			changed = true
-		}
-		toggleRow(c, m, i18n.T("persistent_storage"), &m.Store.Persistence)
-		if changed {
-			m.persist()
-		}
+			ui.Switch(c, &m.Store.Autostart, i18n.T("autostart"))
+
+			// ---- Clipboard ----
+			ui.Text(c, i18n.T("clipboard_settings")).FontSize(16).Bold()
+			if m.toggle("dedup", &m.Store.Dedup, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.Dedup, i18n.T("merge_duplicates"))
+			if m.toggle("persistence", &m.Store.Persistence, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.Persistence, i18n.T("persistent_storage"))
+			if m.toggle("captureFiles", &m.Store.CaptureFiles, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.CaptureFiles, i18n.T("capture_files"))
+			if m.toggle("captureRich", &m.Store.CaptureRichText, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.CaptureRichText, i18n.T("capture_rich_text"))
+
+			// ---- Paste policies ----
+			ui.Text(c, i18n.T("settings_section_paste")).FontSize(16).Bold()
+			if m.toggle("deleteAfterPaste", &m.Store.DeleteAfterPaste, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.DeleteAfterPaste, i18n.T("delete_after_paste"))
+			if m.toggle("moveToTop", &m.Store.MoveToTopAfterPaste, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.MoveToTopAfterPaste, i18n.T("move_to_top_after_paste"))
+			if m.toggle("clickCopyOnly", &m.Store.ClickCopyOnly, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.ClickCopyOnly, i18n.T("click_copy_only"))
+			if m.toggle("arrowKey", &m.Store.ArrowKeySelection, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.ArrowKeySelection, i18n.T("arrow_key_selection"))
+
+			// ---- Privacy ----
+			ui.Text(c, i18n.T("settings_section_privacy")).FontSize(16).Bold()
+			if m.toggle("privacy", &m.Store.PrivacyProtection, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.PrivacyProtection, i18n.T("privacy_protection"))
+			m.kindsRow(c)
+			m.customRulesRow(c)
+
+			// ---- Shortcuts (display) ----
+			ui.Text(c, i18n.T("settings_section_shortcuts")).FontSize(16).Bold()
+			ui.Text(c, i18n.T("global_hotkey")+": "+m.Store.OpenHotkey).Muted()
+			ui.Text(c, i18n.T("search_hotkey_label")+": "+m.Store.SearchHotkey).Muted()
+			ui.Text(c, i18n.T("sequential_paste_hotkey_label")+": "+m.Store.SequentialHotkey).Muted()
+			ui.Text(c, i18n.T("plain_paste_hotkey_label")+": "+m.Store.PlainPasteHotkey).Muted()
+			ui.Text(c, i18n.T("quick_paste_modifier")+": "+quickPasteModifierLabel(m.Store.QuickPasteModifier)).Muted()
+
+			// ---- Data ----
+			ui.Text(c, i18n.T("data_management")).FontSize(16).Bold()
+			if m.OpenDataFolder != nil && ui.Button(c, i18n.T("open_data_folder")).Outline().Clicked() {
+				m.OpenDataFolder()
+			}
+
+			if changed {
+				m.persist()
+			}
+		})
 	})
+}
+
+// kindsRow declares the privacy kinds as a row of switches (the six kinds
+// TieZ knows; custom rules cover the rest).
+func (m *SettingsModel) kindsRow(c ui.C) {
+	kinds := []struct{ key, label string }{
+		{"url", i18n.T("privacy_kind_url")},
+		{"phone", i18n.T("privacy_kind_phone")},
+		{"idcard", i18n.T("privacy_kind_idcard")},
+		{"email", i18n.T("privacy_kind_email")},
+		{"secret", i18n.T("privacy_kind_secret")},
+		{"password", i18n.T("privacy_kind_password")},
+	}
+	has := func(k string) bool {
+		for _, existing := range m.Store.PrivacyKinds {
+			if existing == k {
+				return true
+			}
+		}
+		return false
+	}
+	for _, kind := range kinds {
+		on := has(kind.key)
+		ui.Switch(c, &on, kind.label)
+		if on != has(kind.key) {
+			// The switch wrote &on; rebuild the kinds list from the widgets'
+			// current values on the next paint instead: track through a
+			// map the page keeps.
+			m.setKind(kind.key, on)
+		}
+	}
+}
+
+func (m *SettingsModel) setKind(key string, on bool) {
+	var out []string
+	for _, k := range m.Store.PrivacyKinds {
+		if k != key {
+			out = append(out, k)
+		}
+	}
+	if on {
+		out = append(out, key)
+	}
+	m.Store.PrivacyKinds = out
+}
+
+// customRulesRow declares the custom regex rules as a text area (one per line).
+func (m *SettingsModel) customRulesRow(c ui.C) {
+	ui.Text(c, i18n.T("privacy_protection_custom_rules")).Muted()
+	joined := strings.Join(m.Store.PrivacyCustomRules, "\n")
+	rules := ui.TextArea(c, &joined, "", i18n.T("privacy_protection_custom_rules_placeholder"))
+	_ = rules
+	if strings.Join(m.Store.PrivacyCustomRules, "\n") != joined {
+		m.Store.PrivacyCustomRules = splitLines(joined)
+	}
+}
+
+func splitLines(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func quickPasteModifierLabel(modifier string) string {
+	switch modifier {
+	case "ctrl", "control":
+		return i18n.T("quick_paste_modifier_ctrl")
+	case "alt", "option":
+		return i18n.T("quick_paste_modifier_alt")
+	case "shift":
+		return i18n.T("quick_paste_modifier_shift")
+	case "win", "command", "meta", "super":
+		return i18n.T("quick_paste_modifier_win")
+	default:
+		return i18n.T("quick_paste_modifier_disabled")
+	}
 }
 
 func (m *SettingsModel) persist() {
@@ -314,14 +465,6 @@ func (m *SettingsModel) persist() {
 	if m.OnSave != nil {
 		m.OnSave()
 	}
-}
-
-// toggleRow declares a labelled switch and reports whether it changed.
-func toggleRow(c ui.C, m *SettingsModel, label string, value *bool) bool {
-	before := *value
-	box := ui.Switch(c, value, label)
-	_ = box
-	return *value != before
 }
 
 func languageLabel(l string) string {

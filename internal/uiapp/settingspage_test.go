@@ -14,7 +14,7 @@ import (
 func openSettingsPage(t *testing.T, m *SettingsModel) *app.Driver {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "设置", Width: 640, Height: 560}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "设置", Width: 640, Height: 2400}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,5 +277,109 @@ func TestSettingsP2RoundTrip(t *testing.T) {
 	}
 	if strings.Join(back.EmojiFavorites, ",") != "fav_a.png,fav_b.png" {
 		t.Errorf("favorites: %v", back.EmojiFavorites)
+	}
+}
+
+func TestSettingsClipboardGroup(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("clipboard_settings"),
+		i18n.T("merge_duplicates"),
+		i18n.T("persistent_storage"),
+		i18n.T("capture_files"),
+		i18n.T("delete_after_paste"),
+		i18n.T("move_to_top_after_paste"),
+		i18n.T("click_copy_only"),
+		i18n.T("arrow_key_selection"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("clipboard group missing %q", want)
+		}
+	}
+}
+
+func TestSettingsPrivacyGroup(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("settings_section_privacy"),
+		i18n.T("privacy_protection"),
+		i18n.T("privacy_kind_phone"),
+		i18n.T("privacy_kind_idcard"),
+		i18n.T("privacy_kind_email"),
+		i18n.T("privacy_kind_secret"),
+		i18n.T("privacy_kind_password"),
+		i18n.T("privacy_kind_url"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("privacy group missing %q", want)
+		}
+	}
+}
+
+func TestSettingsDataGroup(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	var opened bool
+	m.OpenDataFolder = func() { opened = true }
+	driver := openSettingsPage(t, m)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	if !strings.Contains(joined, i18n.T("data_management")) {
+		t.Fatal("data group missing")
+	}
+	if !clickHit(t, driver, i18n.T("open_data_folder")) {
+		t.Fatal("open data folder button missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !opened {
+		t.Fatal("open data folder did not fire")
+	}
+}
+
+func TestSettingsHotkeyDisplay(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("global_hotkey"),
+		i18n.T("search_hotkey_label"),
+		i18n.T("sequential_paste_hotkey_label"),
+		i18n.T("plain_paste_hotkey_label"),
+		i18n.T("quick_paste_modifier"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("hotkey display missing %q", want)
+		}
+	}
+	if !strings.Contains(joined, defaultOpenHotkey) {
+		t.Fatalf("open hotkey value missing: %s", joined)
 	}
 }
