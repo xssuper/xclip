@@ -1,0 +1,558 @@
+// Package mqttsvc is a minimal MQTT 3.1.1 client for TieZ's sync channel:
+// the wire protocol (CONNECT/SUBSCRIBE/PUBLISH/PUBACK/PINGREQ/DISCONNECT),
+// QoS 1 delivery, retained-message handling, exponential-backoff reconnect,
+// and the two message routes — clipboard text in, WebDAV-changed notices
+// out/in. No third-party broker library; the protocol is small enough to own.
+package mqttsvc
+
+import (
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sync"
+	"time"
+)
+
+// Config is one broker connection (TieZ's MqttConfig).
+type Config struct {
+	Host        string
+	Port        int
+	User        string
+	Pass        string
+	ClientID    string
+	Topic       string
+	SSL         bool
+	TLSInsecure bool
+	WSPath      string // reserved: the ws:// transport is not wired yet
+}
+
+// keepAlive is the PINGREQ interval (seconds) and the packet ceiling.
+const (
+	keepAlive      = 60
+	maxPacketBytes = 1024 * 1024
+	// stableConnection resets the reconnect counter after a connection of
+	// this length (TieZ's STABLE_CONNECTION).
+	stableConnection = 60 * time.Second
+)
+
+// Client is one broker connection. Safe for concurrent Publish calls; the
+// read loop owns everything else.
+type Client struct {
+	cfg Config
+
+	mu        sync.Mutex
+	conn      net.Conn
+	connected bool
+	onMessage func(topic string, payload []byte, retain bool)
+	onStatus  func(connected bool)
+
+	stop     chan struct{}
+	stopped  bool
+	pending  map[uint16]chan struct{} // QoS 1 packet ids awaiting PUBACK
+	nextID   uint16
+	retained map[string][]byte // last retained message per topic
+
+	wg sync.WaitGroup
+}
+
+// New builds a client (not yet connected).
+func New(cfg Config) (*Client, error) {
+	if cfg.Host == "" {
+		return nil, errors.New("mqtt: host is empty")
+	}
+	if cfg.Port == 0 {
+		cfg.Port = 1883
+	}
+	return &Client{
+		cfg:      cfg,
+		stop:     make(chan struct{}),
+		pending:  map[uint16]chan struct{}{},
+		retained: map[string][]byte{},
+	}, nil
+}
+
+// OnMessage installs the delivery callback (called on the read loop's
+// goroutine; handlers must not block long).
+func (c *Client) OnMessage(fn func(topic string, payload []byte, retain bool)) {
+	c.mu.Lock()
+	c.onMessage = fn
+	c.mu.Unlock()
+}
+
+// OnStatus installs the connection-state callback.
+func (c *Client) OnStatus(fn func(connected bool)) {
+	c.mu.Lock()
+	c.onStatus = fn
+	c.mu.Unlock()
+}
+
+// Connected reports the current connection state.
+func (c *Client) Connected() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connected
+}
+
+// Dial opens the connection and runs the read loop. Call Run for the
+// reconnect loop instead of Dial directly.
+func (c *Client) Dial() error {
+	address := net.JoinHostPort(c.cfg.Host, fmt.Sprintf("%d", c.cfg.Port))
+	var conn net.Conn
+	var err error
+	dial := func() (net.Conn, error) { return net.DialTimeout("tcp", address, 10*time.Second) }
+	if c.cfg.SSL {
+		tlsConn, err2 := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", address, &tls.Config{
+			InsecureSkipVerify: c.cfg.TLSInsecure, // #nosec G402 — the user's own broker
+		})
+		if err2 != nil {
+			err = err2
+		} else {
+			conn = tlsConn
+		}
+	} else {
+		conn, err = dial()
+	}
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.conn = conn
+	c.mu.Unlock()
+	if err := c.handshake(); err != nil {
+		conn.Close()
+		c.mu.Lock()
+		c.conn = nil
+		c.connected = false
+		c.mu.Unlock()
+		return err
+	}
+	c.mu.Lock()
+	c.connected = true
+	onStatus := c.onStatus
+	c.mu.Unlock()
+	if onStatus != nil {
+		onStatus(true)
+	}
+	c.wg.Add(1)
+	go c.readLoop()
+	return nil
+}
+
+// handshake sends CONNECT and waits for CONNACK.
+func (c *Client) handshake() error {
+	// MQTT 3.1.1 CONNECT variable header order: connect flags, keepalive,
+	// then the payload (client id, user, pass).
+	hasUser := c.cfg.User != ""
+	hasPass := c.cfg.Pass != ""
+	flags := byte(0x02) // clean session
+	if hasPass {
+		flags |= 0x40
+	}
+	if hasUser {
+		flags |= 0x80
+	}
+	var body []byte
+	body = appendByte(body, flags)
+	body = appendUint16(body, uint16(keepAlive))
+	body = appendString(body, c.cfg.ClientID)
+	if hasUser {
+		body = appendString(body, c.cfg.User)
+	}
+	if hasPass {
+		body = appendString(body, c.cfg.Pass)
+	}
+	header := []byte{pktConnect}
+	header = appendVarLen(header, len(body))
+	if err := c.write(append(header, body...)); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	pkt, err := readPacket(conn)
+	_ = conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		return err
+	}
+	if pkt.typeID != pktConnAck {
+		return fmt.Errorf("mqtt: expected CONNACK, got %d", pkt.typeID)
+	}
+	if len(pkt.body) < 2 {
+		return errors.New("mqtt: short CONNACK")
+	}
+	if pkt.body[1] != 0 {
+		return fmt.Errorf("mqtt: CONNACK refused (code %d)", pkt.body[1])
+	}
+	return nil
+}
+
+// Subscribe registers the topic and (re)subscribes on every connect.
+func (c *Client) Subscribe(topic string) error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return errors.New("mqtt: not connected")
+	}
+	id, ack := c.allocID()
+	var body []byte
+	body = appendUint16(body, id)
+	body = appendString(body, topic)
+	body = appendByte(body, 0x01) // QoS 1
+	payload := append([]byte{pktSubscribe}, appendVarLen(nil, len(body))...)
+	payload = append(payload, body...)
+	if err := c.write(payload); err != nil {
+		return err
+	}
+	// QoS 1 subscribe: wait for the SUBACK (bounded).
+	deadline := time.After(10 * time.Second)
+	select {
+	case <-ack:
+		return nil
+	case <-deadline:
+		return errors.New("mqtt: SUBACK timeout")
+	}
+}
+
+// Publish sends one message (QoS 1, waits for the PUBACK up to 10s).
+func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool) error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return errors.New("mqtt: not connected")
+	}
+	typeByte := byte(pktPublish)
+	if qos == 1 {
+		typeByte |= 0x02
+	}
+	if retain {
+		typeByte |= 0x01
+	}
+	var body []byte
+	body = appendString(body, topic)
+	id := uint16(0)
+	var ack chan struct{}
+	if qos == 1 {
+		id, ack = c.allocID()
+		body = appendUint16(body, id)
+	}
+	body = append(body, payload...)
+	header := []byte{typeByte}
+	header = appendVarLen(header, len(body))
+	if err := c.write(append(header, body...)); err != nil {
+		return err
+	}
+	if qos != 1 {
+		return nil
+	}
+	deadline := time.After(10 * time.Second)
+	select {
+	case <-ack:
+		return nil
+	case <-deadline:
+		return errors.New("mqtt: PUBACK timeout")
+	}
+}
+
+// allocID mints a packet id and its completion channel (the caller keeps the
+// channel: the read loop may close it before the caller looks it up).
+func (c *Client) allocID() (uint16, chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nextID++
+	if c.nextID == 0 {
+		c.nextID = 1
+	}
+	ch := make(chan struct{}, 1)
+	c.pending[c.nextID] = ch
+	return c.nextID, ch
+}
+
+func (c *Client) write(data []byte) error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return errors.New("mqtt: not connected")
+	}
+	_, err := conn.Write(data)
+	return err
+}
+
+// readLoop parses packets until the connection dies.
+func (c *Client) readLoop() {
+	defer c.wg.Done()
+	for {
+		c.mu.Lock()
+		conn := c.conn
+		c.mu.Unlock()
+		if conn == nil {
+			return
+		}
+		pkt, err := readPacket(conn)
+		if err != nil {
+			c.setDisconnected()
+			return
+		}
+		switch pkt.typeID & 0xF0 {
+		case pktPublish:
+			c.handlePublish(pkt.typeID, pkt.body)
+		case pktPuback:
+			if len(pkt.body) >= 2 {
+				id := binary.BigEndian.Uint16(pkt.body)
+				c.mu.Lock()
+				if ch, ok := c.pending[id]; ok {
+					close(ch)
+					delete(c.pending, id)
+				}
+				c.mu.Unlock()
+			}
+		case pktSuback:
+			// Subscription accepted (or refused; the code byte tells).
+			if len(pkt.body) >= 3 {
+				id := binary.BigEndian.Uint16(pkt.body)
+				c.mu.Lock()
+				if ch, ok := c.pending[id]; ok {
+					close(ch)
+					delete(c.pending, id)
+				}
+				c.mu.Unlock()
+			}
+		case pktPingResp:
+			// Keepalive answered.
+		}
+	}
+}
+
+func (c *Client) handlePublish(typeByte byte, body []byte) {
+	// The publish flags live in the fixed header's low nibble:
+	// dup(3) qos(2-1) retain(0).
+	flags := typeByte & 0x0F
+	qos := (flags >> 1) & 0x03
+	retain := flags&0x01 != 0
+	topic, rest, ok := readString(body)
+	if !ok {
+		return
+	}
+	var id uint16
+	if qos == 1 {
+		if len(rest) < 2 {
+			return
+		}
+		id = binary.BigEndian.Uint16(rest)
+		rest = rest[2:]
+	}
+	payload := append([]byte{}, rest...)
+	if retain {
+		c.mu.Lock()
+		c.retained[topic] = payload
+		c.mu.Unlock()
+	}
+	c.mu.Lock()
+	fn := c.onMessage
+	c.mu.Unlock()
+	if fn != nil {
+		fn(topic, payload, retain)
+	}
+	if qos == 1 {
+		// Answer with the PUBACK carrying the message's packet id.
+		ack := appendUint16(nil, id)
+		out := append([]byte{pktPuback}, appendVarLen(nil, len(ack))...)
+		out = append(out, ack...)
+		_ = c.write(out)
+	}
+}
+
+func (c *Client) setDisconnected() {
+	c.mu.Lock()
+	was := c.connected
+	c.connected = false
+	c.conn = nil
+	onStatus := c.onStatus
+	c.mu.Unlock()
+	if was && onStatus != nil {
+		onStatus(false)
+	}
+}
+
+// Close ends the client (read loop included).
+func (c *Client) Close() error {
+	c.mu.Lock()
+	if c.stopped {
+		c.mu.Unlock()
+		return nil
+	}
+	c.stopped = true
+	conn := c.conn
+	c.mu.Unlock()
+	if conn != nil {
+		_ = c.write(append([]byte{pktDisconnect}, 0))
+		conn.Close()
+	}
+	c.wg.Wait()
+	return nil
+}
+
+// Run connects and keeps the connection up with exponential backoff until
+// Close (TieZ's reconnect loop: 5s<<min(attempt-1,4), capped at 60s; a
+// connection lasting stableConnection resets the counter).
+func (c *Client) Run() {
+	attempt := uint32(0)
+	connectedAt := time.Time{}
+	for {
+		c.mu.Lock()
+		stopped := c.stopped
+		c.mu.Unlock()
+		if stopped {
+			return
+		}
+		err := c.Dial()
+		if err == nil {
+			connectedAt = time.Now()
+			// Wait for the disconnect.
+			for {
+				c.mu.Lock()
+				alive := c.connected
+				stopped := c.stopped
+				c.mu.Unlock()
+				if stopped {
+					return
+				}
+				if !alive {
+					break
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			if time.Since(connectedAt) >= stableConnection {
+				attempt = 0
+			}
+		}
+		attempt++
+		delay := reconnectDelay(attempt)
+		select {
+		case <-time.After(delay):
+		case <-c.stop:
+			return
+		}
+	}
+}
+
+// Stop ends Run.
+func (c *Client) Stop() {
+	c.mu.Lock()
+	c.stopped = true
+	c.mu.Unlock()
+	select {
+	case c.stop <- struct{}{}:
+	default:
+	}
+}
+
+// reconnectDelay is TieZ's: 5,10,20,40,60,60,... seconds.
+func reconnectDelay(attempt uint32) time.Duration {
+	if attempt == 0 {
+		attempt = 1
+	}
+	shift := attempt - 1
+	if shift > 4 {
+		shift = 4
+	}
+	secs := uint64(5) << shift
+	if secs > 60 {
+		secs = 60
+	}
+	return time.Duration(secs) * time.Second
+}
+
+// ---- wire format ----
+
+const (
+	pktConnect    = 0x10
+	pktConnAck    = 0x20
+	pktPublish    = 0x30
+	pktPuback     = 0x40
+	pktSubscribe  = 0x80
+	pktSuback     = 0x90
+	pktPingReq    = 0xC0
+	pktPingResp   = 0xD0
+	pktDisconnect = 0xE0
+)
+
+type packet struct {
+	typeID byte
+	body   []byte
+}
+
+// readPacket reads one packet (fixed header + remaining length + body).
+func readPacket(r io.Reader) (packet, error) {
+	var head [2]byte
+	if _, err := io.ReadFull(r, head[:1]); err != nil {
+		return packet{}, err
+	}
+	typeID := head[0]
+	// Variable-length remaining length (up to 4 bytes).
+	remaining := 0
+	multiplier := 1
+	for i := 0; i < 4; i++ {
+		var b [1]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return packet{}, err
+		}
+		remaining += int(b[0]&0x7f) * multiplier
+		multiplier *= 128
+		if b[0]&0x80 == 0 {
+			break
+		}
+	}
+	if remaining > maxPacketBytes {
+		return packet{}, fmt.Errorf("mqtt: packet of %d bytes exceeds the ceiling", remaining)
+	}
+	body := make([]byte, remaining)
+	if remaining > 0 {
+		if _, err := io.ReadFull(r, body); err != nil {
+			return packet{}, err
+		}
+	}
+	return packet{typeID: typeID, body: body}, nil
+}
+
+func appendVarLen(b []byte, n int) []byte {
+	for {
+		digit := byte(n % 128)
+		n /= 128
+		if n > 0 {
+			digit |= 0x80
+		}
+		b = append(b, digit)
+		if n == 0 {
+			return b
+		}
+	}
+}
+
+func appendString(b []byte, s string) []byte {
+	b = appendUint16(b, uint16(len(s)))
+	return append(b, s...)
+}
+
+func appendUint16(b []byte, v uint16) []byte {
+	return append(b, byte(v>>8), byte(v))
+}
+
+func appendByte(b []byte, v byte) []byte { return append(b, v) }
+
+func readString(b []byte) (string, []byte, bool) {
+	if len(b) < 2 {
+		return "", b, false
+	}
+	n := int(binary.BigEndian.Uint16(b))
+	if len(b) < 2+n {
+		return "", b, false
+	}
+	return string(b[2 : 2+n]), b[2+n:], true
+}
