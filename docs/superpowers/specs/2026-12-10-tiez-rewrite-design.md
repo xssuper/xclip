@@ -90,10 +90,16 @@ tiez-rewrite/
 - **P0 骨架**（已完成大半）：仓库、go.mod、viva 工具链、headless 测试跑通、窗口+列表+计数 spike。
 - **P1 核心剪贴板**：store/schema、clipwatch 采集管线、主窗列表（虚拟滚动、搜索、类型筛选）、复制/粘贴/置顶/删除、全局快捷键（唤出/搜索）、托盘菜单、通知。→ 达到「可用剪贴板管理器」。
 - **P2 管理与增强**：标签系统、emoji 面板、隐私打码、OTP 提取、富文本/HTML 预览、图片缩略图、文件路径条目、外部编辑器协作、顺序粘贴。
-- **P3 网络**：WebDAV 同步（含 E2E 加密、tombstone）、MQTT、验证码同步、局域网文件传输、网络恢复。
-- **P4 AI 与主题**：AI 预设/流式润色、8 套主题+材质（Mica/Acrylic）、深浅色跟随、自定义主题色。
+- **P3 网络（裁剪后）**：WebDAV 同步（含 E2E 加密、tombstone）、MQTT、网络恢复。~~验证码同步~~、~~局域网文件传输~~、~~AI~~ 按用户 2026-12-10 指示移除。
+- **P4 主题**：8 套主题+材质（Mica/Acrylic）、深浅色跟随、自定义主题色。（AI 三协议/11 预设随裁剪移除。）
 - **P5 打磨与打包**：边缘停靠、贴纸窗、紧凑预览窗、开机自启、防休眠、Ditto/Maccy 导入、数据导入导出、`viva build/package`（NSIS/zip）、自动更新（viva update 包，Ed25519 feed）、无障碍审查、e2e headless 测试补全。
-- **P6（后置）**：macOS  parity、Linux、Web 部署。
+- **P6（后置）**：macOS parity、Linux、Web 部署。
+
+## 范围裁剪（用户指示，2026-12-10）
+
+不要：AI 功能（三协议/预设/润色）、局域网文件传输、验证码同步（MQTT 短信转发）。
+保留：剪贴板核心 + 管理增强（标签/emoji/隐私/缩略图/外部编辑器/顺序粘贴）+ WebDAV 云同步 + 主题 + 打包打磨。
+影响：P3 缩为 WebDAV+MQTT；P4 缩为纯主题；设计文档「Key Features」映射表中 AI/LAN/OTP 三行作废。
 
 ## 测试策略
 
