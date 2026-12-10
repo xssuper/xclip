@@ -335,3 +335,25 @@ func rowAreaHit(t *testing.T, driver *app.Driver) rectLike {
 }
 
 type rectLike struct{ X, Y, Width, Height float32 }
+
+func TestClearHistoryCoversAllPages(t *testing.T) {
+	m, s := newMain(t)
+	for i := 0; i < 150; i++ {
+		seed(t, s, store.Entry{
+			Content: "x", Preview: "x",
+			Timestamp: int64(1000 + i), CreatedAt: int64(1000 + i), SortAt: int64(1000 + i),
+		})
+	}
+	m.Refresh()
+	if len(m.Entries) != PageSize {
+		t.Fatalf("first page = %d", len(m.Entries))
+	}
+	removed := m.ClearHistory()
+	if removed != 150 {
+		t.Fatalf("removed = %d, want 150 (all pages)", removed)
+	}
+	m.Refresh()
+	if len(m.Entries) != 0 {
+		t.Fatalf("entries after clear = %d", len(m.Entries))
+	}
+}

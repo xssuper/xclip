@@ -148,12 +148,16 @@ func (m *MainModel) ApplySearch() {
 
 // ClearHistory empties the history (pinned and tagged entries survive, as
 // TieZ's clear does) and reports how many went.
+// ClearHistory empties the whole history (every page, not just the loaded
+// one): pinned and tagged entries survive, as TieZ's clear does. It returns
+// how many went.
 func (m *MainModel) ClearHistory() int {
-	if _, _, err := m.Store.List(store.ListFilter{Limit: 1 << 20}); err != nil {
+	all, _, err := m.Store.List(store.ListFilter{Limit: 1 << 20})
+	if err != nil {
 		return 0
 	}
 	removed := 0
-	for _, e := range m.Entries {
+	for _, e := range all {
 		if e.IsPinned || len(e.Tags) > 0 {
 			continue
 		}
