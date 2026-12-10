@@ -398,3 +398,64 @@ func TestHandshakeRefused(t *testing.T) {
 		t.Fatal("refused CONNACK should fail the handshake")
 	}
 }
+
+func TestOnConnectFiresOnEveryDial(t *testing.T) {
+	b := newBroker(t)
+	host, port := b.addr(t)
+	c, _ := New(Config{Host: host, Port: port, ClientID: "tiez_resub"})
+	var connects int
+	c.OnConnect(func() { connects++ })
+	if err := c.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if connects != 1 {
+		t.Fatalf("OnConnect fired %d times on the first dial", connects)
+	}
+	// A second connection (Restart) fires it again: the subscription is
+	// restored on every handshake, not just the first.
+	c.Restart()
+	if err := c.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if connects != 2 {
+		t.Fatalf("OnConnect fired %d times after Restart", connects)
+	}
+	c.Close()
+}
+
+func TestRestartAllowsRunAgain(t *testing.T) {
+	b := newBroker(t)
+	host, port := b.addr(t)
+	c, _ := New(Config{Host: host, Port: port, ClientID: "tiez_restart"})
+	done := make(chan struct{})
+	go func() { c.Run(); close(done) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if c.Connected() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !c.Connected() {
+		t.Fatal("never connected")
+	}
+	// Restart keeps Run serving (Close would end it for good).
+	c.Restart()
+	deadline2 := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline2) {
+		if c.Connected() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !c.Connected() {
+		t.Fatal("Restart did not reconnect")
+	}
+	select {
+	case <-done:
+		t.Fatal("Run returned after Restart")
+	default:
+	}
+	c.Stop()
+	c.Close()
+}

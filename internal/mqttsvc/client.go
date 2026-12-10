@@ -55,11 +55,15 @@ type Client struct {
 	// path: a broker kick or a reconnect loses the subscription).
 	onConnect func()
 
-	stop     chan struct{}
-	stopped  bool
-	pending  map[uint16]chan struct{} // QoS 1 packet ids awaiting PUBACK
-	nextID   uint16
-	retained map[string][]byte // last retained message per topic
+	stop    chan struct{}
+	restart chan struct{}
+	// restartPending is Restart's flag: the wait loop and the backoff both
+	// consult it, so a wake is never eaten by the wrong select.
+	restartPending bool
+	stopped        bool
+	pending        map[uint16]chan struct{} // QoS 1 packet ids awaiting PUBACK
+	nextID         uint16
+	retained       map[string][]byte // last retained message per topic
 
 	wg sync.WaitGroup
 }
@@ -75,6 +79,7 @@ func New(cfg Config) (*Client, error) {
 	return &Client{
 		cfg:      cfg,
 		stop:     make(chan struct{}),
+		restart:  make(chan struct{}, 1),
 		pending:  map[uint16]chan struct{}{},
 		retained: map[string][]byte{},
 	}, nil
@@ -427,6 +432,15 @@ func (c *Client) Restart() {
 	if conn != nil {
 		conn.Close()
 	}
+	// Wake a Run loop sitting in its backoff sleep or wait loop: it dials
+	// again at once instead of waiting out the delay.
+	c.mu.Lock()
+	c.restartPending = true
+	c.mu.Unlock()
+	select {
+	case c.restart <- struct{}{}:
+	default:
+	}
 }
 
 // Close ends the client (read loop included).
@@ -463,7 +477,7 @@ func (c *Client) Run() {
 		err := c.Dial()
 		if err == nil {
 			connectedAt = time.Now()
-			// Wait for the disconnect.
+			// Wait for the disconnect or a Restart.
 			for {
 				c.mu.Lock()
 				alive := c.connected
@@ -475,7 +489,10 @@ func (c *Client) Run() {
 				if !alive {
 					break
 				}
-				time.Sleep(200 * time.Millisecond)
+				select {
+				case <-c.restart:
+				case <-time.After(200 * time.Millisecond):
+				}
 			}
 			if time.Since(connectedAt) >= stableConnection {
 				attempt = 0
@@ -483,8 +500,16 @@ func (c *Client) Run() {
 		}
 		attempt++
 		delay := reconnectDelay(attempt)
+		c.mu.Lock()
+		pending := c.restartPending
+		c.restartPending = false
+		c.mu.Unlock()
+		if pending {
+			continue // a Restart asked for an immediate dial
+		}
 		select {
 		case <-time.After(delay):
+		case <-c.restart:
 		case <-c.stop:
 			return
 		}

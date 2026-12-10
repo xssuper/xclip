@@ -265,3 +265,25 @@ func itoa64(n int64) string {
 	}
 	return string(b[i:])
 }
+
+func TestRetainedDigestPersists(t *testing.T) {
+	var persisted []string
+	h := NewHandler(HandlerConfig{
+		OwnDevice: "dev-a", OwnTopic: "tiez/tiez_x",
+		PersistDigest: func(d string) { persisted = append(persisted, d) },
+	})
+	h.Message("tiez/tiez_x", []byte("retained x"), true)
+	if len(persisted) != 1 {
+		t.Fatalf("digest persisted %d times", len(persisted))
+	}
+	// The second delivery of the same payload: no re-apply, no re-persist.
+	h.Message("tiez/tiez_x", []byte("retained x"), true)
+	if len(persisted) != 1 {
+		t.Fatalf("redelivery re-persisted: %v", persisted)
+	}
+	// A different retained payload persists again.
+	h.Message("tiez/tiez_x", []byte("retained y"), true)
+	if len(persisted) != 2 {
+		t.Fatalf("new payload not persisted: %v", persisted)
+	}
+}
