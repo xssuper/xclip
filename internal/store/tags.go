@@ -57,3 +57,130 @@ func tagsJSON(tags []string) string {
 	}
 	return string(out)
 }
+
+// CreateTag adds a saved tag (idempotent).
+func (s *Store) CreateTag(name string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO saved_tags (name) VALUES (?)`, name)
+	return err
+}
+
+// RenameTag renames a tag everywhere: saved_tags and every entry_tags row.
+func (s *Store) RenameTag(oldName, newName string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Merge into an existing target row when there is one; otherwise rename.
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM saved_tags WHERE name=?`, newName).Scan(&exists); err != nil {
+		return err
+	}
+	if exists > 0 {
+		if _, err := tx.Exec(`DELETE FROM saved_tags WHERE name=?`, oldName); err != nil {
+			return err
+		}
+	} else if _, err := tx.Exec(`UPDATE saved_tags SET name=? WHERE name=?`, newName, oldName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE entry_tags SET tag=? WHERE tag=?`, newName, oldName); err != nil {
+		return err
+	}
+	// The denormalised tags column on clipboard_history follows (TieZ keeps
+	// both in sync through refresh_entry_tags_json).
+	if _, err := tx.Exec(`
+		UPDATE clipboard_history
+		SET tags = (SELECT COALESCE(
+			'[' || GROUP_CONCAT('"' || tag || '"', ',') || ']',
+			'[]')
+		FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id)
+		WHERE id IN (SELECT entry_id FROM entry_tags WHERE tag=?)`, newName); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteTagFromAll removes a tag from saved_tags and every entry, returning
+// how many entries carried it.
+func (s *Store) DeleteTagFromAll(name string) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var affected int
+	if err := tx.QueryRow(`SELECT COUNT(DISTINCT entry_id) FROM entry_tags WHERE tag=?`, name).Scan(&affected); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`DELETE FROM saved_tags WHERE name=?`, name); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`DELETE FROM entry_tags WHERE tag=?`, name); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`
+		UPDATE clipboard_history
+		SET tags = (SELECT COALESCE(
+			'[' || GROUP_CONCAT('"' || tag || '"', ',') || ']',
+			'[]')
+		FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id)
+		WHERE id IN (SELECT entry_id FROM entry_tags)`, name); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return affected, nil
+}
+
+// GetEntriesByTag returns the entries carrying a tag.
+func (s *Store) GetEntriesByTag(tag string) ([]Entry, error) {
+	ids, err := s.idsByTag(tag)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(ids))
+	for _, id := range ids {
+		e, err := s.Get(id)
+		if err != nil {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (s *Store) idsByTag(tag string) ([]int64, error) {
+	rows, err := s.db.Query(`SELECT entry_id FROM entry_tags WHERE tag=? ORDER BY entry_id`, tag)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// TagColors returns every saved tag's colour.
+func (s *Store) TagColors() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT name, COALESCE(color, '') FROM saved_tags`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, color string
+		if err := rows.Scan(&name, &color); err != nil {
+			return nil, err
+		}
+		out[name] = color
+	}
+	return out, rows.Err()
+}
