@@ -152,7 +152,7 @@ func TestSplitViewToggle(t *testing.T) {
 	// The splitter is on screen.
 	found := false
 	for _, hit := range driver.Snapshot().Hits {
-		if strings.Contains(hit.Label, i18n.T("detail")) || hit.Label == "" {
+		if strings.Contains(hit.Label, i18n.T("detail_pane")) || hit.Label == "" {
 			found = true
 		}
 	}
