@@ -83,8 +83,34 @@ func (s *Store) RenameTag(oldName, newName string) error {
 	} else if _, err := tx.Exec(`UPDATE saved_tags SET name=? WHERE name=?`, newName, oldName); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE entry_tags SET tag=? WHERE tag=?`, newName, oldName); err != nil {
+	// Merge row by row: an entry carrying BOTH tags would hit the (entry_id, tag)
+	// primary key on a blind UPDATE (the review's important #6 — the rename
+	// silently failed). INSERT OR IGNORE the target, then drop the old rows
+	// (TieZ does the same).
+	rows, err := tx.Query(`SELECT entry_id FROM entry_tags WHERE tag=?`, oldName)
+	if err != nil {
 		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO entry_tags (entry_id, tag) VALUES (?,?)`, id, newName); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM entry_tags WHERE entry_id=? AND tag=?`, id, oldName); err != nil {
+			return err
+		}
 	}
 	// The denormalised tags column on clipboard_history follows (TieZ keeps
 	// both in sync through refresh_entry_tags_json).

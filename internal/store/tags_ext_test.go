@@ -116,3 +116,41 @@ func TestTagColorsRoundTrip(t *testing.T) {
 		t.Fatalf("colors = %v", colors)
 	}
 }
+
+func TestRenameTagMergesIntoExisting(t *testing.T) {
+	s := openMem(t)
+	// An entry carries BOTH the old and the new tag: the blind UPDATE would
+	// collide on the (entry_id, tag) primary key and roll the whole rename
+	// back (the review's important #6).
+	id, err := s.Insert(&Entry{
+		ContentType: "text", Content: "both", Preview: "both",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+		Tags: []string{"old", "new"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateTag("old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateTag("new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameTag("old", "new"); err != nil {
+		t.Fatalf("rename into an existing tag: %v", err)
+	}
+	back, err := s.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Tags) != 1 || back.Tags[0] != "new" {
+		t.Fatalf("tags after merge = %v, want [new]", back.Tags)
+	}
+	// The old tag is gone from saved_tags too.
+	info, _ := s.TagInfo()
+	for _, ti := range info {
+		if ti.Name == "old" {
+			t.Fatal("the old tag survived the merge")
+		}
+	}
+}

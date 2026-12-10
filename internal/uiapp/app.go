@@ -503,6 +503,7 @@ func (a *App) openTagManager() {
 		a.main.Refresh()
 		a.invalidate()
 	}
+	model.Notify = func(title, body string) { a.notify(title, body) }
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
 	if err != nil {

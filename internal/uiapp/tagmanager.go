@@ -22,6 +22,9 @@ type TagManagerModel struct {
 	RenameTo string
 	// OnChange repaints the main list (tags may show there).
 	OnChange func()
+	// Notify surfaces a failed rename (the store's error, as a body) — the
+	// review's important #6: it used to vanish.
+	Notify func(title, body string)
 }
 
 // NewTagManagerModel loads the tag list.
@@ -105,7 +108,13 @@ func (m *TagManagerModel) commitRename(oldName string) {
 	if newName == "" || newName == oldName {
 		return
 	}
-	_ = m.Store.RenameTag(oldName, newName)
+	if err := m.Store.RenameTag(oldName, newName); err != nil {
+		// The review's important #6: the error used to vanish and the UI
+		// silently kept the old name. Surface it through the notify hook.
+		if m.Notify != nil {
+			m.Notify(i18n.T("app_name"), err.Error())
+		}
+	}
 	m.reload()
 	m.changed()
 }

@@ -515,3 +515,99 @@ func TestBootWiresSplitView(t *testing.T) {
 		t.Fatal("boot ignored the split_view=false setting")
 	}
 }
+
+func TestPrivacyKindsPersist(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openTallSettingsPage(t, m, 4000)
+	// Flip 手机号 off (it is on by default).
+	if !clickHit(t, driver, i18n.T("privacy_kind_phone")) {
+		t.Fatal("phone kind switch missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range st.PrivacyKinds {
+		if k == "phone" {
+			t.Fatal("phone still in the kinds after the flip")
+		}
+	}
+	// And it persists through a reload.
+	back := LoadSettings(s)
+	for _, k := range back.PrivacyKinds {
+		if k == "phone" {
+			t.Fatal("phone survived the reload (not persisted)")
+		}
+	}
+	// Flip it back on.
+	if !clickHit(t, driver, i18n.T("privacy_kind_phone")) {
+		t.Fatal("phone kind switch missing on the second pass")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	back2 := LoadSettings(s)
+	var found bool
+	for _, k := range back2.PrivacyKinds {
+		if k == "phone" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("phone did not come back: %v", back2.PrivacyKinds)
+	}
+}
+
+func TestCustomRulesPersistNewlineFormat(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openTallSettingsPage(t, m, 4000)
+	// Type a rule with a comma into the rules area (the review's important
+	// #5: the comma must survive — the store format is newline-joined).
+	rulesLabel := i18n.T("privacy_protection_custom_rules")
+	var hit bool
+	for _, h := range driver.Snapshot().Hits {
+		t.Logf("hit label=%q isLabel=%v", h.Label, h.IsLabel)
+		if h.Label == rulesLabel && !h.IsLabel {
+			hit = true
+			b := h.Bounds
+			if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if !hit {
+		t.Fatal("rules area missing")
+	}
+	if err := driver.Type(`\d{2,4},[a,b]+`); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	// The model holds the rule intact (the comma is part of one line).
+	rules := strings.Join(st.PrivacyCustomRules, "|")
+	if !strings.Contains(rules, `[a,b]+`) {
+		t.Fatalf("rules = %q, the comma was split", rules)
+	}
+	// Persist and reload.
+	st.Save(s)
+	back := LoadSettings(s)
+	if len(back.PrivacyCustomRules) == 0 {
+		t.Fatal("rules did not persist")
+	}
+	if strings.Join(back.PrivacyCustomRules, "|") != rules {
+		t.Fatalf("reload = %q, want %q", strings.Join(back.PrivacyCustomRules, "|"), rules)
+	}
+}

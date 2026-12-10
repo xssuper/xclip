@@ -261,7 +261,7 @@ func LoadSettings(s *store.Store) *Settings {
 		st.PrivacyKinds = splitCSV(v)
 	}
 	if v, ok, err := s.SettingGet(keyPrivacyCustomRules); err == nil && ok && v != "" {
-		st.PrivacyCustomRules = splitCSV(v)
+		st.PrivacyCustomRules = splitLines(v)
 	}
 	st.EmojiFavorites = jsonList(s, keyEmojiFavorites)
 	return st
@@ -318,7 +318,7 @@ func (st *Settings) Save(s *store.Store) {
 	_ = s.SettingSet(keyClickCopyOnly, boolText(st.ClickCopyOnly))
 	_ = s.SettingSet(keyPrivacyProtection, boolText(st.PrivacyProtection))
 	_ = s.SettingSet(keyPrivacyKinds, strings.Join(st.PrivacyKinds, ","))
-	_ = s.SettingSet(keyPrivacyCustomRules, strings.Join(st.PrivacyCustomRules, ","))
+	_ = s.SettingSet(keyPrivacyCustomRules, strings.Join(st.PrivacyCustomRules, "\n"))
 	_ = s.SettingSet(keySequentialMode, boolText(st.SequentialMode))
 	_ = s.SettingSet(keySequentialHotkey, st.SequentialHotkey)
 	_ = s.SettingSet(keyPlainPasteHotkey, st.PlainPasteHotkey)
@@ -373,6 +373,15 @@ type SettingsModel struct {
 	OnSave      func()     // re-register hotkeys, re-translate the UI
 	OnAutostart func(bool) // the app wires app.SetAutostart here
 
+	// kindOn holds one switch per privacy kind, seeded from PrivacyKinds:
+	// the Switch writes the bound bool, so the widgets need model residence
+	// (the review's important #4 — paint-local bools died with the paint).
+	// The pointers are addressable (map values are not).
+	kindOn map[string]*bool
+	// rulesDraft is the custom-rules text area's buffer (one rule per line);
+	// the store keeps the split lines.
+	rulesDraft  string
+	rulesLoaded bool
 	// e2eDraft is the E2E key input's text (the key itself is a secret).
 	e2eDraft string
 	// webdavPassDraft and mqttPassDraft are the password inputs' text; the
@@ -398,8 +407,9 @@ type SettingsModel struct {
 // NewSettingsModel loads the settings for a page. The declared snapshots start
 // at the loaded values, so opening the page fires nothing; only a click flips.
 func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
-	return &SettingsModel{
+	m := &SettingsModel{
 		Store: settings, backend: s,
+		kindOn: map[string]*bool{},
 		declared: map[string]bool{
 			"autostart": settings.Autostart, "dedup": settings.Dedup, "persistence": settings.Persistence,
 			"deleteAfterPaste": settings.DeleteAfterPaste, "moveToTop": settings.MoveToTopAfterPaste,
@@ -410,6 +420,11 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 			"mqttNotification": settings.MqttNotification, "splitView": settings.SplitView,
 		},
 	}
+	for _, k := range settings.PrivacyKinds {
+		on := true
+		m.kindOn[k] = &on
+	}
+	return m
 }
 
 // toggle flips a setting through the declared-snapshot pattern: the page
@@ -502,8 +517,12 @@ func (m *SettingsModel) Page(c ui.C) {
 				changed = true
 			}
 			ui.Switch(c, &m.Store.PrivacyProtection, i18n.T("privacy_protection"))
-			m.kindsRow(c)
-			m.customRulesRow(c)
+			if m.kindsRow(c) {
+				changed = true
+			}
+			if m.customRulesRow(c) {
+				changed = true
+			}
 
 			// ---- Shortcuts (display) ----
 			ui.Text(c, i18n.T("settings_section_shortcuts")).FontSize(16).Bold()
@@ -531,7 +550,7 @@ func (m *SettingsModel) Page(c ui.C) {
 
 // kindsRow declares the privacy kinds as a row of switches (the six kinds
 // TieZ knows; custom rules cover the rest).
-func (m *SettingsModel) kindsRow(c ui.C) {
+func (m *SettingsModel) kindsRow(c ui.C) bool {
 	kinds := []struct{ key, label string }{
 		{"url", i18n.T("privacy_kind_url")},
 		{"phone", i18n.T("privacy_kind_phone")},
@@ -540,24 +559,29 @@ func (m *SettingsModel) kindsRow(c ui.C) {
 		{"secret", i18n.T("privacy_kind_secret")},
 		{"password", i18n.T("privacy_kind_password")},
 	}
-	has := func(k string) bool {
-		for _, existing := range m.Store.PrivacyKinds {
-			if existing == k {
-				return true
-			}
-		}
-		return false
+	if m.kindOn == nil {
+		m.kindOn = map[string]*bool{}
 	}
+	changed := false
 	for _, kind := range kinds {
-		on := has(kind.key)
-		ui.Switch(c, &on, kind.label)
-		if on != has(kind.key) {
-			// The switch wrote &on; rebuild the kinds list from the widgets'
-			// current values on the next paint instead: track through a
-			// map the page keeps.
-			m.setKind(kind.key, on)
+		// The Switch writes its bound bool at page END (settle), so this
+		// paint binds a model-resident bool and the NEXT paint compares it
+		// against the declared snapshot — the m.toggle pattern.
+		bound, ok := m.kindOn[kind.key]
+		if !ok {
+			on := false
+			bound = &on
+			m.kindOn[kind.key] = bound
 		}
+		ui.Switch(c, bound, kind.label)
+		declaredKey := "kind:" + kind.key
+		if prev, seen := m.declared[declaredKey]; seen && prev != *bound {
+			m.setKind(kind.key, *bound)
+			changed = true
+		}
+		m.declared[declaredKey] = *bound
 	}
+	return changed
 }
 
 func (m *SettingsModel) setKind(key string, on bool) {
@@ -573,15 +597,23 @@ func (m *SettingsModel) setKind(key string, on bool) {
 	m.Store.PrivacyKinds = out
 }
 
-// customRulesRow declares the custom regex rules as a text area (one per line).
-func (m *SettingsModel) customRulesRow(c ui.C) {
-	ui.Text(c, i18n.T("privacy_protection_custom_rules")).Muted()
-	joined := strings.Join(m.Store.PrivacyCustomRules, "\n")
-	rules := ui.TextArea(c, &joined, "", i18n.T("privacy_protection_custom_rules_placeholder"))
-	_ = rules
-	if strings.Join(m.Store.PrivacyCustomRules, "\n") != joined {
-		m.Store.PrivacyCustomRules = splitLines(joined)
+// customRulesRow declares the custom regex rules as a text area (one per
+// line). The buffer lives on the model (the review's important #5: a
+// paint-local string died with the paint and never persisted); the store
+// keeps the newline-joined text, as TieZ does (rules.lines()).
+func (m *SettingsModel) customRulesRow(c ui.C) bool {
+	if !m.rulesLoaded {
+		m.rulesDraft = strings.Join(m.Store.PrivacyCustomRules, "\n")
+		m.rulesLoaded = true
 	}
+	ui.TextArea(c, &m.rulesDraft, i18n.T("privacy_protection_custom_rules"),
+		i18n.T("privacy_protection_custom_rules_placeholder"))
+	joined := strings.Join(m.Store.PrivacyCustomRules, "\n")
+	if m.rulesDraft != joined {
+		m.Store.PrivacyCustomRules = splitLines(m.rulesDraft)
+		return true
+	}
+	return false
 }
 
 func splitLines(s string) []string {
