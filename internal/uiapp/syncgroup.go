@@ -1,0 +1,178 @@
+package uiapp
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/vivaui/viva/ui"
+)
+
+// syncStatusView is the status line's data (the app adapts syncsvc.Status).
+type syncStatusView struct {
+	State      string
+	LastSyncAt int64
+	LastError  string
+	Uploaded   int
+	Received   int
+	Skipped    int
+}
+
+// syncGroup renders the settings page's P3 surface: the WebDAV group, the
+// MQTT group, the E2E key panel and the sync status line. It is called from
+// SettingsModel.Page (the settings.go data group area).
+func (m *SettingsModel) syncGroup(c ui.C) {
+	changed := false
+	if !m.secretsLoaded {
+		sec := LoadSecrets()
+		m.webdavPassDraft = sec.WebDAVPassword
+		m.mqttPassDraft = sec.MqttPassword
+		m.secretsLoaded = true
+	}
+
+	// ---- WebDAV sync ----
+	ui.Text(c, i18nT("sync_settings_group")).FontSize(16).Bold()
+	if m.toggle("cloudSyncEnabled", &m.Store.CloudSyncEnabled, nil) {
+		changed = true
+	}
+	ui.Switch(c, &m.Store.CloudSyncEnabled, i18nT("cloud_sync_enable"))
+	m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://")
+	m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), "")
+	// The WebDAV password: a secret field (the value never reaches the
+	// accessibility tree or the snapshot); a change persists through
+	// SaveSecrets and rebuilds the engine.
+	m.secretSetting(c, &m.webdavPassDraft, i18nT("cloud_sync_webdav_password"),
+		i18nT("cloud_sync_webdav_password_placeholder"), func(v string) {
+			sec := LoadSecrets()
+			sec.WebDAVPassword = v
+			sec.SaveSecrets()
+			changed = true
+		})
+	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "tiez-sync")
+	m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600)
+	m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440)
+	m.contentPrefsRow(c)
+
+	// ---- MQTT ----
+	ui.Text(c, i18nT("mqtt_settings")).FontSize(16).Bold()
+	if m.toggle("mqttEnabled", &m.Store.MqttEnabled, nil) {
+		changed = true
+	}
+	ui.Switch(c, &m.Store.MqttEnabled, i18nT("mqtt_enable"))
+	m.textSetting(c, &m.Store.MqttServer, i18nT("mqtt_server"), "mqtt.example.com")
+	m.numberSetting(c, &m.Store.MqttPort, i18nT("mqtt_port"), 1, 65535)
+	m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), "")
+	m.secretSetting(c, &m.mqttPassDraft, i18nT("mqtt_password"), "", func(v string) {
+		sec := LoadSecrets()
+		sec.MqttPassword = v
+		sec.SaveSecrets()
+		changed = true
+	})
+	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "tiez/tiez_…")
+	if m.toggle("mqttNotification", &m.Store.MqttNotification, nil) {
+		changed = true
+	}
+	ui.Switch(c, &m.Store.MqttNotification, i18nT("mqtt_notification_enabled"))
+
+	// ---- E2E encryption ----
+	ui.Text(c, i18nT("e2e_encryption")).FontSize(16).Bold()
+	m.e2eKeyRow(c)
+
+	// ---- Status ----
+	ui.Text(c, i18nT("sync_status")).FontSize(16).Bold()
+	ui.Text(c, m.syncStatusLine()).Muted()
+
+	if changed {
+		m.persist()
+	}
+}
+
+// textSetting is one labelled text field (the label rides the field).
+func (m *SettingsModel) textSetting(c ui.C, value *string, label, placeholder string) {
+	ui.TextField(c, value, label, placeholder)
+}
+
+// secretSetting is a password field: Secure (bullets, no accessibility
+// value), and `onEdit` fires on the first paint after the user edited it —
+// the declared-snapshot pattern the toggles use, for a value the store keeps
+// outside SQLite.
+func (m *SettingsModel) secretSetting(c ui.C, value *string, label, placeholder string, onEdit func(string)) {
+	box := ui.TextField(c, value, label, placeholder).Secure()
+	if box.Changed() && onEdit != nil {
+		onEdit(*value)
+	}
+}
+
+// numberSetting is one labelled integer field (clamped on blur).
+func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi int) {
+	text := itoaP3(*value)
+	ui.TextField(c, &text, label, "")
+	if n, err := atoiUI(text); err == nil {
+		if n < lo {
+			n = lo
+		}
+		if n > hi {
+			n = hi
+		}
+		if n != *value {
+			*value = n
+		}
+	}
+}
+
+// contentPrefsRow is the 同步内容 type filter: four switches.
+func (m *SettingsModel) contentPrefsRow(c ui.C) {
+	ui.Text(c, i18nT("cloud_sync_content_scope")).Muted()
+	p := &m.Store.CloudSyncContent
+	ui.Switch(c, &p.Text, i18nT("sync_content_text"))
+	ui.Switch(c, &p.Image, i18nT("sync_content_image"))
+	ui.Switch(c, &p.FilePath, i18nT("sync_content_file"))
+	ui.Switch(c, &p.Emoji, i18nT("sync_content_emoji"))
+}
+
+// e2eKeyRow is the key panel: the input plus the fingerprint of the current
+// key (the key itself lives in the OS secret store).
+func (m *SettingsModel) e2eKeyRow(c ui.C) {
+	ui.Text(c, i18nT("e2e_key")).Muted()
+	draft := m.e2eDraft
+	ui.TextField(c, &draft, i18nT("e2e_key"), i18nT("e2e_key_placeholder"))
+	m.e2eDraft = draft
+	ui.Text(c, i18nT("e2e_fingerprint")+": "+m.Store.E2EFingerprint).Muted()
+	if ui.Button(c, i18nT("e2e_generate")).Clicked() {
+		m.generateE2EKey()
+	}
+	if ui.Button(c, i18nT("confirm")).Clicked() && strings.TrimSpace(draft) != "" {
+		if m.applyE2EKey(draft) {
+			// The key changed: persist so onSettingsSaved rebuilds the
+			// engine with it (the fingerprint alone would lie).
+			m.persist()
+		}
+	}
+}
+
+func itoaP3(n int) string { return strconv.Itoa(n) }
+
+func (m *SettingsModel) syncStatusLine() string {
+	if m.SyncStatus == nil {
+		return i18nT("sync_status_disabled")
+	}
+	st := m.SyncStatus()
+	switch st.State {
+	case "disabled":
+		return i18nT("sync_status_disabled")
+	case "syncing":
+		return i18nT("sync_status_syncing")
+	case "error":
+		return i18nT("sync_status_error") + ": " + st.LastError
+	case "idle":
+		line := i18nT("sync_status_idle")
+		if st.LastSyncAt > 0 {
+			line += " · " + i18nT("sync_status_last") + ": " + formatTimeMS(st.LastSyncAt)
+		}
+		line += " ↑" + strconv.Itoa(st.Uploaded) + " ↓" + strconv.Itoa(st.Received)
+		if st.Skipped > 0 {
+			line += " ⚠" + strconv.Itoa(st.Skipped)
+		}
+		return line
+	}
+	return ""
+}

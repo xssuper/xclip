@@ -41,6 +41,8 @@ type Pipeline struct {
 	DataDir    string
 	Dedup      bool
 	Persistent bool // default true; false = session-only history
+	// Privacy tags sensitive content (TieZ's privacy_protection settings).
+	Privacy SensitiveInfo
 
 	// session holds session-only entries in memory, as TieZ's SessionHistory
 	// does (capped at 500, oldest evicted).
@@ -158,6 +160,21 @@ func (p *Pipeline) transform(e *store.Entry, in CaptureInput) {
 			}
 		}
 	}
+	// Privacy: sensitive text gets the "sensitive" tag (TieZ's step).
+	if p.Privacy.Enabled && IsTextType(e.ContentType) && ContainsSensitiveInfo(e.Content, p.Privacy) {
+		if !containsTag(e.Tags, "sensitive") {
+			e.Tags = append(e.Tags, "sensitive")
+		}
+	}
+}
+
+func containsTag(tags []string, tag string) bool {
+	for _, t := range tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
 }
 
 func normaliseImageExt(ext string) string {

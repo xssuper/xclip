@@ -31,6 +31,8 @@ var (
 	closeClipboard         func() int32
 	isClipboardFormatAvail func(format uint32) int32
 	getClipboardData       func(format uint32) uintptr
+	getClipboardSequence   func() uint32
+	getClipboardOwner      func() uintptr
 	globalLock             func(handle uintptr) unsafe.Pointer
 	globalUnlock           func(handle uintptr) uintptr
 	globalSize             func(handle uintptr) uintptr
@@ -73,7 +75,16 @@ func init() {
 	bind(&globalLock, kernel32, "GlobalLock")
 	bind(&globalUnlock, kernel32, "GlobalUnlock")
 	bind(&globalSize, kernel32, "GlobalSize")
+	bind(&getClipboardSequence, user32, "GetClipboardSequenceNumber")
+	bind(&getClipboardOwner, user32, "GetClipboardOwner")
 }
+
+// ClipboardSequence reports the platform's clipboard change counter (TieZ's
+// GetClipboardSequenceNumber dedup). 0 when unavailable.
+func ClipboardSequence() int64 { return int64(getClipboardSequence()) }
+
+// ClipboardOwnerHWND reports the window that last wrote the clipboard.
+func ClipboardOwnerHWND() uintptr { return getClipboardOwner() }
 
 func currentPlatform() Platform {
 	return Platform{
@@ -103,7 +114,18 @@ var systemFocusClasses = map[string]bool{
 type winForeground struct{}
 
 func (winForeground) Source() (string, string, bool) {
-	hwnd := getForegroundWindow()
+	// TieZ's priority: the clipboard's owner (the app that wrote it) first —
+	// the user may have switched windows since the copy — then the
+	// foreground window.
+	if name, path, ok := sourceFromHWND(getClipboardOwner()); ok {
+		return name, path, true
+	}
+	return sourceFromHWND(getForegroundWindow())
+}
+
+// sourceFromHWND resolves a window to its process image, skipping our own
+// windows and the shell's system surfaces.
+func sourceFromHWND(hwnd uintptr) (string, string, bool) {
 	if hwnd == 0 {
 		return "", "", false
 	}

@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/vivaui/viva/ui"
 
@@ -22,6 +23,8 @@ func (m *MainModel) Page(c ui.C) {
 	}
 	// Enter / double-click activation from the previous paint.
 	m.handleSubmitted()
+	// Selection sync: the detail pane follows the list's choice.
+	m.syncSelection()
 
 	// Top bar.
 	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
@@ -37,22 +40,44 @@ func (m *MainModel) Page(c ui.C) {
 		if ui.Button(c, i18nT("clear_history")).Outline().Clicked() {
 			m.ConfirmClear = true
 		}
-		if ui.Button(c, i18nT("settings")).Ghost().Clicked() {
+		if ui.Button(c, i18nT("settings")).Ghost().Clicked() && m.OpenSettings != nil {
 			m.OpenSettings()
 		}
 	})
 
 	// The list takes the room left over; an empty list shows the empty state.
-	list := ui.List(c, &m.List, len(m.Entries), func(row ui.ListRow) {
-		m.row(row, theme)
-	}).Label(i18nT("search")).Grow(1)
-	_ = list
-
-	if len(m.Entries) == 0 {
-		ui.Column(c).Fill().Items(ui.Center).Children(func() {
-			ui.Text(c, i18nT("no_items")).FontSize(15).Muted()
+	// With the split view on, the detail pane sits beside it.
+	ui.Row(c).Fill().Grow(1).Children(func() {
+		// Split view: the list column takes the splitter's chosen width
+		// (default 420 when unset); the detail column takes the rest.
+		listWidth := float32(0)
+		if m.SplitView {
+			listWidth = m.Split.Pos
+			if listWidth <= 0 {
+				listWidth = 420
+			}
+		}
+		listCol := ui.Column(c).Grow(1)
+		if listWidth > 0 {
+			listCol = ui.Column(c).Width(listWidth)
+		}
+		listCol.Children(func() {
+			ui.List(c, &m.List, len(m.Entries), func(row ui.ListRow) {
+				m.row(row, theme)
+			}).Label(i18nT("search")).Grow(1)
+			if len(m.Entries) == 0 {
+				ui.Column(c).Fill().Items(ui.Center).Children(func() {
+					ui.Text(c, i18nT("no_items")).FontSize(15).Muted()
+				})
+			}
 		})
-	}
+		if m.SplitView {
+			ui.Splitter(c, &m.Split).Mins(280, 240).Label(i18nT("detail"))
+			ui.Column(c).Grow(1).Children(func() {
+				m.Detail.DetailPane(c)
+			})
+		}
+	})
 
 	// Pagination footer: a "load more" button while pages remain.
 	if m.Loaded < m.Total {
@@ -105,6 +130,9 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		preview = typeName(e.ContentType)
 	}
 	row.Element.Children(func() {
+		if lead := m.RowLead(e); lead != nil {
+			ui.Image(c, *lead)
+		}
 		ui.Text(c, preview).Ellipsis().Grow(1)
 		ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
 		ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11)
@@ -113,10 +141,10 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		}
 	})
 
-	// Context menu: copy, pin toggle, note, delete. The menu body runs while
-	// the menu is open, inside the paint that declared it, so capturing c here
-	// is safe — but viva vet flags any C kept in a closure; the open functions
-	// take the context through the model instead.
+	// Context menu: copy, pin toggle, tags, note, delete. The menu body runs
+	// while the menu is open, inside the paint that declared it; viva vet
+	// flags any C kept in a closure, so the open functions go through the
+	// model instead.
 	ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
 		if menu.Item(i18nT("copy")).Clicked() {
 			m.activate(row.Index)
@@ -125,7 +153,23 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 			m.TogglePin(e)
 			notifyPin(m, e)
 		}
-		if menu.Item(i18nT("edit_note")).Clicked() {
+		if m.TagMenu != nil {
+			menu.Sub(i18nT("tag_manager"), func(sub *ui.MenuItems) {
+				m.TagMenu(sub, e)
+			})
+		}
+		if isFileEntry(e) {
+			if menu.Item(i18nT("open_file_location")).Clicked() && m.OpenEntry != nil {
+				m.OpenEntry(e)
+			}
+			if menu.Item(i18nT("reveal_in_folder")).Clicked() && m.RevealEntry != nil {
+				m.RevealEntry(e)
+			}
+			if menu.Item(i18nT("copy_path")).Clicked() {
+				copyEntryPath(m, e)
+			}
+		}
+		if menu.Item(i18nT("edit_note")).Clicked() && m.OpenNote != nil {
 			m.OpenNote(e)
 		}
 		if menu.Item(i18nT("delete")).Destructive().Clicked() {
@@ -195,3 +239,44 @@ func i18nT(key string) string { return i18n.T(key) }
 func itoa(n int) string { return strconv.Itoa(n) }
 
 func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }
+
+// isFileEntry reports whether an entry's content is a path (file ops apply).
+func isFileEntry(e store.Entry) bool {
+	switch e.ContentType {
+	case "file", "video", "image":
+		return e.Content != "" && !strings.HasPrefix(e.Content, "data:")
+	}
+	return false
+}
+
+func copyEntryPath(m *MainModel, e store.Entry) {
+	path := strings.SplitN(e.Content, "\n", 2)[0]
+	if m.CopyToClipboard != nil {
+		_ = m.CopyToClipboard(path)
+	}
+}
+
+// syncSelection mirrors the list's chosen row into the detail model. A list
+// without a choice yet (Selected() == -1, before any click) keeps whatever
+// the app seeded — the pane shows the first entry or nothing by its own rule.
+func (m *MainModel) syncSelection() {
+	if !m.SplitView {
+		return
+	}
+	row := m.List.Selected()
+	if row < 0 {
+		return
+	}
+	if row >= len(m.Entries) {
+		m.Detail.Selected = nil
+		return
+	}
+	e := m.Entries[row]
+	m.Detail.Selected = &e
+	// Seed the note draft when the selection changes.
+	if m.Detail.noteID != e.ID {
+		m.Detail.NoteDraft = e.Note
+		m.Detail.TagInput = ""
+		m.Detail.noteID = e.ID
+	}
+}

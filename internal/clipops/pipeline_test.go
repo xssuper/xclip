@@ -354,3 +354,37 @@ func TestSessionIDsAreMonotonic(t *testing.T) {
 		t.Fatalf("session ids not negative: %d %d", a.ID, b.ID)
 	}
 }
+
+func TestPipelineTagsSensitive(t *testing.T) {
+	p, s, _ := newPipeline(t)
+	p.Privacy = SensitiveInfo{Enabled: true, Kinds: []string{"phone"}}
+	entry, _, err := p.Capture(CaptureInput{Kind: CaptureText, Text: "call 13812345678", Timestamp: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tag := range entry.Tags {
+		if tag == "sensitive" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("tags = %v, want sensitive", entry.Tags)
+	}
+	back, err := s.Get(entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Tags) != 1 || back.Tags[0] != "sensitive" {
+		t.Fatalf("stored tags = %v", back.Tags)
+	}
+	// Off: no tag.
+	p.Privacy = SensitiveInfo{}
+	entry2, _, err := p.Capture(CaptureInput{Kind: CaptureText, Text: "call 13912345678", Timestamp: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entry2.Tags) != 0 {
+		t.Fatalf("tags with privacy off = %v", entry2.Tags)
+	}
+}

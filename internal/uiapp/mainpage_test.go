@@ -3,11 +3,14 @@ package uiapp
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
+	"tiez/internal/clipops"
 	"tiez/internal/i18n"
+	"tiez/internal/platwin"
 	"tiez/internal/store"
 )
 
@@ -262,7 +265,12 @@ func TestTimeLabel(t *testing.T) {
 	if got := m.TimeLabel(today); !strings.Contains(got, ":") {
 		t.Fatalf("today label = %q, want HH:MM", got)
 	}
-	yesterday := store.Entry{SortAt: now - 26*3600_000}
+	// "Yesterday" is a calendar day, not a 24h window: pick midday of the
+	// previous day so the label does not depend on the hour the test runs
+	// (a 00:12 run made now-26h land on the day before yesterday).
+	prev := time.Now().AddDate(0, 0, -1)
+	prevMidday := time.Date(prev.Year(), prev.Month(), prev.Day(), 12, 0, 0, 0, prev.Location())
+	yesterday := store.Entry{SortAt: prevMidday.UnixMilli()}
 	if got := m.TimeLabel(yesterday); got != i18n.T("ft_yesterday") {
 		t.Fatalf("yesterday label = %q", got)
 	}
@@ -355,5 +363,59 @@ func TestClearHistoryCoversAllPages(t *testing.T) {
 	m.Refresh()
 	if len(m.Entries) != 0 {
 		t.Fatalf("entries after clear = %d", len(m.Entries))
+	}
+}
+
+func TestAfterPastePolicies(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "policy", Preview: "policy", Timestamp: 1, CreatedAt: 1, SortAt: 1},
+		store.Entry{Content: "pinned", Preview: "pinned", Timestamp: 2, CreatedAt: 2, SortAt: 2, IsPinned: true},
+	)
+	m.Refresh()
+	m.Settings = &Settings{DeleteAfterPaste: true, MoveToTopAfterPaste: false}
+	plain, _ := m.EntryAt(1) // older = index 1 after sort
+	pinnedEntry, _ := m.EntryAt(0)
+	m.AfterPaste(plain)
+	if _, err := s.Get(plain.ID); err == nil {
+		t.Fatal("delete_after_paste kept the entry")
+	}
+	m.AfterPaste(pinnedEntry)
+	if _, err := s.Get(pinnedEntry.ID); err != nil {
+		t.Fatal("pinned entry deleted by delete_after_paste")
+	}
+}
+
+func TestAfterPasteMovesTop(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "a", Preview: "a", Timestamp: 100, CreatedAt: 100, SortAt: 100},
+		store.Entry{Content: "b", Preview: "b", Timestamp: 200, CreatedAt: 200, SortAt: 200},
+	)
+	m.Refresh()
+	m.Settings = &Settings{MoveToTopAfterPaste: true}
+	aEntry, _ := m.EntryAt(1) // "a" is older → second
+	m.AfterPaste(aEntry)
+	m.Refresh()
+	first, _ := m.EntryAt(0)
+	if first.Content != "a" {
+		t.Fatalf("move_to_top: first = %q, want a", first.Content)
+	}
+}
+
+func TestClickCopyOnlyNoSimulate(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{Content: "click only", Preview: "click only"})
+	m.Refresh()
+	fake := platwin.NewFake()
+	var simulated int
+	m.Settings = &Settings{ClickCopyOnly: true}
+	m.Paste = func(e store.Entry) error {
+		return clipops.Paste(fake.Platform(), s, e, false, !m.Settings.ClickCopyOnly)
+	}
+	m.activate(0)
+	simulated = len(fake.PasteCalls)
+	if simulated != 0 {
+		t.Fatalf("click_copy_only simulated %d times", simulated)
 	}
 }

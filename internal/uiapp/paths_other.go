@@ -20,3 +20,12 @@ func appDataDir() (string, error) {
 		return filepath.Join(home, ".local", "share"), nil
 	}
 }
+
+// machineGUID has no registry off Windows: the hostname stands in.
+func machineGUID() (string, bool, error) {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return "", false, err
+	}
+	return host, true, nil
+}

@@ -45,7 +45,7 @@ func bootE2E(t *testing.T) *e2eApp {
 	e.a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: true}
 	e.a.Plat = p
 	e.a.DataDir = dir
-	runHeadlessHost(t, e.a, Options{Platform: &p, DataDir: dir})
+	runHeadlessHost(t, e.a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
 	e.host = e.a.testHost.(*testHost)
 	return e
 }
@@ -268,7 +268,7 @@ func TestE2ESessionModeShowsEntries(t *testing.T) {
 	if err := s.SettingSet("app.persistence", "false"); err != nil {
 		t.Fatal(err)
 	}
-	runHeadlessHost(t, e.a, Options{Platform: &p, DataDir: dir})
+	runHeadlessHost(t, e.a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
 	e.capture(t, clipwatch.ClipState{Kind: clipwatch.ClipText, Text: "session visible"})
 	if len(e.a.main.Entries) != 1 {
 		t.Fatalf("session entries in list = %d, want 1", len(e.a.main.Entries))

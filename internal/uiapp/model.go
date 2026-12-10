@@ -3,15 +3,15 @@
 package uiapp
 
 import (
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/clipops"
 	"tiez/internal/i18n"
 	"tiez/internal/store"
+	"tiez/internal/thumbs"
 )
 
 // PageSize is how many entries one page loads (TieZ paginates the history).
@@ -60,6 +60,17 @@ type MainModel struct {
 	OpenSettings func()
 	OpenNote     func(e store.Entry)
 
+	// TagMenu declares the row's tag submenu (existing tags checked, a
+	// toggle per tag, "manage tags" at the end); the app wires it to the
+	// tag manager. Nil hides the submenu.
+	TagMenu func(menu *ui.MenuItems, e store.Entry)
+
+	// OpenEntry, RevealEntry and CopyToClipboard are the file-entry actions;
+	// the app wires them. Nil hides the menu items.
+	OpenEntry       func(e store.Entry)
+	RevealEntry     func(e store.Entry)
+	CopyToClipboard func(text string) error
+
 	// HideAfterCopy hides the main window after an activation copy, so the
 	// simulated Ctrl+V reaches the user's app instead of TieZ (TieZ's
 	// copy-and-close flow). The app wires it to the window's Hide.
@@ -68,6 +79,21 @@ type MainModel struct {
 	// SessionEntries returns the in-memory session history (persistence off);
 	// the app wires it to the pipeline. Nil in persistent mode.
 	SessionEntries func() []*store.Entry
+
+	// leadCache memoises RowLead bitmaps per entry id.
+	leadCache map[int64]*ui.Bitmap
+
+	// Settings drives the post-paste policies (AfterPaste) and the click
+	// behaviour; the app keeps it loaded. Nil = defaults (no policies).
+	Settings *Settings
+
+	// SplitView shows the detail pane beside the list; Split is the divider
+	// (its Pos defaults to a usable list width — a zero Pos collapses the pane).
+	SplitView bool
+	Split     ui.SplitterState
+
+	// Detail is the right-hand pane's model (selected entry + actions).
+	Detail DetailModel
 
 	// searchDebounce counts paints since the last search change; the page
 	// re-queries when it reaches the debounce threshold.
@@ -280,22 +306,69 @@ func TypeLabel(t string) string {
 // TypeChoices is the Select's option list (labels via TypeLabel).
 func TypeChoices() []string { return append([]string{}, typeFilters...) }
 
-// sortEntries keeps the store's order (pinned first, sort_at desc) — exported
-// for tests that seed the store directly.
-func sortEntries(entries []store.Entry) {
-	sort.SliceStable(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if a.IsPinned != b.IsPinned {
-			return a.IsPinned
-		}
-		if a.SortAt != b.SortAt {
-			return a.SortAt > b.SortAt
-		}
-		return a.ID > b.ID
-	})
-}
-
-var _ = clipops.IsTextType
-
 // millisNow is time.Now().UnixMilli, split out so tests can freeze it.
 var millisNow = func() int64 { return time.Now().UnixMilli() }
+
+// RowLead returns the row's leading picture: an image thumbnail for image
+// entries, the file icon for file/video entries, nil otherwise (or on failure
+// — the row falls back to its text). Results are cached by the thumbs package;
+// the model memoises per entry id so a repaint does not re-decode.
+func (m *MainModel) RowLead(e store.Entry) *ui.Bitmap {
+	switch e.ContentType {
+	case "image":
+		if e.Content == "" || strings.HasPrefix(e.Content, "data:") {
+			return nil
+		}
+		if m.leadCache == nil {
+			m.leadCache = map[int64]*ui.Bitmap{}
+		}
+		if bm, ok := m.leadCache[e.ID]; ok {
+			return bm
+		}
+		bm, err := thumbs.Thumbnail(e.Content, thumbs.MaxSide)
+		if err != nil {
+			return nil
+		}
+		m.leadCache[e.ID] = &bm
+		return &bm
+	case "file", "video":
+		if e.Content == "" {
+			return nil
+		}
+		if bm, ok := m.leadCache[e.ID]; ok {
+			return bm
+		}
+		path := strings.SplitN(e.Content, "\n", 2)[0]
+		bm, err := app.FileIcon(path, 32)
+		if err != nil {
+			return nil
+		}
+		m.leadCache[e.ID] = &bm
+		return &bm
+	}
+	return nil
+}
+
+// AfterPaste applies the post-paste policies to an entry the user just
+// pasted (TieZ's delete_after_paste / move_to_top_after_paste):
+//   - ClickCopyOnly is handled by the caller (no simulated keystroke);
+//   - DeleteAfterPaste removes plain (unpinned, untagged) entries;
+//   - MoveToTopAfterPaste moves the entry above the rest (sort_at = now).
+func (m *MainModel) AfterPaste(e store.Entry) {
+	st := m.Settings
+	if st == nil {
+		return
+	}
+	if st.MoveToTopAfterPaste {
+		_ = m.Store.BumpUse(e.ID, nowMillisUI())
+	}
+	if st.DeleteAfterPaste && !e.IsPinned && len(e.Tags) == 0 {
+		_ = m.Store.Delete(e.ID)
+	}
+	m.Refresh()
+	if m.OnChange != nil {
+		m.OnChange()
+	}
+}
+
+func nowMillisUI() int64 { return time.Now().UnixMilli() }

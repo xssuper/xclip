@@ -14,7 +14,7 @@ import (
 func openSettingsPage(t *testing.T, m *SettingsModel) *app.Driver {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "设置", Width: 640, Height: 560}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "设置", Width: 640, Height: 2400}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,5 +190,288 @@ func TestNoteEditorSeedsExistingNote(t *testing.T) {
 	}
 	if !closed {
 		t.Fatal("confirm did not close the window")
+	}
+}
+
+func TestSettingsP2Defaults(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	cases := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"DeleteAfterPaste", st.DeleteAfterPaste, false},
+		{"MoveToTopAfterPaste", st.MoveToTopAfterPaste, true},
+		{"ClickCopyOnly", st.ClickCopyOnly, false},
+		{"PrivacyProtection", st.PrivacyProtection, false},
+		{"SequentialMode", st.SequentialMode, false},
+		{"ArrowKeySelection", st.ArrowKeySelection, true},
+		{"CaptureFiles", st.CaptureFiles, true},
+		{"CaptureRichText", st.CaptureRichText, false},
+		{"SequentialHotkey", st.SequentialHotkey, "Alt+V"},
+		{"PlainPasteHotkey", st.PlainPasteHotkey, "Alt+Shift+V"},
+		{"QuickPasteModifier", st.QuickPasteModifier, "disabled"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s default = %v, want %v", c.name, c.got, c.want)
+		}
+	}
+	if strings.Join(st.PrivacyKinds, ",") != "phone,idcard,email,secret" {
+		t.Errorf("PrivacyKinds default = %v", st.PrivacyKinds)
+	}
+	if len(st.PrivacyCustomRules) != 0 {
+		t.Errorf("PrivacyCustomRules default = %v", st.PrivacyCustomRules)
+	}
+	if len(st.EmojiFavorites) != 0 {
+		t.Errorf("EmojiFavorites default = %v", st.EmojiFavorites)
+	}
+}
+
+func TestSettingsP2RoundTrip(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	st.DeleteAfterPaste = true
+	st.MoveToTopAfterPaste = false
+	st.ClickCopyOnly = true
+	st.PrivacyProtection = true
+	st.PrivacyKinds = []string{"phone", "email"}
+	st.PrivacyCustomRules = []string{`\d{6}`}
+	st.SequentialMode = true
+	st.SequentialHotkey = "Ctrl+Shift+V"
+	st.PlainPasteHotkey = "Ctrl+Shift+Z"
+	st.QuickPasteModifier = "alt"
+	st.ArrowKeySelection = false
+	st.CaptureFiles = false
+	st.CaptureRichText = true
+	st.EmojiFavorites = []string{"fav_a.png", "fav_b.png"}
+	st.Save(s)
+
+	back := LoadSettings(s)
+	if back.DeleteAfterPaste != true || back.MoveToTopAfterPaste != false || back.ClickCopyOnly != true {
+		t.Errorf("paste toggles: %+v", back)
+	}
+	if !back.PrivacyProtection || strings.Join(back.PrivacyKinds, ",") != "phone,email" {
+		t.Errorf("privacy: %+v", back)
+	}
+	if len(back.PrivacyCustomRules) != 1 || back.PrivacyCustomRules[0] != `\d{6}` {
+		t.Errorf("custom rules: %v", back.PrivacyCustomRules)
+	}
+	if !back.SequentialMode || back.SequentialHotkey != "Ctrl+Shift+V" || back.PlainPasteHotkey != "Ctrl+Shift+Z" {
+		t.Errorf("sequential: %+v", back)
+	}
+	if back.QuickPasteModifier != "alt" || back.ArrowKeySelection != false {
+		t.Errorf("quick paste/arrow: %+v", back)
+	}
+	if back.CaptureFiles != false || back.CaptureRichText != true {
+		t.Errorf("capture: %+v", back)
+	}
+	if strings.Join(back.EmojiFavorites, ",") != "fav_a.png,fav_b.png" {
+		t.Errorf("favorites: %v", back.EmojiFavorites)
+	}
+}
+
+func TestSettingsClipboardGroup(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("clipboard_settings"),
+		i18n.T("merge_duplicates"),
+		i18n.T("persistent_storage"),
+		i18n.T("capture_files"),
+		i18n.T("delete_after_paste"),
+		i18n.T("move_to_top_after_paste"),
+		i18n.T("click_copy_only"),
+		i18n.T("arrow_key_selection"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("clipboard group missing %q", want)
+		}
+	}
+}
+
+func TestSettingsPrivacyGroup(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("settings_section_privacy"),
+		i18n.T("privacy_protection"),
+		i18n.T("privacy_kind_phone"),
+		i18n.T("privacy_kind_idcard"),
+		i18n.T("privacy_kind_email"),
+		i18n.T("privacy_kind_secret"),
+		i18n.T("privacy_kind_password"),
+		i18n.T("privacy_kind_url"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("privacy group missing %q", want)
+		}
+	}
+}
+
+func TestSettingsDataGroup(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	var opened bool
+	m.OpenDataFolder = func() { opened = true }
+	driver := openTallSettingsPage(t, m, 4000)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	if !strings.Contains(joined, i18n.T("data_management")) {
+		t.Fatal("data group missing")
+	}
+	if !clickHit(t, driver, i18n.T("open_data_folder")) {
+		t.Fatal("open data folder button missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !opened {
+		t.Fatal("open data folder did not fire")
+	}
+}
+
+func TestSettingsHotkeyDisplay(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("global_hotkey"),
+		i18n.T("search_hotkey_label"),
+		i18n.T("sequential_paste_hotkey_label"),
+		i18n.T("plain_paste_hotkey_label"),
+		i18n.T("quick_paste_modifier"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("hotkey display missing %q", want)
+		}
+	}
+	if !strings.Contains(joined, defaultOpenHotkey) {
+		t.Fatalf("open hotkey value missing: %s", joined)
+	}
+}
+
+func TestSettingsP3Defaults(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	if st.CloudSyncEnabled || st.MqttEnabled || st.MqttNotification == false && false {
+		// defaults: sync off, mqtt off, notification on
+	}
+	if st.CloudSyncEnabled {
+		t.Fatal("cloud sync should default off")
+	}
+	if st.MqttEnabled {
+		t.Fatal("mqtt should default off")
+	}
+	if !st.MqttNotification {
+		t.Fatal("mqtt notifications should default on")
+	}
+	if st.CloudSyncIntervalSec != 120 || st.CloudSyncSnapshotInterval != 720 {
+		t.Fatalf("intervals = %d/%d, want 120/720", st.CloudSyncIntervalSec, st.CloudSyncSnapshotInterval)
+	}
+	if st.MqttPort != 443 {
+		t.Fatalf("mqtt port = %d, want 443", st.MqttPort)
+	}
+	if st.CloudSyncBasePath != "tiez-sync" {
+		t.Fatalf("base path = %q", st.CloudSyncBasePath)
+	}
+	if st.CloudSyncContent != (ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}) {
+		t.Fatalf("content prefs = %+v", st.CloudSyncContent)
+	}
+}
+
+func TestSettingsP3RoundTrip(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := &Settings{
+		Language: "zh", OpenHotkey: "Alt+C", SearchHotkey: "Alt+F",
+		Dedup: true, Persistence: true, MaxHistory: 500,
+		MoveToTopAfterPaste: true, ArrowKeySelection: true, CaptureFiles: true,
+		SequentialHotkey: "Alt+V", PlainPasteHotkey: "Alt+Shift+V",
+		QuickPasteModifier: "disabled", PrivacyKinds: []string{"phone"},
+		CloudSyncEnabled: true, CloudSyncURL: "https://dav.example/", CloudSyncUser: "user",
+		CloudSyncBasePath: "my-sync", CloudSyncIntervalSec: 300, CloudSyncSnapshotInterval: 60,
+		CloudSyncContent: ContentPrefs{Text: true, Image: false, FilePath: true, Emoji: false},
+		MqttEnabled:      true, MqttServer: "broker.example", MqttPort: 8883,
+		MqttUser: "mu", MqttTopic: "tiez/tiez_x", MqttNotification: false,
+		E2EFingerprint: "ABCD-1234",
+	}
+	st.Save(s)
+	back := LoadSettings(s)
+	if !back.CloudSyncEnabled || back.CloudSyncURL != "https://dav.example/" || back.CloudSyncUser != "user" ||
+		back.CloudSyncBasePath != "my-sync" || back.CloudSyncIntervalSec != 300 || back.CloudSyncSnapshotInterval != 60 {
+		t.Fatalf("webdav round trip: %+v", back)
+	}
+	if back.CloudSyncContent != (ContentPrefs{Text: true, FilePath: true}) {
+		t.Fatalf("prefs round trip: %+v", back.CloudSyncContent)
+	}
+	if !back.MqttEnabled || back.MqttServer != "broker.example" || back.MqttPort != 8883 ||
+		back.MqttUser != "mu" || back.MqttTopic != "tiez/tiez_x" || back.MqttNotification ||
+		back.E2EFingerprint != "ABCD-1234" {
+		t.Fatalf("mqtt round trip: %+v", back)
+	}
+	// Clamping: an out-of-range row reads back clamped.
+	_ = s.SettingSet(keyCloudSyncIntervalSec, "99999")
+	_ = s.SettingSet(keyMqttPort, "0")
+	back2 := LoadSettings(s)
+	if back2.CloudSyncIntervalSec != 3600 || back2.MqttPort != 1 {
+		t.Fatalf("clamped = %d/%d", back2.CloudSyncIntervalSec, back2.MqttPort)
+	}
+}
+
+func TestContentPrefsWidens(t *testing.T) {
+	before := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	wider := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	if wider.Widens(before) {
+		t.Fatal("identical prefs should not widen")
+	}
+	narrower := ContentPrefs{Text: true, Image: false, FilePath: true, Emoji: true}
+	if narrower.Widens(before) {
+		t.Fatal("narrowing should not widen")
+	}
+	grown := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: false}
+	grown2 := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	if !grown2.Widens(grown) {
+		t.Fatal("emoji off→on should widen")
 	}
 }

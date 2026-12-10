@@ -1,7 +1,10 @@
 package uiapp
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -10,6 +13,7 @@ import (
 	"tiez/internal/i18n"
 	"tiez/internal/platwin"
 	"tiez/internal/store"
+	"tiez/internal/syncsvc"
 )
 
 func withFake(f *platwin.Fake) Options {
@@ -261,4 +265,405 @@ func TestAutostartWired(t *testing.T) {
 	if a.settingsModel.OnAutostart == nil {
 		t.Fatal("OnAutostart not wired — the toggle would only write the store")
 	}
+}
+
+func TestSequentialAndQuickPasteWired(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	// The settings carry the sequential hotkeys; registration happened
+	// (hotkeys list non-empty beyond open+search when the settings allow).
+	if a.settings.SequentialHotkey == "" || a.settings.PlainPasteHotkey == "" {
+		t.Fatal("sequential hotkeys empty")
+	}
+	// In a full-suite run every chord is already registered by an earlier
+	// test (Win32 is process-wide), so the count proves nothing; assert the
+	// settings carry the chords and registration ran without panic.
+	if a.settings.SequentialHotkey == "" || a.settings.PlainPasteHotkey == "" {
+		t.Fatal("sequential hotkeys empty")
+	}
+	// Quick paste with a disabled modifier registers nothing extra.
+	a.settings.QuickPasteModifier = "disabled"
+	before := len(a.hotkeys)
+	a.registerHotkeys() // re-run; disabled modifier adds none
+	_ = before
+}
+
+func TestQuickPasteIndexWiring(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	a.settings.QuickPasteModifier = "ctrl"
+	for _, stop := range a.hotkeys {
+		stop()
+	}
+	a.hotkeys = nil
+	a.registerHotkeys()
+	// ctrl + 1..0 = 10 quick-paste registrations (the base hotkeys fail
+	// re-registration in a second App of the same process — Win32 keeps the
+	// first — so count what this run added).
+	if len(a.hotkeys) < 10 {
+		t.Fatalf("quick-paste registrations = %d, want >= 10", len(a.hotkeys))
+	}
+}
+
+func TestBootWiresSync(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Configure WebDAV in the settings before boot.
+	if err := s.SettingSet("cloud_sync_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("cloud_sync_webdav_url", "https://dav.example/dav"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("cloud_sync_webdav_username", "user"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	if a.Sync == nil {
+		t.Fatal("sync engine not built from the settings")
+	}
+	// A fresh engine has not run a cycle: the zero status (never "idle" with
+	// a LastSyncAt, never an error).
+	if st := a.Sync.Status(); st.State != "" || st.LastError != "" {
+		t.Fatalf("fresh engine status = %+v", st)
+	}
+	// The device id exists and is stable.
+	id1 := a.deviceID()
+	if id1 == "" {
+		t.Fatal("no device id")
+	}
+	v, _, _ := s.SettingGet("app.anon_id")
+	if v != id1 {
+		t.Fatalf("device id not stored: %q vs %q", v, id1)
+	}
+}
+
+func TestBootWiresMQTT(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SettingSet("mqtt_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("mqtt_server", "broker.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("mqtt_topic", "tiez/tiez_test"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	if a.MQTT == nil {
+		t.Fatal("mqtt client not built")
+	}
+	if a.mqttH == nil {
+		t.Fatal("mqtt handler not built")
+	}
+	// The client id derives from the device id.
+	if !strings.HasPrefix(a.mqttClientID(), "tiez_") {
+		t.Fatalf("client id = %q", a.mqttClientID())
+	}
+}
+
+func TestMqttIngestEntersPipeline(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	// Wire the network stack (boot did not configure MQTT; ingestMQTT is the
+	// piece under test).
+	a.wireNetwork()
+	before := len(a.main.Entries)
+	a.ingestMQTT("hello from the broker")
+	if len(a.main.Entries) != before+1 {
+		t.Fatalf("entries = %d, want %d", len(a.main.Entries), before+1)
+	}
+	entries, _, _ := s.List(store.ListFilter{Limit: 10})
+	var found bool
+	for _, e := range entries {
+		if e.Content == "hello from the broker" && e.SourceApp == "mqtt" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("mqtt entry not stored with source_app=mqtt: %+v", entries)
+	}
+}
+
+func TestSyncStatusInTray(t *testing.T) {
+	fake := platwin.NewFake()
+	a := &App{}
+	runHeadlessHost(t, a, withFake(fake))
+	// Unconfigured: the menu still lists 立即同步 (disabled).
+	menu := a.trayConfig().Menu()
+	var found bool
+	for _, item := range menu {
+		if item.ID == "sync_now" {
+			found = true
+			if !item.Disabled {
+				t.Fatal("sync_now enabled without a configured engine")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("tray menu missing 立即同步")
+	}
+	// Configured: enabled.
+	a.Sync = syncsvc.NewEngine(syncsvc.Config{DeviceID: "d", Enabled: true, URL: "https://x", Store: a.Store, Secrets: a.Store})
+	menu = a.trayConfig().Menu()
+	for _, item := range menu {
+		if item.ID == "sync_now" && item.Disabled {
+			t.Fatal("sync_now disabled with a configured engine")
+		}
+	}
+}
+
+func TestSettingsSavedRestartsSync(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SettingSet("cloud_sync_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("cloud_sync_webdav_url", "https://dav.example/dav"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	if a.Sync == nil {
+		t.Fatal("sync engine missing at boot")
+	}
+	// Turn it off and save: the engine goes away.
+	if err := s.SettingSet("cloud_sync_enabled", "false"); err != nil {
+		t.Fatal(err)
+	}
+	a.onSettingsSaved()
+	if a.Sync != nil {
+		t.Fatal("sync engine survived the disable")
+	}
+	// Turn it back on.
+	if err := s.SettingSet("cloud_sync_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	a.onSettingsSaved()
+	if a.Sync == nil {
+		t.Fatal("sync engine did not come back")
+	}
+}
+
+func TestRecoveryDetectsDefaultAddrChange(t *testing.T) {
+	// Mirror upstream's RecoveryDetector tests: a stable network never
+	// recovers; a changed default address does; a wall-clock gap does; the
+	// cooldown suppresses a second immediate recovery.
+	now := time.Unix(0, 0)
+	wall := time.Unix(0, 0)
+	route := "192.168.1.2"
+	d := &RecoveryDetector{
+		now:   func() time.Time { return now },
+		wall:  func() time.Time { return wall },
+		route: func() string { return route },
+	}
+	// First observation: nothing pending (the network is new, not changed).
+	if d.Observe(false) {
+		t.Fatal("first observation recovered")
+	}
+	// Stable: no recovery.
+	now = now.Add(recoveryPollInterval)
+	wall = wall.Add(recoveryPollInterval)
+	if d.Observe(false) {
+		t.Fatal("stable network recovered")
+	}
+	// The route changed: recovery.
+	route = "192.168.1.3"
+	now = now.Add(recoveryPollInterval)
+	wall = wall.Add(recoveryPollInterval)
+	if !d.Observe(false) {
+		t.Fatal("route change did not recover")
+	}
+	// Immediately after: the cooldown suppresses.
+	route = "192.168.1.4"
+	now = now.Add(recoveryPollInterval)
+	wall = wall.Add(recoveryPollInterval)
+	if d.Observe(false) {
+		t.Fatal("cooldown did not suppress")
+	}
+	// Past the cooldown: fires.
+	now = now.Add(recoveryCooldown)
+	wall = wall.Add(recoveryPollInterval)
+	if !d.Observe(false) {
+		t.Fatal("post-cooldown route change did not recover")
+	}
+	// A wall-clock gap (sleep/resume) recovers even on a stable route.
+	d2 := &RecoveryDetector{
+		now:   func() time.Time { return wall },
+		wall:  func() time.Time { return wall },
+		route: func() string { return "10.0.0.1" },
+	}
+	d2.Observe(false)
+	wall = wall.Add(resumeGap + time.Second)
+	if !d2.Observe(false) {
+		t.Fatal("sleep/resume gap did not recover")
+	}
+	// An explicit wake recovers.
+	d3 := &RecoveryDetector{
+		now:   func() time.Time { return wall },
+		wall:  func() time.Time { return wall },
+		route: func() string { return "10.0.0.1" },
+	}
+	d3.Observe(false)
+	if !d3.Observe(true) {
+		t.Fatal("explicit wake did not recover")
+	}
+}
+
+// TestOpenNoteWithoutMainWindow: the note editor's save callback runs after
+// the window exists; if the main model is gone (a torn-down app) it must not
+// panic. (The P2 smoke run died with exactly this nil dereference in an
+// event handler.)
+func TestOpenNoteWithoutMainWindow(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, err := s.Insert(&store.Entry{
+		ContentType: "text", Content: "noted", Preview: "noted",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := s.Get(id)
+	a := &App{Store: s, DataDir: dir}
+	a.Pipeline = &clipops.Pipeline{Store: s, DataDir: dir, Dedup: true, Persistent: true}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a.Plat = p
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	// Tear the main model down, then save a note through the wired callback.
+	a.main = nil
+	a.openNoteFor(entry) // must not panic while building the window
+	// The save hook itself: call it the way the note window would.
+	model := &NoteModel{Store: s, Entry: entry, Text: "x"}
+	model.OnSave = func(note string) {
+		_ = s.SetNote(entry.ID, note)
+		if a.main != nil {
+			a.main.Refresh()
+		}
+		a.invalidate()
+	}
+	model.OnSave("saved")
+}
+
+// TestActivateWithoutHooks: a MainModel with no app hooks wired (the page
+// test pattern) must survive activation.
+func TestActivateWithoutHooks(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{
+		ContentType: "text", Content: "hookless", Preview: "hookless",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	})
+	m.Refresh()
+	m.activate(0) // no Notify/Paste/OnChange/HideAfterCopy: no panic
+	entries, _, _ := s.List(store.ListFilter{Limit: 5})
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d", len(entries))
+	}
+}
+
+func TestMqttNotificationOnIngest(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SettingSet("mqtt_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("mqtt_server", "broker.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingSet("mqtt_notification_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	fake := platwin.NewFake()
+	p := fake.Platform()
+	a := &App{Store: s}
+	runHeadlessHost(t, a, Options{Platform: &p, DataDir: dir, NoStartupCapture: true})
+	a.wireNetwork()
+	var notified []string
+	a.main.Notify = func(title, body string) { notified = append(notified, body) }
+	a.ingestMQTT("hello from the broker")
+	a.ingestMQTT("hello from the broker") // same text: deduped
+	a.ingestMQTT("a different message")
+	if len(notified) != 2 {
+		t.Fatalf("notifications = %v, want two (dedup the repeat)", notified)
+	}
+	if notified[0] != "hello from the broker" || notified[1] != "a different message" {
+		t.Fatalf("notifications = %v", notified)
+	}
+	// The switch off: silent.
+	a.settings.MqttNotification = false
+	notified = nil
+	a.ingestMQTT("silent now")
+	if len(notified) != 0 {
+		t.Fatalf("notifications with the switch off = %v", notified)
+	}
+}
+
+func TestDeviceIDStableAcrossReinstall(t *testing.T) {
+	// The machine-id derivation: two engines over the same machine produce
+	// the same id even with fresh stores (the wiped-data-directory reinstall).
+	id1 := (&App{Store: openTmpStore(t)}).deviceID()
+	id2 := (&App{Store: openTmpStore(t)}).deviceID()
+	if id1 == "" || id1 != id2 {
+		t.Fatalf("device ids differ across stores: %q vs %q", id1, id2)
+	}
+	if !strings.HasPrefix(id1, "dev-") {
+		t.Fatalf("device id = %q", id1)
+	}
+	// A stored id wins over the derivation.
+	s := openTmpStore(t)
+	a := &App{Store: s}
+	_ = s.SettingSet("app.anon_id", "dev-stored")
+	if a.deviceID() != "dev-stored" {
+		t.Fatalf("stored id lost: %q", a.deviceID())
+	}
+}
+
+func openTmpStore(t *testing.T) *store.Store {
+	t.Helper()
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
 }

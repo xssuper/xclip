@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/vivaui/viva/app"
@@ -13,8 +14,10 @@ import (
 	"tiez/internal/clipops"
 	"tiez/internal/clipwatch"
 	"tiez/internal/i18n"
+	"tiez/internal/mqttsvc"
 	"tiez/internal/platwin"
 	"tiez/internal/store"
+	"tiez/internal/syncsvc"
 )
 
 // App wires the whole application: the store, the capture pipeline, the
@@ -46,7 +49,50 @@ type App struct {
 	// quitAfterBoot ends the native message loop right after boot (tests:
 	// the wiring is asserted from the App, the loop has nothing to serve).
 	quitAfterBoot bool
+	// OpenEntryWith overrides how entries open (tests inject a recorder).
+	OpenEntryWith func(e store.Entry) error
+	// watches follows entry files for external-editor sync-back.
+	watches map[int64]*app.DirectoryWatch
+	// Sync/MQTT: the P3 network stack (nil when unconfigured).
+	Sync  *syncsvc.Engine
+	MQTT  *mqttsvc.Client
+	mqttH *mqttsvc.Handler
+	// recovery watches the network for wake/change events.
+	recovery *RecoveryDetector
+	// lastNotified is the MQTT notification's same-text dedup (TieZ's
+	// LAST_NOTIFIED).
+	lastNotified string
+	// recoveryStarted guards the recovery loop's single start (wireNetwork
+	// runs on every settings save).
+	recoveryStarted bool
+	// seqQueue/seqPaster drive sequential paste.
+	seqQueue  *clipops.SeqQueue
+	seqPaster *clipops.SeqPaster
+	// paused is the tray's 暂停记录 state (TieZ's USER_RECORDING_PAUSED).
+	paused bool
 }
+
+// togglePause flips recording pause (the tray's check item).
+func (a *App) togglePause() {
+	a.paused = !a.paused
+	if a.Watcher != nil {
+		a.Watcher.SetPaused(a.paused)
+	}
+}
+
+// clearFromTray empties the history from the tray (pinned/tagged survive).
+func (a *App) clearFromTray() {
+	if a.main == nil {
+		return
+	}
+	removed := a.main.ClearHistory()
+	if removed > 0 {
+		a.notify(i18n.T("clear_history"), itoaUI(removed))
+		a.invalidate()
+	}
+}
+
+func itoaUI(n int) string { return strconv.Itoa(n) }
 
 // Options configures Run.
 type Options struct {
@@ -55,6 +101,9 @@ type Options struct {
 	Platform *platwin.Platform
 	// NoTray skips the status item (headless tests without a tray host).
 	NoTray bool
+	// NoStartupCapture skips capturing the clipboard at boot (tests: the
+	// process clipboard carries the previous test's content).
+	NoStartupCapture bool
 }
 
 // Run boots the application and blocks until its last window closes.
@@ -110,6 +159,7 @@ func (a *App) boot(opts Options) error {
 	i18n.Set(i18n.Locale(a.settings.Language))
 	a.settingsModel = NewSettingsModel(a.Store, a.settings)
 	a.settingsModel.OnSave = a.onSettingsSaved
+	a.settingsModel.SyncStatus = a.syncStatusView
 	a.settingsModel.OnAutostart = func(enabled bool) {
 		_ = app.SetAutostart(app.Autostart{ID: "name.tiez", Name: "TieZ"}, enabled)
 	}
@@ -124,11 +174,27 @@ func (a *App) boot(opts Options) error {
 	a.main = &MainModel{Store: a.Store}
 	a.main.Notify = func(title, body string) { a.notify(title, body) }
 	a.main.Paste = func(e store.Entry) error {
-		return clipops.Paste(a.Plat, a.Store, e, false, a.settings != nil && a.settings.AutoPaste)
+		// Write-back only: CopyEntry owns the bump (one use per copy).
+		if err := clipops.WriteClipboardForTest(e, false); err != nil {
+			return err
+		}
+		if a.settings != nil && a.settings.AutoPaste && a.Plat.Paste != nil {
+			return a.Plat.Paste.Paste(true)
+		}
+		return nil
 	}
 	a.main.OpenSettings = a.openSettings
 	a.main.OpenNote = func(e store.Entry) { a.openNoteFor(e) }
+	a.main.TagMenu = a.tagSubmenu
 	a.main.HideAfterCopy = a.hideMain
+	a.main.Settings = a.settings
+	a.main.OpenEntry = func(e store.Entry) { _ = a.OpenEntry(e) }
+	a.main.RevealEntry = func(e store.Entry) { _ = a.RevealEntry(e) }
+	a.wireDetail()
+	a.main.CopyToClipboard = func(text string) error {
+		a.Watcher.MarkOwnWrite()
+		return app.SetClipboardText(text)
+	}
 	a.main.SessionEntries = func() []*store.Entry {
 		if a.Pipeline == nil {
 			return nil
@@ -148,6 +214,8 @@ func (a *App) boot(opts Options) error {
 	a.Watcher = clipwatch.New(a.Pipeline, a.Plat, a.onCaptured)
 	a.Watcher.SetClipboard(a.readClipboard)
 	a.Watcher.SetSequence(a.clipboardSequence)
+	// The network stack: WebDAV sync + MQTT notice/ingest + recovery.
+	a.wireNetwork()
 
 	// The main window: close hides it (the tray keeps the app alive).
 	a.invalid = &app.Invalidator{}
@@ -206,6 +274,9 @@ func (a *App) boot(opts Options) error {
 	a.registerHotkeys()
 
 	// Clipboard watching starts last: everything it captures has a UI to land in.
+	if opts.NoStartupCapture {
+		a.Watcher.SkipInitial()
+	}
 	if err := a.Watcher.Start(); err != nil {
 		return fmt.Errorf("tiez: clipboard watch: %w", err)
 	}
@@ -278,20 +349,26 @@ func (a *App) readClipboard() clipwatch.ClipState {
 	return clipwatch.ClipState{}
 }
 
-// clipboardSequence is the platform's change counter; 0 when it has none.
-func (a *App) clipboardSequence() int64 { return 0 }
+// clipboardSequence is the platform's change counter (GetClipboardSequenceNumber
+// on Windows); 0 when the platform has none, which disables sequence dedup.
+func (a *App) clipboardSequence() int64 { return platwin.ClipboardSequence() }
 
 // trayConfig builds the status item: the tray.rs Labels, the open/pause/
 // settings/check-update/help/quit menu.
 func (a *App) trayConfig() app.StatusItemConfig {
 	return app.StatusItemConfig{
-		Tooltip: i18n.T("tray_tooltip"),
+		Tooltip: a.trayTooltip(),
 		Icon:    trayIcon(),
 		OnClick: func(app.StatusClick) { a.toggleMain() },
 		Menu: func() []app.MenuItem {
 			return []app.MenuItem{
 				{Title: i18n.T("tray_open"), ID: "open", OnSelect: func() { a.toggleMain() }},
+				{Title: i18n.T("emoji_panel"), ID: "emoji", OnSelect: func() { a.openEmojiPanel() }},
+				{Title: i18n.T("tag_manager"), ID: "tags", OnSelect: func() { a.openTagManager() }},
 				{Title: i18n.T("tray_settings"), ID: "settings", OnSelect: func() { a.openSettings() }},
+				{Title: i18n.T("sync_now"), ID: "sync_now", Disabled: a.Sync == nil, OnSelect: func() { a.syncNow() }},
+				{Title: i18n.T("tray_pause"), ID: "pause", Checked: a.paused, OnSelect: func() { a.togglePause() }},
+				{Title: i18n.T("clear_history"), ID: "clear", OnSelect: func() { a.clearFromTray() }},
 				{Separator: true},
 				{Title: i18n.T("tray_check_update"), ID: "update", Disabled: true},
 				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://tiez.name666.top/") }},
@@ -325,6 +402,106 @@ func (a *App) toggleMain() {
 	}
 }
 
+// wireDetail connects the detail pane's actions to the app.
+func (a *App) wireDetail() {
+	d := &a.main.Detail
+	d.Store = a.Store
+	d.Copy = func(e store.Entry) {
+		_ = a.main.CopyEntry(e)
+		if a.main.Notify != nil {
+			a.main.Notify(i18n.T("app_name"), i18n.T("copied_to_clipboard"))
+		}
+		a.main.Refresh()
+		a.invalidate()
+	}
+	d.TogglePin = func(e store.Entry) {
+		a.main.TogglePin(e)
+		a.invalidate()
+	}
+	d.Delete = func(e store.Entry) {
+		a.main.DeleteEntry(e)
+		a.invalidate()
+	}
+	d.Open = func(e store.Entry) { _ = a.OpenEntry(e) }
+	d.Reveal = func(e store.Entry) { _ = a.RevealEntry(e) }
+	d.SaveNote = func(e store.Entry, note string) {
+		_ = a.Store.SetNote(e.ID, note)
+		a.main.Refresh()
+		a.invalidate()
+	}
+	d.SetTags = func(e store.Entry, tags []string) {
+		_ = a.Store.SetTags(e.ID, tags)
+		a.main.Refresh()
+		a.invalidate()
+	}
+}
+
+// tagSubmenu declares one entry's tag submenu: every saved tag as a checked
+// toggle, then "manage tags".
+func (a *App) tagSubmenu(menu *ui.MenuItems, e store.Entry) {
+	info, err := a.Store.TagInfo()
+	if err == nil {
+		has := map[string]bool{}
+		for _, t := range e.Tags {
+			has[t] = true
+		}
+		for _, ti := range info {
+			tag := ti.Name
+			on := has[tag]
+			item := menu.Item(tag).Checked(on)
+			if item.Clicked() {
+				tags := append([]string{}, e.Tags...)
+				if on {
+					var kept []string
+					for _, t := range tags {
+						if t != tag {
+							kept = append(kept, t)
+						}
+					}
+					tags = kept
+				} else {
+					tags = append(tags, tag)
+				}
+				_ = a.Store.SetTags(e.ID, tags)
+				a.main.Refresh()
+				a.invalidate()
+			}
+		}
+	}
+	menu.Separator()
+	if menu.Item(i18n.T("tag_manager")).Clicked() {
+		a.openTagManager()
+	}
+}
+
+// openEmojiPanel opens the emoji window.
+func (a *App) openEmojiPanel() {
+	model := NewEmojiPanelModel(a.Store, a.DataDir)
+	model.Paste = func(content string) error {
+		return app.SetClipboardText(content)
+	}
+	model.OnChange = func() { a.invalidate() }
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Width: 560, Height: 480},
+		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+	if err != nil {
+		log.Printf("tiez: emoji panel: %v", err)
+	}
+}
+
+// openTagManager opens the tag manager window.
+func (a *App) openTagManager() {
+	model := NewTagManagerModel(a.Store)
+	model.OnChange = func() {
+		a.main.Refresh()
+		a.invalidate()
+	}
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Width: 560, Height: 480},
+		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+	if err != nil {
+		log.Printf("tiez: tag manager: %v", err)
+	}
+}
+
 // hideMain hides the main window (both window paths).
 func (a *App) hideMain() {
 	if a.testWindow != nil {
@@ -341,7 +518,9 @@ func (a *App) openSettings() {
 	if a.settingsModel == nil {
 		return
 	}
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 560},
+	a.settingsModel.DataDir = a.DataDir
+	a.settingsModel.OpenDataFolder = func() { _ = app.OpenPath(a.DataDir) }
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 720},
 		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
 	if err != nil {
 		log.Printf("tiez: settings window: %v", err)
@@ -354,7 +533,9 @@ func (a *App) openNoteFor(e store.Entry) {
 	model := &NoteModel{Store: a.Store, Entry: e, Text: e.Note}
 	model.OnSave = func(note string) {
 		_ = a.Store.SetNote(e.ID, note)
-		a.main.Refresh()
+		if a.main != nil {
+			a.main.Refresh()
+		}
 		a.invalidate()
 	}
 	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
@@ -375,6 +556,9 @@ func (a *App) onSettingsSaved() {
 	a.hotkeys = nil
 	a.registerHotkeys()
 	a.applyPipelineSettings()
+	a.settings = LoadSettings(a.Store)
+	a.main.Settings = a.settings
+	a.wireNetwork()
 	a.main.Refresh()
 	a.invalidate()
 }
@@ -388,6 +572,11 @@ func (a *App) applyPipelineSettings() {
 	}
 	a.Pipeline.Dedup = a.settings.Dedup
 	a.Pipeline.Persistent = a.settings.Persistence
+	a.Pipeline.Privacy = clipops.SensitiveInfo{
+		Enabled:     a.settings.PrivacyProtection,
+		Kinds:       a.settings.PrivacyKinds,
+		CustomRules: a.settings.PrivacyCustomRules,
+	}
 }
 
 func (a *App) quit() {
@@ -419,6 +608,87 @@ func (a *App) registerHotkeys() {
 	}
 	bind(a.settings.OpenHotkey, "open", a.toggleMain)
 	bind(a.settings.SearchHotkey, "search", func() { a.toggleMain(); a.main.Search = ""; a.main.Refresh(); a.invalidate() })
+	// Sequential paste: queue the visible list's ids, paste them in order.
+	bind(a.settings.SequentialHotkey, "sequential", a.sequentialPaste)
+	bind(a.settings.PlainPasteHotkey, "plain", func() { a.sequentialPastePlain() })
+	// Quick paste: modifier + digit 1-0 pastes list row N-1 directly.
+	for i := range clipops.QuickPasteKeys {
+		idx := i
+		key := clipops.QuickPasteKeys[i]
+		gs, err := parseHotkey(quickPasteModifierPrefix(a.settings.QuickPasteModifier) + "+" + key)
+		if err != nil {
+			continue
+		}
+		stop, err := app.RegisterGlobalShortcut(gs, func() { a.quickPaste(idx) })
+		if err != nil {
+			continue
+		}
+		a.hotkeys = append(a.hotkeys, stop)
+	}
+}
+
+// quickPasteModifierPrefix maps the setting to the shortcut's modifier word.
+func quickPasteModifierPrefix(modifier string) string {
+	switch modifier {
+	case "ctrl", "control":
+		return "Ctrl"
+	case "alt", "option":
+		return "Alt"
+	case "shift":
+		return "Shift"
+	case "win", "command", "meta", "super":
+		return "Super"
+	default:
+		return ""
+	}
+}
+
+// quickPaste pastes the entry at list index idx (quick-paste shortcut).
+func (a *App) quickPaste(idx int) {
+	if idx >= len(a.main.Entries) {
+		return
+	}
+	e := a.main.Entries[idx]
+	_ = clipops.Paste(a.Plat, a.Store, e, false, !a.SettingsClickCopyOnly())
+	a.main.AfterPaste(e)
+	a.hideMain()
+}
+
+// SettingsClickCopyOnly reports the click-copy-only policy.
+func (a *App) SettingsClickCopyOnly() bool {
+	return a.settings != nil && a.settings.ClickCopyOnly
+}
+
+// sequentialPaste queues the visible entries and pastes them in order
+// (TieZ's sequential mode: one Alt+V press pastes the next item).
+func (a *App) sequentialPaste() {
+	if a.seqQueue == nil {
+		a.seqQueue = &clipops.SeqQueue{}
+	}
+	if a.seqQueue.Len() == 0 {
+		// First press: queue everything currently shown, newest first.
+		for _, e := range a.main.Entries {
+			a.seqQueue.IDs = append(a.seqQueue.IDs, e.ID)
+		}
+	}
+	a.pasteNextSequential(false)
+}
+
+func (a *App) sequentialPastePlain() {
+	a.pasteNextSequential(true)
+}
+
+func (a *App) pasteNextSequential(plain bool) {
+	if a.seqPaster == nil {
+		a.seqPaster = &clipops.SeqPaster{Store: a.Store, Plat: a.Plat, Plain: plain, MarkOwn: a.Watcher.MarkOwnWrite}
+	}
+	a.seqPaster.Plain = plain
+	if !a.seqPaster.PasteNext(a.seqQueue) {
+		return
+	}
+	a.main.Refresh()
+	a.invalidate()
+	a.hideMain()
 }
 
 // parseHotkey turns "Alt+C" / "Ctrl+Shift+V" into a GlobalShortcut.

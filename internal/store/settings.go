@@ -36,3 +36,9 @@ func (s *Store) SettingsAll() (map[string]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// SetSettingForTest writes a settings row directly (tests seed settings
+// before boot).
+func (s *Store) SetSettingForTest(key, value string) error {
+	return s.SettingSet(key, value)
+}

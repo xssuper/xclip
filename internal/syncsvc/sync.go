@@ -1,0 +1,1526 @@
+package syncsvc
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"tiez/internal/e2e"
+	"tiez/internal/store"
+	"tiez/internal/webdav"
+)
+
+// SettingsKey is the subset of uiapp.Settings the engine reads (the engine
+// does not import the UI).
+type SettingsKey interface {
+	SettingGet(key string) (string, bool, error)
+	SettingSet(key, value string) error
+}
+
+// Config is everything one Engine needs (TieZ's CloudSyncConfig).
+type Config struct {
+	DeviceID string
+	Enabled  bool
+	URL      string
+	User     string
+	Password string
+	BasePath string
+	E2E      *e2e.Keys
+	Store    *store.Store
+	DataDir  string      // image blobs hydrate into <DataDir>/attachments
+	Secrets  SettingsKey // settings table (cloud_sync_* state keys)
+	Notifier func()      // announce after a successful head upload (MQTT)
+	NowFunc  func() int64
+}
+
+// Engine runs the sync cycles against one WebDAV target.
+type Engine struct {
+	cfg    Config
+	client *webdav.Client
+	mu     sync.Mutex
+	wake   chan struct{}
+	stop   chan struct{}
+	status Status
+	// running is the single-flight gate: one cycle at a time; a request
+	// that arrives during a cycle sets pending, and the cycle runs it once
+	// more before returning (the wake channel merges the queue side).
+	running   bool
+	pending   bool
+	blobCache map[string]int64 // relative blob path → uploaded-at ms
+}
+
+// NewEngine builds the engine; a disabled or unconfigured engine still
+// constructs (SyncOnce reports disabled).
+func NewEngine(cfg Config) *Engine {
+	if cfg.NowFunc == nil {
+		cfg.NowFunc = func() int64 { return time.Now().UnixMilli() }
+	}
+	e := &Engine{
+		cfg:       cfg,
+		wake:      make(chan struct{}, 1),
+		stop:      make(chan struct{}, 1),
+		blobCache: map[string]int64{},
+	}
+	if cfg.URL != "" {
+		e.client = webdav.NewClient(cfg.URL, cfg.User, cfg.Password, cfg.BasePath)
+	}
+	return e
+}
+
+// Status reports the last cycle's outcome.
+func (e *Engine) Status() Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.status
+}
+
+func (e *Engine) setStatus(s Status) {
+	e.mu.Lock()
+	e.status = s
+	e.mu.Unlock()
+}
+
+// RequestSync wakes the loop for one immediate cycle (the notification
+// path): a cycle already running merges this request into one more cycle
+// after it, instead of racing it.
+func (e *Engine) RequestSync() {
+	select {
+	case e.wake <- struct{}{}:
+	default: // one pending wake is enough
+	}
+}
+
+// Start runs the cycle loop until Stop or the process ends.
+func (e *Engine) Start(intervalSecs int) {
+	if intervalSecs <= 0 {
+		intervalSecs = 120
+	}
+	go func() {
+		ticker := time.NewTicker(time.Duration(intervalSecs) * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-e.stop:
+				return
+			case <-e.wake:
+				e.SyncOnce(false)
+			case <-ticker.C:
+				e.SyncOnce(false)
+			}
+		}
+	}()
+}
+
+// Stop ends the loop.
+func (e *Engine) Stop() {
+	select {
+	case e.stop <- struct{}{}:
+	default:
+	}
+}
+
+// SyncOnce is one cycle (TieZ's sync_once_webdav), in order:
+// ensure collections → resolve head → align local seq → pull snapshots →
+// pull settings → pull ops → push deltas (+tombstones) as ops batches →
+// maybe push snapshot + settings → upload head → notify.
+func (e *Engine) SyncOnce(force bool) (Status, error) {
+	if e.cfg.Store == nil || !e.cfg.Enabled || e.client == nil {
+		e.setStatus(Disabled())
+		return Disabled(), nil
+	}
+	// Single flight: a cycle already running takes this call's place as the
+	// pending one and returns the running cycle's status when it is done
+	// (the loop's next wake runs the pending cycle).
+	e.mu.Lock()
+	if e.running {
+		e.pending = true
+		e.mu.Unlock()
+		return e.Status(), nil
+	}
+	e.running = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.running = false
+		again := e.pending
+		e.pending = false
+		e.mu.Unlock()
+		if again {
+			e.RequestSync()
+		}
+	}()
+	e.setStatus(Status{State: "syncing", Running: true})
+	now := e.cfg.NowFunc()
+	st, err := e.syncOnce(force, now)
+	if err != nil {
+		bad := Status{State: "error", Running: true, LastError: fmt.Sprintf("webdav: %v", err)}
+		e.setStatus(bad)
+		return bad, err
+	}
+	st.LastSyncAt = now
+	e.setStatus(st)
+	_ = e.setSetting("cloud_sync_cursor", fmt.Sprintf("%d", now))
+	return st, nil
+}
+
+func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
+	st := Status{State: "idle", Running: true}
+	s := e.cfg.Store
+	paths := struct{ head, devices, settings, ops, blobs string }{
+		head: webdav.HeadPath, devices: webdav.DevicesPath, settings: webdav.SettingsPath,
+		ops: webdav.OpsPath, blobs: webdav.BlobsPath,
+	}
+	// 0. Collections.
+	if err := e.client.EnsureCollections(paths.devices, paths.settings, paths.ops, paths.blobs); err != nil {
+		return st, err
+	}
+	// 1. Head. A missing or corrupt head rebuilds from the server's files.
+	head, err := e.resolveHead(paths, now)
+	if err != nil {
+		return st, err
+	}
+	// 2. Local seq alignment: a reinstall on the same device id restarts at
+	//    0 while the head remembers more; peers past those numbers would skip
+	//    new ops, so move up.
+	localSeq := e.getInt("cloud_sync_webdav_local_seq")
+	recovered := opSeqAfterHead(localSeq, head, e.cfg.DeviceID)
+	if recovered != localSeq {
+		_ = e.setSetting("cloud_sync_webdav_local_seq", fmt.Sprintf("%d", recovered))
+		localSeq = recovered
+	}
+	// 3. Pull: snapshots, settings, ops.
+	prefs := e.contentPrefs()
+	received, err := e.pullSnapshots(head, prefs, now, &st)
+	if err != nil {
+		return st, err
+	}
+	settingsReceived, err := e.pullSettings(head, &st)
+	if err != nil {
+		return st, err
+	}
+	received += settingsReceived
+	opsReceived, err := e.pullOps(head, prefs, &st)
+	if err != nil {
+		return st, err
+	}
+	received += opsReceived
+	st.Received = received
+	// 4. Push: local entries + tombstones as ops batches.
+	cursor := e.getInt("cloud_sync_cursor")
+	candidates, err := e.fetchSyncable(cursor)
+	if err != nil {
+		return st, err
+	}
+	items := EntriesToItems(candidates, prefs)
+	tombstones, err := s.TombstonesSince(cursor)
+	if err != nil {
+		return st, err
+	}
+	for _, t := range tombstones {
+		items = append(items, Item{
+			ContentType: t.ContentType, ContentHash: t.ContentHash,
+			DeletedAt: t.DeletedAt, Timestamp: t.DeletedAt, Preview: "",
+		})
+	}
+	index, err := s.LocalSyncIndex()
+	if err != nil {
+		return st, err
+	}
+	deltas, _ := CollectLocalIncremental(items, index)
+	headDirty := false
+	uploaded := 0
+	if len(deltas) > 0 {
+		skipped, err := e.pushOpsBatches(deltas, localSeq, &head, &headDirty)
+		if err != nil {
+			return st, err
+		}
+		localSeq += int64(len(deltas)+OpBatchSize-1) / OpBatchSize
+		_ = e.setSetting("cloud_sync_webdav_local_seq", fmt.Sprintf("%d", localSeq))
+		pushed := WithoutSyncKeys(deltas, skipped)
+		// Record the pushed digests in the index (merge, not replace: the
+		// snapshot path replaces it wholesale later).
+		merged := map[string]string{}
+		for k, v := range index {
+			merged[k] = v
+		}
+		for _, item := range pushed {
+			if key := SyncKeyFor(item); key != "" {
+				merged[key] = SyncDigestFor(item)
+			}
+		}
+		if err := s.ReplaceLocalSyncIndex(merged); err != nil {
+			return st, err
+		}
+		uploaded += len(pushed)
+		if d := headDevice(head, e.cfg.DeviceID); d != nil {
+			if localSeq > d.LatestOpSeq {
+				d.LatestOpSeq = localSeq
+			}
+		}
+		headDirty = true
+		st.Skipped += len(skipped)
+	}
+	// 5. Snapshot (periodic, forced, or when the E2E key changed).
+	shouldSnap := force || e.e2eChanged() || ShouldPushSnapshot(e.getInt("cloud_sync_webdav_last_snapshot_push_at"), now, e.snapshotIntervalSecs(), len(deltas) > 0)
+	if shouldSnap {
+		localItems, err := e.fetchAll()
+		if err != nil {
+			return st, err
+		}
+		snapshotItems := EntriesToItems(localItems, prefs)
+		skipped, err := e.pushBlobs(&snapshotItems)
+		if err != nil {
+			return st, err
+		}
+		snap := DeviceSnapshot{
+			DeviceID: e.cfg.DeviceID, UpdatedAt: now,
+			LatestOpSeq: localSeq, Entries: snapshotItems,
+		}
+		body, err := json.Marshal(snap)
+		if err != nil {
+			return st, err
+		}
+		if err := e.putJSON(webdav.DevicePath(e.cfg.DeviceID), body, e2e.KindSnapshot); err != nil {
+			return st, err
+		}
+		uploaded += len(snapshotItems)
+		d := headDevice(head, e.cfg.DeviceID)
+		if d != nil {
+			if localSeq > d.LatestOpSeq {
+				d.LatestOpSeq = localSeq
+			}
+			if now > d.SnapshotUpdatedAt {
+				d.SnapshotUpdatedAt = now
+			}
+			if localSeq > d.SnapshotOpSeq {
+				d.SnapshotOpSeq = localSeq
+			}
+		}
+		// Settings travel with the snapshot (TieZ uploads them right after).
+		sentSettings, err := e.pushSettingsSnapshot(now)
+		if err != nil {
+			return st, err
+		}
+		uploaded += sentSettings
+		if d := headDevice(head, e.cfg.DeviceID); d != nil {
+			if now > d.SettingsUpdatedAt {
+				d.SettingsUpdatedAt = now
+			}
+		}
+		headDirty = true
+		_ = e.setSetting("cloud_sync_webdav_last_snapshot_push_at", fmt.Sprintf("%d", now))
+		_ = e.setSetting("cloud_sync_e2e_fingerprint", e.fingerprint())
+		// The snapshot carries everything: the index becomes exactly it.
+		final := WithoutSyncKeys(snapshotItems, skipped)
+		collapse := CollapseBySyncKey(final)
+		newIndex := map[string]string{}
+		for k, item := range collapse {
+			newIndex[k] = SyncDigestFor(item)
+		}
+		if err := s.ReplaceLocalSyncIndex(newIndex); err != nil {
+			return st, err
+		}
+		headDirty = true
+		st.Skipped += len(skipped)
+	}
+	// 6. Head upload + notify. The PUT merges with whatever a peer wrote
+	// meanwhile (fetch→merge→verify, up to 3 tries — TieZ's
+	// upload_webdav_sync_head): two devices writing the head in the same
+	// window must not lose each other's device sections.
+	if headDirty {
+		if err := e.uploadHead(paths.head, head, now); err != nil {
+			return st, err
+		}
+		if e.cfg.Notifier != nil {
+			e.cfg.Notifier()
+		}
+	}
+	st.Uploaded = uploaded
+	st.State = "idle"
+	return st, nil
+}
+
+// ---- head ----
+
+func (e *Engine) resolveHead(paths struct{ head, devices, settings, ops, blobs string }, now int64) (*webdav.SyncHead, error) {
+	data, found, err := e.client.GetFound(paths.head)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		if head, ok := webdav.ParseHead(data); ok {
+			if e.headRebuildDue(now) {
+				rebuilt := e.rebuildHead()
+				head.Merge(rebuilt)
+				return head, nil
+			}
+			return head, nil
+		}
+	}
+	// Missing or corrupt: rebuild from the server's device files.
+	rebuilt := e.rebuildHead()
+	_ = e.setSetting("cloud_sync_webdav_last_head_rebuild_at", fmt.Sprintf("%d", now))
+	return rebuilt, nil
+}
+
+func (e *Engine) headRebuildDue(now int64) bool {
+	last := e.getInt("cloud_sync_webdav_last_head_rebuild_at")
+	if last <= 0 {
+		return true
+	}
+	return now-last >= int64(HeadRebuildIntervalSecs)*1000
+}
+
+// rebuildHead scans devices/ and builds a head from the snapshots' own
+// metadata (TieZ's rebuild_webdav_sync_head).
+func (e *Engine) rebuildHead() *webdav.SyncHead {
+	head := &webdav.SyncHead{Devices: map[string]*webdav.DeviceHead{}}
+	names, err := e.client.ListDevices(webdav.DevicesPath)
+	if err != nil {
+		return head
+	}
+	for _, name := range names {
+		device := strings.TrimSuffix(name, ".json")
+		data, ok, err := e.client.GetFound(webdav.DevicePath(device))
+		if err != nil || !ok {
+			continue
+		}
+		var snap DeviceSnapshot
+		if json.Unmarshal(data, &snap) != nil {
+			continue
+		}
+		head.Devices[device] = &webdav.DeviceHead{
+			LatestOpSeq:       snap.LatestOpSeq,
+			SnapshotUpdatedAt: snap.UpdatedAt,
+			SnapshotOpSeq:     snap.LatestOpSeq,
+		}
+		// A device's settings snapshot counts as its settings head.
+		if _, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {
+			head.Devices[device].SettingsUpdatedAt = snap.UpdatedAt
+		}
+		// A device's settings snapshot counts as its settings head.
+		if _, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {
+			head.Devices[device].SettingsUpdatedAt = snap.UpdatedAt
+		}
+	}
+	return head
+}
+
+func (e *Engine) e2eChanged() bool {
+	return e.getSetting("cloud_sync_e2e_fingerprint") != e.fingerprint()
+}
+
+func (e *Engine) fingerprint() string {
+	if e.cfg.E2E == nil {
+		return ""
+	}
+	return e.cfg.E2E.Fingerprint()
+}
+
+// uploadHead writes head.json with a merge-before-PUT retry loop: the fresh
+// remote head folds into the local one (max of every field per device), the
+// result is re-uploaded, and the loop verifies the upload stuck (the remote
+// head covers the local one) up to 3 times.
+func (e *Engine) uploadHead(rel string, head *webdav.SyncHead, now int64) error {
+	for attempt := 0; attempt < 3; attempt++ {
+		head.UpdatedAt = now
+		body, err := head.Marshal()
+		if err != nil {
+			return err
+		}
+		if err := e.client.Put(rel, body); err != nil {
+			return err
+		}
+		// Verify: re-read and merge-check.
+		data, ok, err := e.client.GetFound(rel)
+		if err != nil {
+			return err
+		}
+		remote, okParse := webdav.ParseHead(data)
+		if !ok || !okParse {
+			return nil // unreadable back: accept the write
+		}
+		probe := &webdav.SyncHead{Devices: map[string]*webdav.DeviceHead{}}
+		probe.Merge(head)
+		if headCovers(remote, probe) {
+			return nil
+		}
+		// A peer wrote between the PUT and the read: fold it in and retry.
+		head.Merge(remote)
+	}
+	return nil
+}
+
+// headCovers reports whether `actual` (what the server holds) carries every
+// device field `expected` demands (TieZ's webdav_sync_head_covers).
+func headCovers(actual, expected *webdav.SyncHead) bool {
+	if actual == nil || expected == nil {
+		return false
+	}
+	if actual.UpdatedAt < expected.UpdatedAt {
+		return false
+	}
+	for id, want := range expected.Devices {
+		got := actual.Devices[id]
+		if got == nil {
+			return false
+		}
+		if got.LatestOpSeq < want.LatestOpSeq ||
+			got.SnapshotUpdatedAt < want.SnapshotUpdatedAt ||
+			got.SnapshotOpSeq < want.SnapshotOpSeq ||
+			got.SettingsUpdatedAt < want.SettingsUpdatedAt {
+			return false
+		}
+	}
+	return true
+}
+
+func headDevice(head *webdav.SyncHead, id string) *webdav.DeviceHead {
+	if head.Devices == nil {
+		head.Devices = map[string]*webdav.DeviceHead{}
+	}
+	d, ok := head.Devices[id]
+	if !ok {
+		d = &webdav.DeviceHead{}
+		head.Devices[id] = d
+	}
+	return d
+}
+
+func opSeqAfterHead(localSeq int64, head *webdav.SyncHead, deviceID string) int64 {
+	d := head.Devices[deviceID]
+	if d == nil {
+		return localSeq
+	}
+	if d.LatestOpSeq > localSeq {
+		localSeq = d.LatestOpSeq
+	}
+	if d.SnapshotOpSeq > localSeq {
+		localSeq = d.SnapshotOpSeq
+	}
+	return localSeq
+}
+
+// ---- settings (state keys) ----
+
+func (e *Engine) getSetting(key string) string {
+	v, ok, err := e.cfg.Secrets.SettingGet(key)
+	if err != nil || !ok {
+		return ""
+	}
+	return v
+}
+
+func (e *Engine) getInt(key string) int64 {
+	var n int64
+	if _, err := fmt.Sscanf(e.getSetting(key), "%d", &n); err != nil {
+		return 0
+	}
+	return n
+}
+
+func (e *Engine) setSetting(key, value string) error {
+	return e.cfg.Secrets.SettingSet(key, value)
+}
+
+// prefsWidened compares the current prefs with the recorded ones and
+// updates the record: true when a type came back on (the recorded prefs are
+// the ones the last pull applied).
+func (e *Engine) prefsWidened(prefs ContentPrefs) bool {
+	recorded := e.recordedPrefs()
+	widened := prefs.Widens(recorded)
+	if widened || recorded == (ContentPrefs{}) {
+		if data, err := json.Marshal(prefs); err == nil {
+			_ = e.setSetting("cloud_sync_content_prefs_applied", string(data))
+		}
+	}
+	return widened
+}
+
+func (e *Engine) recordedPrefs() ContentPrefs {
+	out := ContentPrefs{}
+	raw := e.getSetting("cloud_sync_content_prefs_applied")
+	if raw == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func (e *Engine) contentPrefs() ContentPrefs {
+	prefs := ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	raw := e.getSetting("cloud_sync_content_prefs")
+	if raw == "" {
+		return prefs
+	}
+	if err := json.Unmarshal([]byte(raw), &prefs); err != nil {
+		return ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}
+	}
+	return prefs
+}
+
+func (e *Engine) snapshotIntervalSecs() int {
+	mins := e.getInt("cloud_sync_snapshot_interval_min")
+	if mins <= 0 {
+		mins = 720
+	}
+	// TieZ clamps to [5, 1440] minutes.
+	if mins < 5 {
+		mins = 5
+	}
+	if mins > 1440 {
+		mins = 1440
+	}
+	return int(mins) * 60
+}
+
+// ---- local reads ----
+
+func (e *Engine) fetchSyncable(since int64) ([]store.Entry, error) {
+	if since <= 0 {
+		all, _, err := e.cfg.Store.List(store.ListFilter{Limit: 1 << 20})
+		return all, err
+	}
+	all, _, err := e.cfg.Store.List(store.ListFilter{Limit: 1 << 20})
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Entry
+	for _, entry := range all {
+		ts := entry.SortAt
+		if ts == 0 {
+			ts = entry.Timestamp
+		}
+		if ts >= since {
+			out = append(out, entry)
+		}
+	}
+	return out, nil
+}
+
+func (e *Engine) fetchAll() ([]store.Entry, error) {
+	all, _, err := e.cfg.Store.List(store.ListFilter{Limit: 1 << 20})
+	return all, err
+}
+
+// ---- blobs ----
+
+// pushBlobs uploads every item's image/long-content/long-HTML payloads as
+// blobs and empties the inline fields; an item whose blob fails is dropped
+// (its sync key joins skipped so the next cycle retries).
+func (e *Engine) pushBlobs(items *[]Item) (map[string]bool, error) {
+	skipped := map[string]bool{}
+	kept := (*items)[:0]
+	for _, item := range *items {
+		syncKey := SyncKeyFor(item)
+		err := e.uploadItemBlobs(&item)
+		if err != nil {
+			skipped[syncKey] = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	*items = kept
+	return skipped, nil
+}
+
+func (e *Engine) uploadItemBlobs(item *Item) error {
+	if item.DeletedAt > 0 {
+		return nil
+	}
+	if item.ContentType == "image" {
+		if !strings.HasPrefix(item.Content, "data:image/") {
+			data := readFile(item.Content)
+			if data == nil {
+				return fmt.Errorf("image path unreadable: %s", item.Content)
+			}
+			item.Content = "data:image/" + imageMime(data) + ";base64," + encodeBase64(data)
+		}
+		if item.Content != "" {
+			name := e.blobName([]byte(item.Content))
+			rel := BlobRelPath(webdav.BlobsPath, BlobKindImage, name)
+			if err := e.putBlobIfAbsent(rel, name, []byte(item.Content)); err != nil {
+				return err
+			}
+			item.ContentBlobHash = name
+			item.Content = ""
+		}
+		return nil
+	}
+	if len(item.Content) > BlobThresholdContent {
+		name := e.blobName([]byte(item.Content))
+		rel := BlobRelPath(webdav.BlobsPath, BlobKindContent, name)
+		if err := e.putBlobIfAbsent(rel, name, []byte(item.Content)); err != nil {
+			return err
+		}
+		item.ContentBlobHash = name
+		item.Content = ""
+	}
+	if item.HTMLContent != nil && len(*item.HTMLContent) > BlobThresholdHTML {
+		name := e.blobName([]byte(*item.HTMLContent))
+		rel := BlobRelPath(webdav.BlobsPath, BlobKindHTML, name)
+		if err := e.putBlobIfAbsent(rel, name, []byte(*item.HTMLContent)); err != nil {
+			return err
+		}
+		item.HTMLBlobHash = name
+		item.HTMLContent = nil
+	}
+	return nil
+}
+
+// putBlobIfAbsent uploads when this cycle has not already (the blob cache is
+// per-cycle: a repeated blob within one sync is not re-sent).
+func (e *Engine) putBlobIfAbsent(rel, name string, data []byte) error {
+	if _, ok := e.blobCache[rel]; ok {
+		return nil
+	}
+	if err := e.client.PutType(rel, e.seal(e2e.KindBlob, data), "application/octet-stream"); err != nil {
+		return err
+	}
+	e.blobCache[rel] = e.cfg.NowFunc()
+	return nil
+}
+
+func (e *Engine) blobName(data []byte) string {
+	if e.cfg.E2E != nil {
+		return e.cfg.E2E.BlobName(data)
+	}
+	return sha256Hex(data)
+}
+
+// hydrateItemBlobs downloads an item's blob payloads back into its fields.
+func (e *Engine) hydrateItemBlobs(item *Item) error {
+	if item.ContentBlobHash != "" {
+		kind := BlobKindContent
+		if item.ContentType == "image" {
+			kind = BlobKindImage
+		}
+		rel := BlobRelPath(webdav.BlobsPath, kind, item.ContentBlobHash)
+		data, ok, err := e.client.GetFound(rel)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("blob missing: %s", rel)
+		}
+		opened, ok := e.open(e2e.KindBlob, data)
+		if !ok {
+			return fmt.Errorf("blob unreadable with this key: %s", rel)
+		}
+		if item.ContentType == "image" {
+			// Save as an attachment file and reference the path (TieZ's
+			// save_image_to_file): the list renders images by path.
+			path, err := store.WriteAttachment(filepath.Join(e.cfg.DataDir, "attachments"), opened, imageMime(opened))
+			if err != nil {
+				item.Content = string(opened) // fallback: the data URL itself
+			} else {
+				item.Content = path
+			}
+		} else {
+			item.Content = string(opened)
+		}
+	}
+	if item.HTMLBlobHash != "" {
+		rel := BlobRelPath(webdav.BlobsPath, BlobKindHTML, item.HTMLBlobHash)
+		data, ok, err := e.client.GetFound(rel)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("blob missing: %s", rel)
+		}
+		opened, ok := e.open(e2e.KindBlob, data)
+		if !ok {
+			return fmt.Errorf("html blob unreadable with this key: %s", rel)
+		}
+		html := string(opened)
+		item.HTMLContent = &html
+	}
+	return nil
+}
+
+// ---- pull ----
+
+func (e *Engine) pullSnapshots(head *webdav.SyncHead, prefs ContentPrefs, now int64, st *Status) (int, error) {
+	cursorMap := e.jsonMap("cloud_sync_webdav_snapshot_cursor_map")
+	digests := e.jsonStringSetMap("cloud_sync_webdav_snapshot_digests")
+	// Types 「同步内容」 widened since the last pull: the peers' existing
+	// entries were filtered out then and their cursors say "pulled" — clear
+	// the cursors and digests so they re-arrive (TieZ's
+	// repull_snapshots_if_prefs_widened).
+	if e.prefsWidened(prefs) {
+		cursorMap = map[string]int64{}
+		digests = map[string]map[string]bool{}
+	}
+	type candidate struct {
+		device string
+		at     int64
+	}
+	var candidates []candidate
+	seen := map[string]bool{}
+	for device, d := range head.Devices {
+		if device == e.cfg.DeviceID || d == nil || d.SnapshotUpdatedAt <= 0 {
+			continue
+		}
+		seen[device] = true
+		candidates = append(candidates, candidate{device, d.SnapshotUpdatedAt})
+	}
+	// Also scan devices/ for snapshots the head does not know about.
+	names, err := e.client.ListDevices(webdav.DevicesPath)
+	if err != nil {
+		return 0, err
+	}
+	for _, name := range names {
+		device := strings.TrimSuffix(name, ".json")
+		if device == e.cfg.DeviceID || seen[device] {
+			continue
+		}
+		seen[device] = true
+		data, ok, err := e.client.GetFound(webdav.DevicePath(device))
+		if err != nil || !ok {
+			continue
+		}
+		var snap DeviceSnapshot
+		if json.Unmarshal(data, &snap) != nil || snap.UpdatedAt <= 0 {
+			continue
+		}
+		candidates = append(candidates, candidate{device, snap.UpdatedAt})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].at != candidates[j].at {
+			return candidates[i].at > candidates[j].at
+		}
+		return candidates[i].device < candidates[j].device
+	})
+	var applied int
+	var appliedOps [][2]interface{}
+	for _, c := range candidates {
+		if len(appliedOps) >= RemoteSnapshotLimit {
+			break
+		}
+		lastPulled := cursorMap[c.device]
+		data, ok, err := e.client.GetFound(webdav.DevicePath(c.device))
+		if err != nil || !ok {
+			st.Skipped++
+			continue
+		}
+		var snap DeviceSnapshot
+		opened, okOpen := e.open(e2e.KindSnapshot, data)
+		if !okOpen {
+			st.Skipped++
+			continue
+		}
+		if json.Unmarshal(opened, &snap) != nil {
+			st.Skipped++
+			continue
+		}
+		if snap.UpdatedAt <= lastPulled {
+			continue
+		}
+		// Prefilter and digest-dedup against the last pulled snapshot.
+		var entries []Item
+		previous := digests[c.device]
+		for _, item := range snap.Entries {
+			if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
+				continue
+			}
+			if previous[SyncDigestFor(item)] {
+				continue
+			}
+			if err := e.hydrateItemBlobs(&item); err != nil {
+				continue // retried via the owner's next snapshot
+			}
+			entries = append(entries, item)
+		}
+		current := map[string]bool{}
+		for _, item := range entries {
+			current[SyncDigestFor(item)] = true
+		}
+		digests[c.device] = current
+		cursorMap[c.device] = snap.UpdatedAt
+		applied += e.applyRemoteChanges(entries, prefs)
+		if snap.LatestOpSeq > 0 {
+			appliedOps = append(appliedOps, [2]interface{}{c.device, snap.LatestOpSeq})
+		}
+	}
+	e.saveJSONMap("cloud_sync_webdav_snapshot_cursor_map", cursorMap)
+	e.saveStringSetMap("cloud_sync_webdav_snapshot_digests", digests)
+	if len(appliedOps) > 0 {
+		opCursors := e.jsonMap("cloud_sync_webdav_op_cursor_map")
+		for _, pair := range appliedOps {
+			device := pair[0].(string)
+			seq := pair[1].(int64)
+			if seq > opCursors[device] {
+				opCursors[device] = seq
+			}
+		}
+		e.saveJSONMap("cloud_sync_webdav_op_cursor_map", opCursors)
+	}
+	return applied, nil
+}
+
+func (e *Engine) pullOps(head *webdav.SyncHead, prefs ContentPrefs, st *Status) (int, error) {
+	cursors := e.jsonMap("cloud_sync_webdav_op_cursor_map")
+	received := 0
+	devices := make([]string, 0, len(head.Devices))
+	for device := range head.Devices {
+		devices = append(devices, device)
+	}
+	sort.Strings(devices)
+	for _, device := range devices {
+		d := head.Devices[device]
+		if device == e.cfg.DeviceID || d == nil || d.LatestOpSeq <= 0 {
+			continue
+		}
+		lastSeq := cursors[device]
+		if d.SnapshotOpSeq > lastSeq {
+			continue // the snapshot carries these; apply it first
+		}
+		for seq := lastSeq + 1; seq <= d.LatestOpSeq; seq++ {
+			rel := webdav.OpsPath + "/" + webdav.OpsFilename(device, seq)
+			data, ok, err := e.client.GetFound(rel)
+			if err != nil {
+				return received, err
+			}
+			if !ok {
+				lastSeq = seq // ephemeral: missing batches are expected after compaction
+				continue
+			}
+			var batch OpsBatch
+			opened, okOpen := e.open(e2e.KindOps, data)
+			if !okOpen || json.Unmarshal(opened, &batch) != nil || batch.DeviceID != device {
+				lastSeq = seq
+				continue
+			}
+			var entries []Item
+			for _, item := range batch.Entries {
+				if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
+					continue
+				}
+				if err := e.hydrateItemBlobs(&item); err != nil {
+					continue
+				}
+				entries = append(entries, item)
+			}
+			received += e.applyRemoteChanges(entries, prefs)
+			if batch.Seq > lastSeq {
+				lastSeq = batch.Seq
+			}
+			if seq > lastSeq {
+				lastSeq = seq
+			}
+			cursors[device] = lastSeq
+			e.saveJSONMap("cloud_sync_webdav_op_cursor_map", cursors)
+		}
+		if lastSeq > cursors[device] {
+			cursors[device] = lastSeq
+		}
+	}
+	e.saveJSONMap("cloud_sync_webdav_op_cursor_map", cursors)
+	return received, nil
+}
+
+// ---- push ops ----
+
+func (e *Engine) pushOpsBatches(deltas []Item, localSeq int64, head **webdav.SyncHead, headDirty *bool) (map[string]bool, error) {
+	skipped := map[string]bool{}
+	for start := 0; start < len(deltas); start += OpBatchSize {
+		end := start + OpBatchSize
+		if end > len(deltas) {
+			end = len(deltas)
+		}
+		seq := localSeq + int64((start/OpBatchSize)+1)
+		batch := OpsBatch{
+			DeviceID: e.cfg.DeviceID, Seq: seq,
+			UpdatedAt: e.cfg.NowFunc(), Entries: deltas[start:end],
+		}
+		body, err := json.Marshal(batch)
+		if err != nil {
+			return skipped, err
+		}
+		rel := webdav.OpsPath + "/" + webdav.OpsFilename(e.cfg.DeviceID, seq)
+		if err := e.client.Put(rel, e.seal(e2e.KindOps, body)); err != nil {
+			// One refused batch must not block the rest: skip it and its keys.
+			for _, item := range deltas[start:end] {
+				if key := SyncKeyFor(item); key != "" {
+					skipped[key] = true
+				}
+			}
+			continue
+		}
+		*headDirty = true
+	}
+	return skipped, nil
+}
+
+// ---- apply remote ----
+
+// applyRemoteChanges lands wire items into the store (TieZ's
+// apply_remote_changes): tombstone items delete matching local entries;
+// content items update an existing match or insert a new entry.
+func (e *Engine) applyRemoteChanges(items []Item, prefs ContentPrefs) int {
+	items = ValidateSyncItems(items)
+	applied := 0
+	for _, item := range items {
+		if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
+			continue
+		}
+		effective := item.SortAt
+		if effective <= 0 {
+			effective = item.Timestamp
+		}
+		if effective <= 0 {
+			effective = e.cfg.NowFunc()
+		}
+		remoteHash := item.ContentHash
+		if remoteHash == 0 {
+			remoteHash = ComputeSyncContentHash(item.ContentType, item.Content)
+		}
+		if item.DeletedAt > 0 {
+			if remoteHash == 0 {
+				continue
+			}
+			tombstoneTS := max64(item.DeletedAt, effective)
+			if err := e.cfg.Store.RecordTombstone(item.ContentType, remoteHash, tombstoneTS); err != nil {
+				continue
+			}
+			applied += e.deleteMatching(item.ContentType, remoteHash, tombstoneTS)
+			continue
+		}
+		if strings.TrimSpace(item.Content) == "" {
+			continue
+		}
+		// A local tombstone newer than the item wins (deleted after all).
+		if remoteHash != 0 {
+			tombAt := e.tombstoneDeletedAt(item.ContentType, remoteHash)
+			if tombAt >= max64(effective, item.DeletedAt) {
+				continue
+			}
+		}
+		existing, err := e.cfg.Store.FindByContent(item.Content, item.ContentType)
+		if err != nil {
+			continue
+		}
+		if existing != 0 {
+			if e.updateFromSync(existing, item, effective) {
+				applied++
+			}
+			if remoteHash != 0 {
+				e.purgeTombstone(item.ContentType, remoteHash, effective)
+			}
+			continue
+		}
+		preview := item.Preview
+		if strings.TrimSpace(preview) == "" {
+			if item.ContentType == "image" {
+				preview = "[Image Content]"
+			} else {
+				runes := []rune(item.Content)
+				if len(runes) > 200 {
+					runes = runes[:200]
+				}
+				preview = string(runes)
+			}
+		}
+		entry := store.Entry{
+			ContentType: item.ContentType, Content: item.Content,
+			HTMLContent: item.HTMLContent, SourceApp: item.SourceApp,
+			Timestamp: effective,
+			CreatedAt: max64(item.CreatedAt, 0), LastUsedAt: item.LastUsedAt,
+			SortAt: effective, Preview: preview, IsPinned: item.IsPinned,
+			Tags: item.Tags, UseCount: item.UseCount,
+			IsExternal:  item.ContentType == "image" || item.ContentType == "file" || item.ContentType == "video",
+			PinnedOrder: item.PinnedOrder, ContentHash: remoteHash,
+			TagsUpdatedAt: item.TagsUpdatedAt,
+		}
+		if entry.CreatedAt <= 0 {
+			entry.CreatedAt = effective
+		}
+		id, err := e.cfg.Store.Insert(&entry)
+		if err != nil {
+			continue
+		}
+		if remoteHash != 0 {
+			e.purgeTombstone(item.ContentType, remoteHash, effective)
+		}
+		applied++
+		_ = id
+	}
+	return applied
+}
+
+// deleteMatching removes local entries whose (type, hash) matches the
+// tombstone and whose timestamp is not newer than it (a re-copy survives).
+func (e *Engine) deleteMatching(contentType string, hash, tombstoneTS int64) int {
+	entries, _, err := e.cfg.Store.List(store.ListFilter{ContentType: contentType, Limit: 1 << 20})
+	if err != nil {
+		return 0
+	}
+	deleted := 0
+	for _, entry := range entries {
+		localTS := entry.SortAt
+		if localTS == 0 {
+			localTS = entry.Timestamp
+		}
+		if localTS > tombstoneTS {
+			continue // copied again after the deletion
+		}
+		storedHash := entry.ContentHash
+		canonical := ComputeSyncContentHash(entry.ContentType, entry.Content)
+		if storedHash != hash && canonical != hash {
+			continue
+		}
+		if hasSensitiveTag(entry.Tags) {
+			continue
+		}
+		if err := e.cfg.Store.Delete(entry.ID); err == nil {
+			deleted++
+		}
+	}
+	return deleted
+}
+
+// updateFromSync applies a remote item onto an existing local entry; true
+// when something changed.
+func (e *Engine) updateFromSync(id int64, item Item, effective int64) bool {
+	existing, err := e.cfg.Store.Get(id)
+	if err != nil {
+		return false
+	}
+	if hasSensitiveTag(existing.Tags) {
+		return false
+	}
+	changed := false
+	if item.HTMLContent != nil && (existing.HTMLContent == nil || *existing.HTMLContent != *item.HTMLContent) {
+		existing.HTMLContent = item.HTMLContent
+		changed = true
+	}
+	if item.Content != existing.Content {
+		existing.Content = item.Content
+		changed = true
+	}
+	if item.Preview != "" && item.Preview != existing.Preview {
+		existing.Preview = item.Preview
+		changed = true
+	}
+	if item.SourceApp != "" && item.SourceApp != existing.SourceApp {
+		existing.SourceApp = item.SourceApp
+		changed = true
+	}
+	if item.IsPinned != existing.IsPinned {
+		existing.IsPinned = item.IsPinned
+		existing.PinnedOrder = item.PinnedOrder
+		changed = true
+	}
+	if item.UseCount != existing.UseCount {
+		existing.UseCount = item.UseCount
+		changed = true
+	}
+	if len(item.Tags) > 0 && !sameTags(item.Tags, existing.Tags) {
+		existing.Tags = item.Tags
+		existing.TagsUpdatedAt = max64(item.TagsUpdatedAt, effective)
+		changed = true
+	}
+	if changed {
+		existing.ID = id
+		if err := e.cfg.Store.Update(&existing); err != nil {
+			return false
+		}
+	}
+	return changed
+}
+
+func sameTags(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := map[string]bool{}
+	for _, t := range a {
+		set[t] = true
+	}
+	for _, t := range b {
+		if !set[t] {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- e2e sealing ----
+
+func (e *Engine) seal(kind e2e.Kind, data []byte) []byte {
+	if e.cfg.E2E == nil {
+		return data
+	}
+	return e.cfg.E2E.Seal(kind, data)
+}
+
+func (e *Engine) open(kind e2e.Kind, data []byte) ([]byte, bool) {
+	if e.cfg.E2E == nil {
+		// No key: only plaintext reads.
+		if e2e.IsSealed(data) {
+			return nil, false
+		}
+		return data, true
+	}
+	if e2e.IsSealed(data) {
+		return e.cfg.E2E.Open(kind, data)
+	}
+	return nil, false // a key is set: plaintext peers are skipped
+}
+
+func (e *Engine) putJSON(rel string, body []byte, kind e2e.Kind) error {
+	return e.client.Put(rel, e.seal(kind, body))
+}
+
+// ---- settings snapshots (Task 5 fills the body) ----
+
+// SettingsSnapshot is one device's settings file (TieZ's
+// WebDavSettingsSnapshot).
+type SettingsSnapshot struct {
+	DeviceID     string            `json:"device_id"`
+	UpdatedAt    int64             `json:"updated_at"`
+	Settings     map[string]string `json:"settings"`
+	KeyUpdatedAt map[string]int64  `json:"key_updated_at,omitempty"`
+}
+
+// settingMtime is one key's (value fingerprint, changed-at) pair — the JSON
+// shape of TieZ's SettingMtimes (a tuple map).
+type settingMtime struct {
+	Fingerprint string
+	ChangedAt   int64
+}
+
+func (m settingMtime) MarshalJSON() ([]byte, error) {
+	return json.Marshal([2]any{m.Fingerprint, m.ChangedAt})
+}
+
+func (m *settingMtime) UnmarshalJSON(data []byte) error {
+	var pair [2]json.RawMessage
+	if err := json.Unmarshal(data, &pair); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(pair[0], &m.Fingerprint); err != nil {
+		return err
+	}
+	var at int64
+	if err := json.Unmarshal(pair[1], &at); err != nil {
+		return err
+	}
+	m.ChangedAt = at
+	return nil
+}
+
+// pushSettingsSnapshot uploads this device's eligible settings (with the
+// per-key change times) and reports how many keys went.
+func (e *Engine) pushSettingsSnapshot(now int64) (int, error) {
+	local := e.collectSyncableSettings()
+	mtimes := e.refreshSettingMtimes(now)
+	snap := SettingsSnapshot{
+		DeviceID: e.cfg.DeviceID, UpdatedAt: now,
+		Settings: local, KeyUpdatedAt: map[string]int64{},
+	}
+	for key := range local {
+		if mt, ok := mtimes[key]; ok {
+			snap.KeyUpdatedAt[key] = mt.ChangedAt
+		}
+	}
+	body, err := json.Marshal(snap)
+	if err != nil {
+		return 0, err
+	}
+	if err := e.putJSON(webdav.SettingsPathFor(e.cfg.DeviceID), body, e2e.KindSettings); err != nil {
+		return 0, err
+	}
+	return len(local), nil
+}
+
+func (e *Engine) collectSyncableSettings() map[string]string {
+	all, err := e.cfg.Store.SettingsAll()
+	if err != nil {
+		return map[string]string{}
+	}
+	out := map[string]string{}
+	for key, value := range all {
+		if settingSyncEligible(key) {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// refreshSettingMtimes stamps settings whose value changed since the last
+// look. The first run has no history: existing values count as old (0), so a
+// timed change from a peer wins over them.
+func (e *Engine) refreshSettingMtimes(now int64) map[string]settingMtime {
+	mtimes := e.loadSettingMtimes()
+	firstRun := e.getSetting("cloud_sync_settings_mtimes") == ""
+	dirty := firstRun
+	for key, value := range e.collectSyncableSettings() {
+		fp := settingFingerprint(value)
+		if mt, ok := mtimes[key]; ok && mt.Fingerprint == fp {
+			continue
+		}
+		changedAt := int64(0)
+		if !firstRun {
+			changedAt = now
+		}
+		mtimes[key] = settingMtime{Fingerprint: fp, ChangedAt: changedAt}
+		dirty = true
+	}
+	if dirty {
+		if data, err := json.Marshal(mtimes); err == nil {
+			_ = e.setSetting("cloud_sync_settings_mtimes", string(data))
+		}
+	}
+	return mtimes
+}
+
+func (e *Engine) loadSettingMtimes() map[string]settingMtime {
+	raw := e.getSetting("cloud_sync_settings_mtimes")
+	out := map[string]settingMtime{}
+	if raw == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func settingFingerprint(value string) string { return sha256Hex([]byte(value))[:16] }
+
+// applySettingsSnapshot merges a peer's eligible settings, taking a value
+// only where the peer's change is newer than this device's (a local change
+// not uploaded yet is stamped by the refresh first). The adopted times are
+// kept so the values do not count as local changes at the next refresh.
+func (e *Engine) applySettingsSnapshot(snap SettingsSnapshot) int {
+	mtimes := e.loadSettingMtimes()
+	changedAt := func(key string) int64 {
+		if ts, ok := snap.KeyUpdatedAt[key]; ok {
+			return ts
+		}
+		return snap.UpdatedAt // old clients: their upload time stands in
+	}
+	changed := 0
+	for key, value := range snap.Settings {
+		if !settingSyncEligible(key) {
+			continue
+		}
+		if changedAt(key) <= mtimes[key].ChangedAt {
+			continue
+		}
+		old, ok, err := e.cfg.Store.SettingGet(key)
+		if err == nil && ok && old == value {
+			// Same value: adopt the time without writing.
+			mtimes[key] = settingMtime{Fingerprint: settingFingerprint(value), ChangedAt: changedAt(key)}
+			continue
+		}
+		if err := e.cfg.Store.SettingSet(key, value); err != nil {
+			continue
+		}
+		mtimes[key] = settingMtime{Fingerprint: settingFingerprint(value), ChangedAt: changedAt(key)}
+		changed++
+	}
+	if data, err := json.Marshal(mtimes); err == nil {
+		_ = e.setSetting("cloud_sync_settings_mtimes", string(data))
+	}
+	return changed
+}
+
+// settingSyncEligible is TieZ's is_setting_sync_eligible (sensitive keys,
+// cloud_sync_* state and per-device keys never sync).
+func settingSyncEligible(key string) bool {
+	switch key {
+	case "mqtt_password", "mqtt_username", "cloud_sync_api_key",
+		"cloud_sync_webdav_password", "e2e_key":
+		return false // sensitive
+	}
+	if strings.HasPrefix(key, "cloud_sync_") {
+		return false // per-device state
+	}
+	switch key {
+	case "app.anon_id", "app.emoji_favorites", "app.last_ping_date", "app.ping_id",
+		"app.window_width", "app.window_height", "app.tag_manager_size",
+		"cloud_sync_enabled", "cloud_sync_auto", "cloud_sync_provider",
+		"cloud_sync_server", "cloud_sync_interval_sec", "cloud_sync_snapshot_interval_min",
+		"cloud_sync_cursor", "cloud_sync_webdav_url", "cloud_sync_webdav_username",
+		"cloud_sync_webdav_base_path", "cloud_sync_content_prefs",
+		"cloud_sync_webdav_local_seq", "cloud_sync_webdav_op_cursor_map",
+		"cloud_sync_webdav_blob_cache", "cloud_sync_webdav_last_snapshot_push_at",
+		"cloud_sync_webdav_last_snapshot_pull_at", "cloud_sync_webdav_last_head_rebuild_at",
+		"cloud_sync_settings_applied_at", "mqtt_client_id", "mqtt_last_retained_sha256",
+		"file_server_enabled", "file_server_port", "file_transfer_path",
+		"app.last_edge_dock", "app.silent_start", "app.silent_start_mac_reset":
+		return false
+	}
+	return true
+}
+
+func (e *Engine) pullSettings(head *webdav.SyncHead, st *Status) (int, error) {
+	lastApplied := e.getInt("cloud_sync_settings_applied_at")
+	var bestDevice string
+	var bestTS int64
+	devices := make([]string, 0, len(head.Devices))
+	for device := range head.Devices {
+		devices = append(devices, device)
+	}
+	sort.Strings(devices)
+	for _, device := range devices {
+		d := head.Devices[device]
+		if device == e.cfg.DeviceID || d == nil || d.SettingsUpdatedAt <= 0 {
+			continue
+		}
+		if d.SettingsUpdatedAt > bestTS {
+			bestTS, bestDevice = d.SettingsUpdatedAt, device
+		}
+	}
+	if bestDevice == "" || bestTS <= lastApplied {
+		return 0, nil
+	}
+	data, ok, err := e.client.GetFound(webdav.SettingsPathFor(bestDevice))
+	if err != nil || !ok {
+		return 0, err
+	}
+	var snap SettingsSnapshot
+	opened, okOpen := e.open(e2e.KindSettings, data)
+	if !okOpen || json.Unmarshal(opened, &snap) != nil {
+		st.Skipped++
+		return 0, nil
+	}
+	if snap.UpdatedAt <= lastApplied {
+		return 0, nil
+	}
+	changed := e.applySettingsSnapshot(snap)
+	_ = e.setSetting("cloud_sync_settings_applied_at", fmt.Sprintf("%d", snap.UpdatedAt))
+	return changed, nil
+}
+
+// ---- json map helpers ----
+
+func (e *Engine) jsonMap(key string) map[string]int64 {
+	raw := e.getSetting(key)
+	out := map[string]int64{}
+	if raw == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func (e *Engine) saveJSONMap(key string, m map[string]int64) {
+	if data, err := json.Marshal(m); err == nil {
+		_ = e.setSetting(key, string(data))
+	}
+}
+
+func (e *Engine) jsonStringSetMap(key string) map[string]map[string]bool {
+	raw := e.getSetting(key)
+	out := map[string]map[string]bool{}
+	if raw == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func (e *Engine) saveStringSetMap(key string, m map[string]map[string]bool) {
+	if data, err := json.Marshal(m); err == nil {
+		_ = e.setSetting(key, string(data))
+	}
+}
+
+func (e *Engine) tombstoneDeletedAt(contentType string, hash int64) int64 {
+	rows, err := e.cfg.Store.TombstonesSince(0)
+	if err != nil {
+		return 0
+	}
+	for _, t := range rows {
+		if t.ContentType == contentType && t.ContentHash == hash {
+			return t.DeletedAt
+		}
+	}
+	return 0
+}
+
+func (e *Engine) purgeTombstone(contentType string, hash, at int64) {
+	_ = e.cfg.Store.PurgeTombstone(contentType, hash, at)
+}
+
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func sha256Sum(data []byte) [32]byte { return sha256.Sum256(data) }
+
+func sha256Hex(data []byte) string {
+	const hexDigits = "0123456789abcdef"
+	sum := sha256Sum(data)
+	var b [64]byte
+	for i, v := range sum {
+		b[2*i] = hexDigits[v>>4]
+		b[2*i+1] = hexDigits[v&0xf]
+	}
+	return string(b[:])
+}
+
+func imageMime(data []byte) string {
+	if len(data) > 3 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' {
+		return "png"
+	}
+	if len(data) > 2 && data[0] == 0xFF && data[1] == 0xD8 {
+		return "jpeg"
+	}
+	if len(data) > 3 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' {
+		return "gif"
+	}
+	if len(data) > 11 && string(data[8:12]) == "WEBP" {
+		return "webp"
+	}
+	return "png"
+}
+
+func encodeBase64(data []byte) string {
+	const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	var sb strings.Builder
+	for i := 0; i < len(data); i += 3 {
+		var n int
+		switch {
+		case i+2 < len(data):
+			n = int(data[i])<<16 | int(data[i+1])<<8 | int(data[i+2])
+			sb.WriteByte(alpha[n>>18&63])
+			sb.WriteByte(alpha[n>>12&63])
+			sb.WriteByte(alpha[n>>6&63])
+			sb.WriteByte(alpha[n&63])
+		case i+1 < len(data):
+			n = int(data[i])<<16 | int(data[i+1])<<8
+			sb.WriteByte(alpha[n>>18&63])
+			sb.WriteByte(alpha[n>>12&63])
+			sb.WriteByte(alpha[n>>6&63])
+			sb.WriteByte('=')
+		default:
+			n = int(data[i]) << 16
+			sb.WriteByte(alpha[n>>18&63])
+			sb.WriteByte(alpha[n>>12&63])
+			sb.WriteByte('=')
+			sb.WriteByte('=')
+		}
+	}
+	return sb.String()
+}
+
+// StoreForTest exposes the engine's store (acceptance tests seed entries
+// through it).
+func (e *Engine) StoreForTest() *store.Store { return e.cfg.Store }
+
+// WakePending reports whether a RequestSync wake is queued (the recovery
+// path asserts it).
+func (e *Engine) WakePending() bool {
+	return len(e.wake) > 0
+}

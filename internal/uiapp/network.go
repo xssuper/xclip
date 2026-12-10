@@ -1,0 +1,318 @@
+package uiapp
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/app"
+
+	"tiez/internal/clipops"
+	"tiez/internal/e2e"
+	"tiez/internal/i18n"
+	"tiez/internal/mqttsvc"
+	"tiez/internal/syncsvc"
+)
+
+// wireNetwork builds (or rebuilds) the sync engine and the MQTT client from
+// the current settings and secrets, wires the notice protocol and the
+// clipboard ingest, and starts both. Called at boot and after every settings
+// save (the restart semantics of upstream's restart_cloud_sync_client /
+// restart_mqtt_client).
+func (a *App) wireNetwork() {
+	if a.Store == nil || a.settings == nil {
+		return
+	}
+	secrets := LoadSecrets()
+	// ---- WebDAV sync engine ----
+	if a.Sync != nil {
+		a.Sync.Stop()
+		a.Sync = nil
+	}
+	if a.settings.CloudSyncEnabled && a.settings.CloudSyncURL != "" {
+		var keys *e2e.Keys
+		if secrets.E2EKey != "" {
+			if parsed, ok := e2e.Parse(secrets.E2EKey); ok {
+				keys = parsed
+			}
+		}
+		deviceID := a.deviceID()
+		engine := syncsvc.NewEngine(syncsvc.Config{
+			DeviceID: deviceID, Enabled: true,
+			URL: a.settings.CloudSyncURL, User: a.settings.CloudSyncUser,
+			Password: secrets.WebDAVPassword, BasePath: a.settings.CloudSyncBasePath,
+			E2E: keys, Store: a.Store, DataDir: a.DataDir, Secrets: a.Store,
+			Notifier: func() { a.publishNotice(deviceID) },
+		})
+		a.Sync = engine
+		engine.Start(a.settings.CloudSyncIntervalSec)
+	}
+	// ---- MQTT client + handler ----
+	if a.MQTT != nil {
+		a.MQTT.Stop()
+		a.MQTT.Close()
+		a.MQTT = nil
+		a.mqttH = nil
+	}
+	if a.settings.MqttEnabled && a.settings.MqttServer != "" {
+		client, err := mqttsvc.New(mqttsvc.Config{
+			Host: a.settings.MqttServer, Port: a.settings.MqttPort,
+			User: a.settings.MqttUser, Pass: secrets.MqttPassword,
+			ClientID: a.mqttClientID(), Topic: a.settings.MqttTopic,
+			SSL: a.settings.MqttPort == 8883 || a.settings.MqttPort == 443,
+		})
+		if err == nil {
+			handler := mqttsvc.NewHandler(mqttsvc.HandlerConfig{
+				OwnDevice: a.deviceID(),
+				OwnTopic:  a.settings.MqttTopic,
+				Ingest:    a.ingestMQTT,
+				PersistDigest: func(digest string) {
+					_ = a.Store.SettingSet("mqtt_last_retained_sha256", digest)
+				},
+				NoticeSink: func() {
+					if a.Sync != nil {
+						a.Sync.RequestSync()
+					}
+				},
+				OpenMqtt: openMQTTFor(secrets.E2EKey),
+			})
+			if scope, ok := mqttsvc.WebDAVScope(a.settings.CloudSyncURL, a.settings.CloudSyncUser, a.settings.CloudSyncBasePath); ok {
+				handler.SetScope(scope)
+			}
+			handler.SetOwnTopic(a.settings.MqttTopic)
+			client.OnMessage(handler.Message)
+			// Every connection (the first and every reconnect) carries the
+			// subscription: a broker kick or a dropped session loses it,
+			// and Run's reconnect must restore it.
+			client.OnConnect(func() {
+				_ = client.Subscribe(a.settings.MqttTopic)
+			})
+			// The retained digest survives restarts (TieZ's
+			// mqtt_last_retained_sha256).
+			if v, ok2, err := a.Store.SettingGet("mqtt_last_retained_sha256"); err == nil && ok2 {
+				handler.SetRetainedDigest(v)
+			}
+			go client.Run()
+			a.MQTT = client
+			a.mqttH = handler
+		}
+	}
+	a.startRecoveryLoop()
+}
+
+// openMQTTFor adapts the E2E key to the handler's open function; a keyless
+// device accepts plaintext only.
+func openMQTTFor(key string) func(string, int64) (string, mqttsvc.Rejector) {
+	if key == "" {
+		return nil
+	}
+	keys, ok := e2e.Parse(key)
+	if !ok {
+		return nil
+	}
+	return func(payload string, nowMS int64) (string, mqttsvc.Rejector) {
+		text, rej := keys.OpenMqttText(payload, nowMS)
+		return text, mqttsvc.Rejector(rej)
+	}
+}
+
+// ingestMQTT lands a broker clipboard message: through the capture pipeline
+// (so dedup and the privacy rules apply) with source_app "mqtt", marked as
+// the app's own write so the watcher does not capture the echo. With the
+// notification switch on, a system notification announces it (the hint's
+// promise: "新消息提醒，不自动打开主窗口"), and the same text twice in a
+// row notifies once (TieZ's LAST_NOTIFIED).
+func (a *App) ingestMQTT(text string) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if a.Watcher != nil {
+		a.Watcher.MarkOwnWrite()
+	}
+	_ = app.SetClipboardText(text)
+	if a.Pipeline == nil {
+		return
+	}
+	entry, _, err := a.Pipeline.Capture(clipops.CaptureInput{
+		Kind: clipops.CaptureText, Text: text, SourceApp: "mqtt",
+		Timestamp: time.Now().UnixMilli(),
+	})
+	if err != nil {
+		return
+	}
+	if a.main != nil && entry.ID != 0 {
+		a.onCaptured(entry, false)
+	}
+	if a.settings != nil && a.settings.MqttNotification {
+		a.notifyIncoming(text)
+	}
+}
+
+// notifyIncoming is the MQTT message notification with same-text dedup.
+func (a *App) notifyIncoming(text string) {
+	folded := strings.Join(strings.Fields(text), " ")
+	if len(folded) > 120 {
+		folded = folded[:120] + "…"
+	}
+	if folded == a.lastNotified {
+		return
+	}
+	a.lastNotified = folded
+	if a.main != nil && a.main.Notify != nil {
+		a.main.Notify(i18n.T("app_name"), folded)
+		return
+	}
+	a.notify(i18n.T("app_name"), folded)
+}
+
+// publishNotice announces a committed WebDAV state (best effort: a failed
+// publish never turns a successful sync into an error).
+func (a *App) publishNotice(deviceID string) {
+	if a.MQTT == nil || a.settings == nil {
+		return
+	}
+	scope, ok := mqttsvc.WebDAVScope(a.settings.CloudSyncURL, a.settings.CloudSyncUser, a.settings.CloudSyncBasePath)
+	if !ok {
+		return
+	}
+	payload, err := mqttsvc.EncodeNotice(scope, deviceID)
+	if err != nil {
+		return
+	}
+	topic := mqttsvc.NotificationTopic(a.settings.MqttTopic)
+	_ = a.MQTT.Publish(topic, payload, 1, false)
+}
+
+// deviceID is the anonymous per-install id (TieZ's app.anon_id): derived
+// from the machine id so a reinstall with a wiped data directory keeps the
+// same identity (the server does not see a new device), stored and never
+// synced. Upstream corrects drift the same way (build_anon_id(machine_id)).
+func (a *App) deviceID() string {
+	if v, ok, err := a.Store.SettingGet("app.anon_id"); err == nil && ok && v != "" {
+		return v
+	}
+	id := newDeviceID()
+	_ = a.Store.SettingSet("app.anon_id", id)
+	return id
+}
+
+// mqttClientID is the broker session id: derived from the device id so two
+// machines sharing a topic never collide (TieZ's default_client_id).
+func (a *App) mqttClientID() string {
+	return "tiez_" + shortHash(a.deviceID())
+}
+
+func shortHash(s string) string {
+	h := uint64(1469598103934665603)
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= 1099511628211
+	}
+	return fmt.Sprintf("%016x", h)
+}
+
+func newDeviceID() string {
+	// The machine id: the Windows MachineGuid registry value, or the host's
+	// machine name where the registry is unreachable (tests, other OS).
+	if id := machineID(); id != "" {
+		return "dev-" + shortHash(id)
+	}
+	return fmt.Sprintf("dev-%x", shortHash(fmt.Sprintf("%d", time.Now().UnixMilli())))
+}
+
+// trayTooltip is the tray's status line: the app name plus the sync state
+// (last sync time, last error, up/received counts) when a sync exists.
+func (a *App) trayTooltip() string {
+	base := i18n.T("tray_tooltip")
+	if a.Sync == nil {
+		return base
+	}
+	st := a.Sync.Status()
+	switch st.State {
+	case "disabled":
+		return base
+	case "syncing":
+		return base + " · " + i18n.T("sync_status_syncing")
+	case "error":
+		return base + " · " + i18n.T("sync_status_error") + ": " + st.LastError
+	case "idle":
+		line := base + " · " + i18n.T("sync_status_idle")
+		if st.LastSyncAt > 0 {
+			line += " · " + i18n.T("sync_status_last") + ": " + formatTimeMS(st.LastSyncAt)
+		}
+		line += fmt.Sprintf(" · ↑%d ↓%d", st.Uploaded, st.Received)
+		return line
+	}
+	return base
+}
+
+// syncNow runs one sync cycle on demand (the tray's 立即同步). It goes
+// through the engine's wake channel: the loop is single-flight, so a cycle
+// already running merges this request instead of racing it.
+func (a *App) syncNow() {
+	if a.Sync == nil {
+		return
+	}
+	a.Sync.RequestSync()
+}
+
+// SyncStatus exposes the engine's status to the settings page.
+func (a *App) SyncStatus() syncsvc.Status {
+	if a.Sync == nil {
+		return syncsvc.Disabled()
+	}
+	return a.Sync.Status()
+}
+
+func formatTimeMS(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).Format("15:04:05")
+}
+
+// generateE2EKey mints a new key into the settings page's draft and applies
+// it on the next confirm (the panel's flow: type or generate → confirm →
+// fingerprint shows).
+func (m *SettingsModel) generateE2EKey() {
+	m.e2eDraft = e2e.Generate()
+}
+
+// applyE2EKey stores the key (secret) and records its fingerprint; it
+// reports whether the key took (the caller persists so the engine rebuilds).
+func (m *SettingsModel) applyE2EKey(key string) bool {
+	keys, ok := e2e.Parse(key)
+	if !ok {
+		return false
+	}
+	sec := LoadSecrets()
+	sec.E2EKey = key
+	sec.SaveSecrets()
+	m.Store.E2EFingerprint = keys.Fingerprint()
+	_ = m.backend.SettingSet(keyE2EFingerprint, m.Store.E2EFingerprint)
+	m.e2eDraft = ""
+	return true
+}
+
+// App.SyncStatus adapts the engine's status for the settings page.
+func (a *App) syncStatusView() syncStatusView {
+	if a.Sync == nil {
+		return syncStatusView{State: "disabled"}
+	}
+	st := a.Sync.Status()
+	return syncStatusView{
+		State: st.State, LastSyncAt: st.LastSyncAt, LastError: st.LastError,
+		Uploaded: st.Uploaded, Received: st.Received, Skipped: st.Skipped,
+	}
+}
+
+// machineID is the stable per-machine identifier (TieZ's get_machine_id):
+// the Windows MachineGuid when available, else the hostname.
+func machineID() string {
+	if v, ok, err := machineGUID(); err == nil && ok && v != "" {
+		return v
+	}
+	if host, err := os.Hostname(); err == nil && host != "" {
+		return host
+	}
+	return ""
+}
