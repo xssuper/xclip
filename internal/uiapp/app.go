@@ -190,6 +190,12 @@ func (a *App) boot(opts Options) error {
 	if err := a.Watcher.Start(); err != nil {
 		return fmt.Errorf("tiez: clipboard watch: %w", err)
 	}
+	// The platform listener: every clipboard change triggers a capture.
+	// Trigger is non-blocking (a pending flag + a capacity-1 channel), so
+	// calling it from the event-loop thread is safe.
+	if err := app.OnClipboardChange(a.Watcher.Trigger); err != nil {
+		return fmt.Errorf("tiez: clipboard listener: %w", err)
+	}
 	if a.quitAfterBoot && a.app != nil {
 		a.app.Quit()
 	}
