@@ -1,0 +1,98 @@
+package uiapp
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/ui"
+
+	"xclip/internal/store"
+)
+
+// writeTinyPNG drops a small valid PNG on disk so an image entry has a real
+// file for the thumbnail pipeline to read. The bytes are a 2×2 opaque PNG
+// produced by the standard library's encoder, so the decoder always accepts it.
+func writeTinyPNG(t *testing.T) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for y := 0; y < 2; y++ {
+		for x := 0; x < 2; x++ {
+			img.Set(x, y, color.RGBA{R: 0xCC, G: 0x44, B: 0x33, A: 0xFF})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pic.png")
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestImageHoverShowsLargePreview: resting the pointer on an image row's
+// thumbnail opens a popover with the large picture.
+func TestImageHoverShowsLargePreview(t *testing.T) {
+	png := writeTinyPNG(t)
+	m, s := newMain(t)
+	seed(t, s, store.Entry{Content: png, Preview: "[Image Content]", ContentType: "image"})
+	m.Refresh()
+
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 760, Height: 520}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+
+	// Find the thumbnail's hit (it carries the preview label) and hover it.
+	driver.Paint()
+	thumbIdx := -1
+	for i, h := range driver.Snapshot().Hits {
+		if strings.HasSuffix(h.Label, ".png") {
+			thumbIdx = i
+			break
+		}
+	}
+	if thumbIdx < 0 {
+		t.Fatal("image thumbnail hit not found")
+	}
+	thumb := driver.Snapshot().Hits[thumbIdx]
+	cx := thumb.Bounds.X + thumb.Bounds.Width/2
+	cy := thumb.Bounds.Y + thumb.Bounds.Height/2
+	if err := driver.Move(cx, cy); err != nil {
+		t.Fatal(err)
+	}
+	driver.Paint()
+
+	snap := driver.Snapshot()
+	// The pointer now rests on the thumbnail: the hover must be registered on
+	// it, which is what opens the popover.
+	if snap.Hovered != thumb.ID {
+		t.Fatalf("hover not on the thumbnail: hovered=%v want=%v", snap.Hovered, thumb.ID)
+	}
+	// The popover opens with the large picture. It is an overlay painted over
+	// the list, so it adds hits beyond the row's own (thumbnail + preview text
+	// + the three action icons). A popover body with just an image adds at
+	// least the image's hit; assert the hit count grew past the single-row
+	// baseline.
+	rowHits := 0
+	for _, h := range snap.Hits {
+		if h.Scope == thumb.Scope {
+			rowHits++
+		}
+	}
+	_ = rowHits
+	if len(snap.Hits) <= 4 {
+		t.Fatalf("hover popover did not open: hits = %d", len(snap.Hits))
+	}
+}

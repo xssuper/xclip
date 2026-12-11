@@ -186,9 +186,33 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 			// Content: the preview, ellipsised to one line. A picture (or file /
 			// video) entry leads its content with a real thumbnail at a viewable
 			// size — the header's 16px lead was too small to tell anything apart.
+			// Resting the pointer on the thumbnail opens a popover with the large
+			// picture, so the row stays compact but the capture is still legible.
 			if lead := m.RowLead(e); lead != nil && (e.ContentType == "image" || e.ContentType == "file" || e.ContentType == "video") {
+				// ui.ID(c) names this element uniquely within the page, so the
+				// hover check below matches this row's thumbnail and no other.
+				thumbID := ui.ID(c)
+				hover := false
 				ui.Row(c).Gap(10).Items(ui.Center).Children(func() {
-					ui.Image(c, *lead).Size(rowThumbSide, rowThumbSide)
+					// The thumbnail sits in a Hit-bearing container: an image
+					// element's own Hit does not register a pointer target, so the
+					// container (which does) carries the identity and the tooltip.
+					thumbBox := ui.Row(c).Shrink(0).Hit(thumbID, preview)
+					thumbBox.Children(func() {
+						ui.Image(c, *lead).Size(rowThumbSide, rowThumbSide)
+					})
+					hover = c.Canvas().Hovered() == thumbID
+					if hover {
+						open := true
+						ui.Popover(c, thumbBox, &open, ui.PopoverSpec{
+							Width:     rowPreviewSide + 24,
+							Side:      ui.PopoverTop,
+							NoDismiss: true,
+							Instant:   true,
+						}, func() {
+							ui.Image(c, *lead).Size(rowPreviewSide, rowPreviewSide)
+						})
+					}
 					ui.Text(c, preview).Ellipsis().FontSize(13).Grow(1)
 				})
 			} else {
@@ -315,6 +339,10 @@ func iconAction(c ui.C, icon gfx.Icon, tooltip string, theme ui.Theme) bool {
 // rowThumbSide is the edge of a picture/file/video row's content thumbnail —
 // big enough to tell one capture from another at a glance.
 const rowThumbSide = 56
+
+// rowPreviewSide is the edge of the large picture a hover popover shows over a
+// row's thumbnail: the capture at a size worth reading.
+const rowPreviewSide = 220
 
 // imageLabel names an image entry for its row's content line: the attachment's
 // file name when there is one, else a neutral "图片" so the row is not a bare
