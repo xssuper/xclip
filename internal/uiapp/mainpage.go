@@ -57,9 +57,15 @@ func (m *MainModel) Page(c ui.C) {
 				listWidth = 420
 			}
 		}
-		listCol := ui.Column(c).Grow(1)
+		// One column, sized once: declaring a Grow column and then a Width column
+		// declares TWO siblings in the Row, and the leftover Grow column leaves a
+		// dead gutter beside the list (the ~166px empty strip). Pick the size
+		// before declaring.
+		listCol := ui.Column(c)
 		if listWidth > 0 {
-			listCol = ui.Column(c).Width(listWidth)
+			listCol.Width(listWidth)
+		} else {
+			listCol.Grow(1)
 		}
 		listCol.Children(func() {
 			ui.List(c, &m.List, len(m.Entries), func(row ui.ListRow) {
@@ -120,9 +126,12 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		return
 	}
 	c := row.C
-	row.Element.Pad(8).PadX(12).Gap(8).Items(ui.Center).Hover(ui.Look{}.Background(theme.Hover))
+	row.Element.Pad(8).PadX(14).Gap(8).Items(ui.Center).Hover(ui.Look{}.Background(theme.Hover))
 	if row.Current() {
-		row.Element.Background(theme.Hover)
+		// The selected row: the selection colour fills it, so the detail pane's
+		// subject is obvious in the list (viva's Border is all-sides; a left
+		// accent would need a container, which the row's Element is not).
+		row.Element.Background(theme.Selection)
 	}
 
 	preview := e.Preview
@@ -142,7 +151,10 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 				}
 				ui.Text(c, preview).Ellipsis().Grow(1)
 				ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
-				ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11)
+				// A fixed-width time column: the widest form is a full date
+				// (2006-01-02), and without a reserved width it clips against the
+				// divider on the rows that fall outside today/yesterday.
+				ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11).Width(86)
 				if e.IsPinned {
 					// The pin marker is icon-only; Text is an identity-less
 					// leaf, so the tooltip lives on a Row given an identity.

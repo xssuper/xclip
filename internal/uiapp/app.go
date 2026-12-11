@@ -322,6 +322,7 @@ func (a *App) boot(opts Options) error {
 	page := ui.NewPage(ui.PageConfig{View: a.main.Page, Theme: a.theme})
 	config := app.Config{
 		Title:       "XClip",
+		Icon:        windowIcon(),
 		Width:       760,
 		Height:      520,
 		MinWidth:    480,
@@ -664,7 +665,7 @@ func (a *App) openEmojiPanel() {
 	}
 	model.RemoveFavourite = func(path string) { model.RemoveFavorite(path) }
 	model.OnChange = func() { a.invalidate() }
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Width: 560, Height: 480},
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Icon: windowIcon(), Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: emoji panel: %v", err)
@@ -679,7 +680,7 @@ func (a *App) openTagManager() {
 		a.invalidate()
 	}
 	model.Notify = func(title, body string) { a.notify(title, body) }
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Width: 560, Height: 480},
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Icon: windowIcon(), Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: tag manager: %v", err)
@@ -715,7 +716,7 @@ func (a *App) openSettings() {
 		return a.settingsModel.recordHotkey(e)
 	}
 	_, err := ui.OpenWindow(a.app, app.Config{
-		Title: i18n.T("settings"), Width: 640, Height: 720,
+		Title: i18n.T("settings"), Icon: windowIcon(), Width: 640, Height: 720,
 		OnKey: func(e gfx.KeyEvent) gfx.EventResult {
 			if a.settingsModel != nil && a.settingsModel.recordingHotkey != "" {
 				if a.settingsModel.recordHotkey(e) {
@@ -742,7 +743,7 @@ func (a *App) openNoteFor(e store.Entry) {
 		}
 		a.invalidate()
 	}
-	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
+	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Icon: windowIcon(), Width: 480, Height: 320},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: note window: %v", err)
@@ -963,6 +964,28 @@ func parseHotkey(s string) (app.GlobalShortcut, error) {
 //
 //go:embed tray-icon.png
 var trayIconPNG []byte
+
+//go:embed window-icon.png
+var windowIconPNG []byte
+
+// windowIcon is the window's taskbar/titlebar icon: the project logo at 256px
+// (sharp where the desktop shows it large). app.Config.Icon wants straight RGBA.
+func windowIcon() app.WindowIcon {
+	img, _, err := image.Decode(bytes.NewReader(windowIconPNG))
+	if err != nil {
+		return app.WindowIcon{}
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	rgba := make([]byte, 0, w*h*4)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			rgba = append(rgba, c.R, c.G, c.B, c.A)
+		}
+	}
+	return app.WindowIcon{Size: w, RGBA: rgba}
+}
 
 func trayIcon() app.StatusIcon {
 	img, _, err := image.Decode(bytes.NewReader(trayIconPNG))
