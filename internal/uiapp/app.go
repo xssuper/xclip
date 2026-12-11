@@ -724,6 +724,13 @@ func (a *App) openSettings() {
 	if a.settingsModel == nil {
 		return
 	}
+	// Re-open: focus the window that is already there instead of stacking a
+	// second one on top (each click used to OpenWindow again, leaking the old
+	// window and showing two settings panels).
+	if a.settingsWindow != nil {
+		a.settingsWindow.Show()
+		return
+	}
 	a.settingsModel.DataDir = a.DataDir
 	a.settingsModel.OpenDataFolder = func() { _ = app.OpenPath(a.DataDir) }
 	a.settingsModel.OpenImport = a.openImport

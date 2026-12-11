@@ -20,6 +20,15 @@ import (
 func (m *MainModel) Page(c ui.C) {
 	theme := *c.Theme()
 
+	// A type-filter change re-queries here, at the top of the build, rather than
+	// from the button's click: a Refresh during declaration left the frame in a
+	// state the click's repaint re-entered after layout (the "declared after the
+	// page was laid out" panic).
+	if m.typeDirty {
+		m.typeDirty = false
+		m.Refresh()
+	}
+
 	// Search debounce: re-query once the search text has been still for
 	// searchDebounceMS, so a burst of keystrokes is a single store query. While
 	// the text is still changing, ask for a paint after the remaining delay so
@@ -66,13 +75,27 @@ func (m *MainModel) Page(c ui.C) {
 	})
 	// The category tabs under the search box (TieZ's layout): 全部 plus one tab
 	// per content type. Clicking a tab re-queries the list.
-	if idx, ok := ui.Tabs(c, &m.Type, TypeChoices(), TypeLabel).TabClicked(); ok {
-		choices := TypeChoices()
-		if idx >= 0 && idx < len(choices) {
-			m.Type = choices[idx]
+	//
+	// Hand-rolled as a row of buttons rather than ui.Tabs: base.Tabs declares an
+	// element after the page was laid out on the click's repaint (the frame is
+	// already done), which panics. A row of Ghost buttons that light up when
+	// selected gives the same tabs without that timing.
+	typeChoices := TypeChoices()
+	ui.Row(c).FillWidth().Gap(4).Items(ui.Center).Children(func() {
+		for _, choice := range typeChoices {
+			selected := choice == m.Type
+			btn := ui.Button(c, TypeLabel(choice))
+			if selected {
+				btn = btn.Outline()
+			} else {
+				btn = btn.Ghost()
+			}
+			if btn.Clicked() && m.Type != choice {
+				m.Type = choice
+				m.typeDirty = true
+			}
 		}
-		m.Refresh()
-	}
+	})
 
 	// The list takes the room left over; an empty list shows the empty state.
 	// With the split view on, the detail pane sits beside it.

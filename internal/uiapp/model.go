@@ -41,6 +41,10 @@ type MainModel struct {
 	MenuOpen bool
 	MenuRow  int
 
+	// typeDirty says the type filter changed and the list must re-query at the
+	// top of the next build (deferring it out of the click's declaration).
+	typeDirty bool
+
 	// WindowWide says the main window is wide enough for the two-column split
 	// (TieZ's WIDE_LAYOUT_MIN_WIDTH = 550). The app sets it from the window's
 	// frame; the split view shows only when it is wide, the setting is on and
