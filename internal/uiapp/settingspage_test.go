@@ -830,3 +830,90 @@ func TestThemeSelectSwitches(t *testing.T) {
 		t.Fatalf("stored theme = %q ok=%v, want dark", v, ok)
 	}
 }
+
+func TestKeyEventToHotkey(t *testing.T) {
+	cases := []struct {
+		e    gfx.KeyEvent
+		want string
+	}{
+		{gfx.KeyEvent{Key: 0, Text: "c", Modifiers: gfx.ModifierAlt}, "Alt+C"},
+		{gfx.KeyEvent{Key: 0, Text: "f", Modifiers: gfx.ModifierAlt | gfx.ModifierShift}, "Alt+Shift+F"},
+		{gfx.KeyEvent{Key: 0, Text: "1", Modifiers: gfx.ModifierControl}, "Ctrl+1"},
+		{gfx.KeyEvent{Key: gfx.KeySpace, Modifiers: gfx.ModifierControl}, "Ctrl+Space"},
+		{gfx.KeyEvent{Key: gfx.KeyEnter, Modifiers: gfx.ModifierControl | gfx.ModifierAlt}, "Ctrl+Alt+Enter"},
+		{gfx.KeyEvent{Key: gfx.KeyF5}, "F5"},
+		{gfx.KeyEvent{Key: gfx.KeyUnknown, Text: ""}, ""},
+		{gfx.KeyEvent{Key: 0, Text: "ab"}, ""},
+	}
+	for _, c := range cases {
+		if got := keyEventToHotkey(c.e); got != c.want {
+			t.Fatalf("keyEventToHotkey(%+v) = %q, want %q", c.e, got, c.want)
+		}
+	}
+}
+
+func TestHotkeyRecordFlow(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	// Nothing recording → the event is not consumed.
+	if m.recordHotkey(gfx.KeyEvent{Key: 0, Text: "c", Modifiers: gfx.ModifierAlt}) {
+		t.Fatal("recordHotkey consumed with nothing recording")
+	}
+	// Start recording the open hotkey.
+	m.recordingHotkey = "open"
+	// A combination the search field already uses (Alt+F) conflicts.
+	if !m.recordHotkey(gfx.KeyEvent{Key: 0, Text: "f", Modifiers: gfx.ModifierAlt}) {
+		t.Fatal("conflicting combo not consumed")
+	}
+	if m.hotkeyConflict != "open" {
+		t.Fatalf("conflict = %q, want open", m.hotkeyConflict)
+	}
+	if st.OpenHotkey != defaultOpenHotkey {
+		t.Fatalf("conflict changed the field: %q", st.OpenHotkey)
+	}
+	// A free combination (Alt+K) is stored and persisted.
+	m.recordingHotkey = "open"
+	if !m.recordHotkey(gfx.KeyEvent{Key: 0, Text: "k", Modifiers: gfx.ModifierAlt}) {
+		t.Fatal("free combo not consumed")
+	}
+	if st.OpenHotkey != "Alt+K" {
+		t.Fatalf("open hotkey = %q, want Alt+K", st.OpenHotkey)
+	}
+	if m.recordingHotkey != "" {
+		t.Fatal("still recording after a successful pick")
+	}
+	if v, ok, _ := s.SettingGet(keyOpenHotkey); !ok || v != "Alt+K" {
+		t.Fatalf("stored open hotkey = %q ok=%v", v, ok)
+	}
+}
+
+func TestHotkeyRowsRender(t *testing.T) {
+	defer i18n.Set(i18n.ZH)
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	labels := hitLabels(driver.Snapshot())
+	// Four record buttons (one per editable hotkey).
+	count := 0
+	for _, l := range labels {
+		if l == i18n.T("record_hotkey") {
+			count++
+		}
+	}
+	if count != 4 {
+		t.Fatalf("record buttons = %d, want 4; labels=%q", count, labels)
+	}
+}

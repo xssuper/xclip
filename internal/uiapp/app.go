@@ -715,8 +715,21 @@ func (a *App) openSettings() {
 	a.settingsModel.TransferReport = func() *xfer.Report { return a.transferReport }
 	a.settingsModel.TransferWarn = func() string { return a.transferWarn }
 	a.settingsModel.OpenAbout = a.openAbout
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 720},
-		ui.PageConfig{View: a.settingsModel.Page, Theme: a.theme})
+	a.settingsModel.OnKeyRecorded = func(e gfx.KeyEvent) bool {
+		return a.settingsModel.recordHotkey(e)
+	}
+	_, err := ui.OpenWindow(a.app, app.Config{
+		Title: i18n.T("settings"), Width: 640, Height: 720,
+		OnKey: func(e gfx.KeyEvent) gfx.EventResult {
+			if a.settingsModel != nil && a.settingsModel.recordingHotkey != "" {
+				if a.settingsModel.recordHotkey(e) {
+					a.invalidate()
+					return gfx.EventResult{Handled: true}
+				}
+			}
+			return gfx.EventResult{}
+		},
+	}, ui.PageConfig{View: a.settingsModel.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("tiez: settings window: %v", err)
 	}

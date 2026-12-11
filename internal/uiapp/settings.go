@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"strconv"
@@ -426,6 +427,10 @@ type SettingsModel struct {
 	backend     *store.Store
 	OnSave      func()     // re-register hotkeys, re-translate the UI
 	OnAutostart func(bool) // the app wires app.SetAutostart here
+	// OnKeyRecorded feeds a key event to the recording hotkey field (the app
+	// wires it from the settings window's OnKey); it returns true when the event
+	// was consumed as a hotkey.
+	OnKeyRecorded func(gfx.KeyEvent) bool
 
 	// kindOn holds one switch per privacy kind, seeded from PrivacyKinds:
 	// the Switch writes the bound bool, so the widgets need model residence
@@ -452,6 +457,14 @@ type SettingsModel struct {
 	mqttPassDraft   string
 	// secretsLoaded guards the one-time seed of the drafts from the store.
 	secretsLoaded bool
+	// recordingHotkey is the hotkey field waiting for a key combination
+	// (P5 polish): empty when none is being recorded, otherwise the field's
+	// name ("open"/"search"/"sequential"/"plain"). recordedHotkey consumes the
+	// next key event and writes it into that field.
+	recordingHotkey string
+	// hotkeyConflict names the field whose new combination clashes with
+	// another hotkey, for the settings page to show (cleared on the next pick).
+	hotkeyConflict string
 	// SyncStatus reports the sync engine's status to the settings page (the
 	// app wires App.SyncStatus); nil renders the disabled line.
 	SyncStatus func() syncStatusView
@@ -637,12 +650,13 @@ func (m *SettingsModel) Page(c ui.C) {
 				changed = true
 			}
 
-			// ---- Shortcuts (display) ----
+			// ---- Shortcuts (editable) ----
 			sectionHeader(c, i18n.T("settings_section_shortcuts"))
-			ui.Text(c, i18n.T("global_hotkey")+": "+m.Store.OpenHotkey).Muted()
-			ui.Text(c, i18n.T("search_hotkey_label")+": "+m.Store.SearchHotkey).Muted()
-			ui.Text(c, i18n.T("sequential_paste_hotkey_label")+": "+m.Store.SequentialHotkey).Muted()
-			ui.Text(c, i18n.T("plain_paste_hotkey_label")+": "+m.Store.PlainPasteHotkey).Muted()
+			ui.Text(c, i18n.T("hotkey_click_hint")).Muted().FontSize(12)
+			m.hotkeyRow(c, "open")
+			m.hotkeyRow(c, "search")
+			m.hotkeyRow(c, "sequential")
+			m.hotkeyRow(c, "plain")
 			ui.Text(c, i18n.T("quick_paste_modifier")+": "+quickPasteModifierLabel(m.Store.QuickPasteModifier)).Muted()
 
 			// ---- P3 sync surface ----
@@ -832,6 +846,139 @@ func quickPasteModifierLabel(modifier string) string {
 		return i18n.T("quick_paste_modifier_win")
 	default:
 		return i18n.T("quick_paste_modifier_disabled")
+	}
+}
+
+// hotkeyFields maps a field name to its store pointer and display label.
+func (m *SettingsModel) hotkeyField(name string) (*string, string) {
+	switch name {
+	case "open":
+		return &m.Store.OpenHotkey, i18n.T("global_hotkey")
+	case "search":
+		return &m.Store.SearchHotkey, i18n.T("search_hotkey_label")
+	case "sequential":
+		return &m.Store.SequentialHotkey, i18n.T("sequential_paste_hotkey_label")
+	case "plain":
+		return &m.Store.PlainPasteHotkey, i18n.T("plain_paste_hotkey_label")
+	}
+	return nil, ""
+}
+
+// hotkeyTaken reports whether combo (a "Alt+C" string) is already used by a
+// field other than skip. It is the conflict check behind the recording row.
+func (m *SettingsModel) hotkeyTaken(combo, skip string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	for _, name := range []string{"open", "search", "sequential", "plain"} {
+		if name == skip {
+			continue
+		}
+		field, _ := m.hotkeyField(name)
+		if field != nil && norm(*field) == norm(combo) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyEventToHotkey maps a key event to a "Mod+Key" hotkey string, the form the
+// store and parseHotkey use. A lone modifier or an unknown key gives "".
+func keyEventToHotkey(e gfx.KeyEvent) string {
+	// A printable key carries its character in Text (the driver leaves Key at
+	// KeyUnknown for it); named keys carry the Key. Either can start a combo.
+	var key string
+	switch {
+	case e.Key == gfx.KeySpace:
+		key = "Space"
+	case e.Key == gfx.KeyEnter:
+		key = "Enter"
+	case e.Key == gfx.KeyEscape:
+		key = "Escape"
+	case e.Key == gfx.KeyTab:
+		key = "Tab"
+	case e.Key >= gfx.KeyF1 && e.Key <= gfx.KeyF12:
+		key = "F" + itoa(int(e.Key-gfx.KeyF1)+1)
+	case len([]rune(e.Text)) == 1:
+		key = strings.ToUpper(e.Text)
+	case e.Key != gfx.KeyUnknown:
+		return ""
+	default:
+		return ""
+	}
+	if key == "" {
+		return ""
+	}
+	var parts []string
+	if e.Modifiers&gfx.ModifierControl != 0 {
+		parts = append(parts, "Ctrl")
+	}
+	if e.Modifiers&gfx.ModifierAlt != 0 {
+		parts = append(parts, "Alt")
+	}
+	if e.Modifiers&gfx.ModifierShift != 0 {
+		parts = append(parts, "Shift")
+	}
+	if e.Modifiers&gfx.ModifierMeta != 0 {
+		parts = append(parts, "Super")
+	}
+	parts = append(parts, key)
+	return strings.Join(parts, "+")
+}
+
+// recordHotkey consumes one key event into the recording field. A combination
+// with no modifier is ignored (a hotkey needs one); a combination another field
+// already uses sets hotkeyConflict and is NOT stored. On success the field is
+// written, persisted and OnSave fires (the app re-registers the hotkeys).
+func (m *SettingsModel) recordHotkey(e gfx.KeyEvent) bool {
+	if m.recordingHotkey == "" {
+		return false
+	}
+	combo := keyEventToHotkey(e)
+	if combo == "" {
+		return true // consumed, nothing recorded (an unknown key)
+	}
+	// A lone modifier press (no real key beyond the modifier) is not a combo.
+	parts := strings.Split(combo, "+")
+	if len(parts) < 2 {
+		return true
+	}
+	f, _ := m.hotkeyField(m.recordingHotkey)
+	if f == nil {
+		m.recordingHotkey = ""
+		return true
+	}
+	if m.hotkeyTaken(combo, m.recordingHotkey) {
+		m.hotkeyConflict = m.recordingHotkey
+		m.recordingHotkey = ""
+		return true
+	}
+	*f = combo
+	m.hotkeyConflict = ""
+	m.recordingHotkey = ""
+	m.persist()
+	return true
+}
+
+// hotkeyRow is one editable hotkey line: its label, the current combination and
+// a record button. Clicking record starts the capture; the next key event lands
+// in the field (App.recordHotkey) or shows the conflict hint.
+func (m *SettingsModel) hotkeyRow(c ui.C, name string) {
+	field, label := m.hotkeyField(name)
+	if field == nil {
+		return
+	}
+	recording := m.recordingHotkey == name
+	value := *field
+	if recording {
+		value = i18n.T("hotkey_recording")
+	}
+	line := label + ": " + value
+	if m.hotkeyConflict == name {
+		line += "  (" + i18n.T("hotkey_conflict_field") + ")"
+	}
+	ui.Text(c, line).Muted()
+	if ui.Button(c, i18n.T("record_hotkey")).Ghost().Clicked() {
+		m.recordingHotkey = name
+		m.hotkeyConflict = ""
 	}
 }
 
