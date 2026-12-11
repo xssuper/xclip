@@ -1,7 +1,7 @@
 [app]
 name = "TieZ"
 id = "name.tiez.tiez"
-version = "0.1.0"
+version = "0.1.1"
 executable = "tiez"
 package = "./cmd/tiez"
 icon = "assets/icon.png"

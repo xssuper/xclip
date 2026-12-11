@@ -167,3 +167,9 @@ func TestFeedURLConstant(t *testing.T) {
 		t.Fatal("feedURL not a string")
 	}
 }
+
+func TestFeedPublicKeyParses(t *testing.T) {
+	if _, err := update.ParsePublicKey(feedPublicKey); err != nil {
+		t.Fatalf("feedPublicKey does not parse: %v", err)
+	}
+}

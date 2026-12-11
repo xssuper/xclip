@@ -38,6 +38,10 @@ go tool viva update-keygen
 
 # 为 build/ 下的归档签名生成 latest.json + latest.json.sig：
 go tool viva feed -base-url https://tiez.name666.top/ -key update.key
+
+# 或一键（package + feed）：
+bash scripts/make-feed.sh          # nsis+zip
+bash scripts/make-feed.sh --zip    # 仅 zip（无 NSIS 时）
 ```
 
 feed 的公钥（`viva update-keygen` 输出的 public 一行）写进
