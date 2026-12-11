@@ -50,3 +50,12 @@ var iconTrash = gfx.Icon{
 		gfx.MoveTo(14, 11), gfx.LineTo(14, 17),
 	},
 }
+
+// iconClearSearch is Lucide's "x": the clear-search-box affordance.
+var iconClearSearch = gfx.Icon{
+	ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(18, 6), gfx.LineTo(6, 18),
+		gfx.MoveTo(6, 6), gfx.LineTo(18, 18),
+	},
+}

@@ -50,6 +50,14 @@ func (m *MainModel) Page(c ui.C) {
 		if search.Changed() {
 			m.TouchSearch()
 		}
+		// Clear the search box, shown only while there is something to clear so
+		// the toolbar does not carry a dead button on an empty search.
+		if m.Search != "" {
+			if iconAction(c, iconClearSearch, i18nT("clear_search"), theme) {
+				m.Search = ""
+				m.ApplySearch()
+			}
+		}
 		if ui.Button(c, i18nT("clear_history")).Outline().Clicked() {
 			m.ConfirmClear = true
 		}

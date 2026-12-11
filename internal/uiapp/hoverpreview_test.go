@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
+	"xclip/internal/i18n"
 	"xclip/internal/store"
 )
 
@@ -137,5 +138,53 @@ func TestThumbnailClickSelectsRow(t *testing.T) {
 	// clicking its thumbnail must have made it the list's choice.
 	if got := m.List.Selected(); got != 0 {
 		t.Fatalf("thumbnail click did not select the row: selected = %d, want 0", got)
+	}
+}
+
+// TestClearSearchButton: with text in the search box a clear (✕) affordance is
+// offered; clicking it empties the box and re-queries. With an empty box the
+// button is not drawn (no dead control).
+func TestClearSearchButton(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "meeting notes", Preview: "meeting notes"},
+		store.Entry{Content: "groceries", Preview: "groceries"},
+	)
+	m.Search = "meeting"
+	m.Refresh()
+
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 760, Height: 520}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+
+	// The clear affordance carries the clear_search tooltip/label.
+	driver.Paint()
+	idx := -1
+	for i, h := range driver.Snapshot().Hits {
+		if h.Label == i18n.T("clear_search") || h.Hint == i18n.T("clear_search") {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatal("clear-search affordance missing while the box has text")
+	}
+	b := driver.Snapshot().Hits[idx].Bounds
+	if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	driver.Paint()
+
+	if m.Search != "" {
+		t.Fatalf("clear-search did not empty the box: %q", m.Search)
+	}
+	// With the box empty the affordance is gone.
+	for _, h := range driver.Snapshot().Hits {
+		if h.Label == i18n.T("clear_search") || h.Hint == i18n.T("clear_search") {
+			t.Fatal("clear-search affordance survived an empty box")
+		}
 	}
 }
