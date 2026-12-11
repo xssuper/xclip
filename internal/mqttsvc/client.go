@@ -51,6 +51,11 @@ type Client struct {
 	writeMu   sync.Mutex
 	conn      net.Conn
 	connected bool
+	// lastPong is when a PINGRESP last arrived. A half-open connection (the
+	// peer died silently) accepts writes for minutes until TCP's retransmit
+	// timeout fires; comparing against lastPong in the ping loop detects it in
+	// one keepalive interval instead.
+	lastPong int64
 	// generation counts connections: a stale read loop (its conn already
 	// replaced) must not clear the state of the live one.
 	generation uint64
@@ -68,7 +73,6 @@ type Client struct {
 	stopped        bool
 	pending        map[uint16]chan subackResult // QoS 1 packet ids awaiting PUBACK/SUBACK
 	nextID         uint16
-	retained       map[string][]byte // last retained message per topic
 
 	wg sync.WaitGroup
 }
@@ -82,11 +86,10 @@ func New(cfg Config) (*Client, error) {
 		cfg.Port = 1883
 	}
 	return &Client{
-		cfg:      cfg,
-		stop:     make(chan struct{}, 1),
-		restart:  make(chan struct{}, 1),
-		pending:  map[uint16]chan subackResult{},
-		retained: map[string][]byte{},
+		cfg:     cfg,
+		stop:    make(chan struct{}, 1),
+		restart: make(chan struct{}, 1),
+		pending: map[uint16]chan subackResult{},
 	}, nil
 }
 
@@ -146,8 +149,14 @@ func (c *Client) Dial() error {
 	c.mu.Lock()
 	c.generation++
 	gen := c.generation
+	// Close the connection this generation owned: relying on the GC finaliser
+	// left the fd (and the broker's session) hanging until keepalive expired.
+	prev := c.conn
 	c.conn = conn
 	c.mu.Unlock()
+	if prev != nil && prev != conn {
+		_ = prev.Close()
+	}
 	if err := c.handshake(); err != nil {
 		conn.Close()
 		c.mu.Lock()
@@ -160,6 +169,9 @@ func (c *Client) Dial() error {
 	}
 	c.mu.Lock()
 	c.connected = true
+	// Start the half-open clock at connect time: the first PINGRESP resets it,
+	// and a peer that never answers is caught two keepalive intervals in.
+	c.lastPong = time.Now().UnixMilli()
 	onStatus := c.onStatus
 	onConnect := c.onConnect
 	c.mu.Unlock()
@@ -208,8 +220,15 @@ func (c *Client) pingLoop(gen uint64) {
 		case <-check.C:
 			c.mu.Lock()
 			alive := c.connected && c.generation == gen
+			lastPong := c.lastPong
 			c.mu.Unlock()
 			if !alive {
+				return
+			}
+			// No PINGRESP for two keepalive intervals: the peer is gone but the
+			// socket has not errored yet (half-open). Drop it so Run reconnects.
+			if lastPong > 0 && time.Now().UnixMilli()-lastPong > int64(keepAlive*2*1000) {
+				c.setDisconnected(gen)
 				return
 			}
 		case <-c.stop:
@@ -302,6 +321,12 @@ func (c *Client) Subscribe(topic string) error {
 		}
 		return nil
 	case <-deadline:
+		// Drop the pending entry: leaving it meant a late SUBACK could close a
+		// channel whose id was already reused, acking the wrong packet, and the
+		// table grew to 65535 entries on a long-lived connection.
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
 		return errors.New("mqtt: SUBACK timeout")
 	}
 }
@@ -339,13 +364,15 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool) er
 		if err2 := c.rewrite(header, body); err2 != nil {
 			return err
 		}
-		return c.awaitPuback(ack, qos)
+		return c.awaitPuback(ack, id, qos)
 	}
-	return c.awaitPuback(ack, qos)
+	return c.awaitPuback(ack, id, qos)
 }
 
 // awaitPuback waits for the QoS 1 acknowledgement (qos != 1 returns at once).
-func (c *Client) awaitPuback(ack chan subackResult, qos byte) error {
+// QoS 2 is not implemented: the caller asks for it and gets QoS 1 delivery, so
+// Publish rejects it explicitly rather than downgrading in silence.
+func (c *Client) awaitPuback(ack chan subackResult, id uint16, qos byte) error {
 	if qos != 1 {
 		return nil
 	}
@@ -354,6 +381,9 @@ func (c *Client) awaitPuback(ack chan subackResult, qos byte) error {
 	case <-ack:
 		return nil
 	case <-deadline:
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
 		return errors.New("mqtt: PUBACK timeout")
 	}
 }
@@ -457,7 +487,11 @@ func (c *Client) readLoop(gen uint64) {
 				c.mu.Unlock()
 			}
 		case pktPingResp:
-			// Keepalive answered.
+			// Keepalive answered: note it so the ping loop can tell a half-open
+			// connection from a live one.
+			c.mu.Lock()
+			c.lastPong = time.Now().UnixMilli()
+			c.mu.Unlock()
 		}
 	}
 }
@@ -481,11 +515,10 @@ func (c *Client) handlePublish(typeByte byte, body []byte) {
 		rest = rest[2:]
 	}
 	payload := append([]byte{}, rest...)
-	if retain {
-		c.mu.Lock()
-		c.retained[topic] = payload
-		c.mu.Unlock()
-	}
+	// `retain` is deliberately not cached: dedup of a redelivered retained
+	// message is the handler's retained-digest job (TieZ's
+	// first_delivery_of_retained), and the map here was written and never read.
+	_ = retain
 	c.mu.Lock()
 	fn := c.onMessage
 	c.mu.Unlock()
@@ -509,10 +542,14 @@ func (c *Client) setDisconnected(gen uint64) {
 		return
 	}
 	was := c.connected
+	old := c.conn
 	c.connected = false
 	c.conn = nil
 	onStatus := c.onStatus
 	c.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 	if was && onStatus != nil {
 		onStatus(false)
 	}

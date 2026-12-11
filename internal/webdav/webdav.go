@@ -76,8 +76,10 @@ func (c *Client) urlFor(rel string) string {
 	return joined
 }
 
-// escapeSegment percent-encodes one path segment (url.PathEscape keeps "/"
-// and encodes spaces as %20 — exactly what a request line needs).
+// escapeSegment percent-encodes one path segment (spaces become %20 — what a
+// request line needs). It does NOT keep "/": PathEscape escapes a slash to
+// %2F, which is correct here only because urlFor splits on "/" first and hands
+// escapeSegment one slash-free segment at a time.
 func escapeSegment(seg string) string {
 	return url.PathEscape(seg)
 }
@@ -253,24 +255,6 @@ func (c *Client) isCollection(rel string) bool {
 	return code == http.StatusMultiStatus || code == http.StatusOK
 }
 
-// Exists reports whether a resource exists (PROPFIND Depth:0; 404 is false).
-func (c *Client) Exists(rel string) (bool, error) {
-	resp, err := c.doDepth("PROPFIND", rel, nil, "application/xml", "0")
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusMultiStatus:
-		return true, nil
-	case http.StatusNotFound:
-		return false, nil
-	default:
-		return false, fmt.Errorf("webdav: PROPFIND %s: %s", rel, resp.Status)
-	}
-}
-
 // propfindResponse is one <d:response> of a multistatus body.
 type propfindResponse struct {
 	Href string `xml:"href"`
@@ -351,15 +335,40 @@ func (c *Client) Get(rel string) ([]byte, error) {
 
 // GetFound reads a resource's body; a 404 reports found=false (head.json and
 // the snapshots may legitimately not exist yet).
+// Exists reports whether a resource exists (PROPFIND Depth:0; 404 is false).
+func (c *Client) Exists(rel string) (bool, error) {
+	resp, err := c.doDepth("PROPFIND", rel, nil, "application/xml", "0")
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusMultiStatus:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	default:
+		return false, fmt.Errorf("webdav: PROPFIND %s: %s", rel, resp.Status)
+	}
+}
+
 func (c *Client) GetFound(rel string) ([]byte, bool, error) {
 	resp, err := c.Do("GET", rel, nil, "")
 	if err != nil {
 		return nil, false, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	// Read one byte past the cap: hitting the cap WITH more to come means the
+	// snapshot is larger than the limit, and a truncated JSON would otherwise
+	// fail to parse and be reported as "corrupt or missing" (TieZ has no cap).
+	const cap64 = 64 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, cap64+1))
 	if err != nil {
 		return nil, false, err
+	}
+	if len(data) > cap64 {
+		return nil, false, fmt.Errorf("webdav: GET %s: larger than %d MiB", rel, cap64>>20)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -486,5 +495,3 @@ func DevicePath(device string) string { return DevicesPath + "/" + device + ".js
 
 // SettingsPathFor is one device's settings snapshot file.
 func SettingsPathFor(device string) string { return SettingsPath + "/" + device + ".json" }
-
-var _ = url.PathEscape // reserved for future encoded paths

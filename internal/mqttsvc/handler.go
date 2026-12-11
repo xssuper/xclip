@@ -197,11 +197,12 @@ func newEventID() string {
 
 // Handler routes the broker's messages: notices wake the sync, clipboard
 // text feeds the ingest hook. It owns the E2E key handling and the replay
-// protection (512 FIFO ids, ±10-minute freshness, retained-once).
+// protection; the replay window itself lives in e2e.OpenMqttText (the FIFO and
+// freshness live there, not here — the field this comment used to describe was
+// dead).
 type Handler struct {
 	mu         sync.Mutex
 	notice     NoticeReceiver
-	seen       []string
 	ingest     func(text string)
 	noticeSink func() // called when an accepted notice arrives
 	// persistDigest stores the applied retained digest (the app writes it to
