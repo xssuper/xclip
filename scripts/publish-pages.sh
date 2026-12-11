@@ -26,12 +26,9 @@ cp build/*.exe "$PAGES_DIR/" 2>/dev/null || true
 GIT_DIR="$(cd "$(git rev-parse --git-dir)" && pwd -P)"
 BRANCH="gh-pages"
 
-if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  git worktree add "$PAGES_DIR/wt" "$BRANCH" 2>/dev/null || \
-    git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
-else
-  git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
-fi
+git worktree prune 2>/dev/null || true
+git worktree remove "$PAGES_DIR/wt" --force 2>/dev/null || true
+git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
 
 # Replace the worktree's content with the fresh build output.
 find "$PAGES_DIR/wt" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
@@ -44,11 +41,11 @@ done
 # The zip links are generated from the archives actually published, so a version
 # bump needs no edit here.
 VERSION="$(python3 -c "import json;print(json.load(open('build/latest.json'))['latest']['version'])" 2>/dev/null || echo dev)"
-ZIP_ITEMS=""
+: > "$PAGES_DIR/wt/zip-items.html"
 for f in "$PAGES_DIR/wt/"*.zip; do
   [[ -e "$f" ]] || continue
-  ZIP_ITEMS="$ZIP_ITEMS  <li><a href="$(basename "$f")">Windows 便携版 zip</a>（<code>$(basename "$f")</code>）</li>
-"
+  b="$(basename "$f")"
+	echo "  <li><a href=\"$b\">Windows 便携版 zip</a>（<code>$b</code>）</li>" >> "$PAGES_DIR/wt/zip-items.html"
 done
 
 cat > "$PAGES_DIR/wt/index.html" <<HTML
@@ -68,7 +65,7 @@ cat > "$PAGES_DIR/wt/index.html" <<HTML
 <p>剪贴板管理器（Go × Viva）· v$VERSION</p>
 <ul>
   <li><a href="latest.json">更新 feed</a>（<code>latest.json</code> + <code>latest.json.sig</code>）</li>
-$(printf '%b' "$ZIP_ITEMS")  <li><a href="https://github.com/xssuper/xclip">源码仓库</a></li>
+$(cat "$PAGES_DIR/wt/zip-items.html" 2>/dev/null)
 </ul>
 </body>
 </html>
@@ -78,7 +75,9 @@ cd "$PAGES_DIR/wt"
 git add -A
 if ! git diff --cached --quiet; then
   git -c user.name=shrs -c user.email=shrs@local commit -m "pages: feed + archives ($(date -u +%Y-%m-%dT%H:%MZ))"
-  git push origin "$BRANCH"
+  # The branch is a build output, never rebased by hand: force-with-lease keeps
+  # a concurrent publish from being clobbered silently.
+  git push --force-with-lease origin "$BRANCH"
   echo "published gh-pages: $(ls *.json *.sig *.zip 2>/dev/null | tr '\n' ' ')"
 else
   echo "gh-pages unchanged"
