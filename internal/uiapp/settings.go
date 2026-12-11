@@ -723,7 +723,12 @@ func (m *SettingsModel) Page(c ui.C) {
 			// Clear the history. Destructive, so it confirms; the count of what
 			// went is reported under the button.
 			if m.ClearHistory != nil {
-				if ui.Button(c, i18n.T("clear_history")).Outline().Destructive().Clicked() {
+				// A destructive button next to three ordinary ones: say what it
+				// takes with it before the user clicks (the confirm dialog then
+				// repeats it), rather than making them discover it.
+				clearBox := ui.Button(c, i18n.T("clear_history")).Outline().Destructive()
+				applyHint(clearBox, ui.ID(c), i18n.T("clear_history"), []string{i18n.T("clear_history_hint")})
+				if clearBox.Clicked() {
 					m.ConfirmClear = true
 				}
 				if m.ClearReport != "" {
