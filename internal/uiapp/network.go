@@ -92,6 +92,11 @@ func (a *App) wireNetwork() {
 			Host: a.settings.MqttServer, Port: a.settings.MqttPort,
 			User: a.settings.MqttUser, Pass: secrets.MqttPassword,
 			ClientID: a.mqttClientID(), Topic: a.settings.MqttTopic,
+			// TLS is inferred from the port (8883/443) because the settings page
+			// has no protocol switch: TieZ carries an explicit mqtt protocol
+			// selection plus a legacy mqtt_ssl flag, so a TLS broker on a non-standard
+			// port (or plaintext on 8883) is not configurable here. Recorded as a
+			// known gap rather than invented settings for it.
 			SSL: a.settings.MqttPort == 8883 || a.settings.MqttPort == 443,
 		})
 		if err == nil {

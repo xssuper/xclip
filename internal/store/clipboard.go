@@ -244,6 +244,31 @@ func (s *Store) SetTags(id int64, tags []string) error {
 	return tx.Commit()
 }
 
+// TagEditsSince returns the entries whose tags were edited at or after the
+// given time, oldest tag edit first. The sync cursor needs them: SetTags does
+// not move sort_at, so a pure tag edit falls outside a time-window query and
+// would otherwise wait for the next periodic snapshot to reach another device.
+func (s *Store) TagEditsSince(since int64) ([]Entry, error) {
+	if since <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT `+entryColumns+` FROM clipboard_history
+		WHERE tags_updated_at >= ? ORDER BY tags_updated_at`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Entry
+	for rows.Next() {
+		e, err := scanEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // ListFilter narrows and pages the history list.
 type ListFilter struct {
 	Query       string // matched against preview and content (LIKE)
@@ -252,6 +277,11 @@ type ListFilter struct {
 	NoteOnly    bool   // only entries with a non-empty note
 	Offset      int
 	Limit       int
+	// Since, when > 0, keeps only entries touched at or after that time:
+	// sort_at when set, else created_at. The sync cursor uses it so the
+	// incremental pull is filtered in SQL instead of fetching the whole
+	// history (with its content and HTML columns) and discarding most of it.
+	Since int64
 }
 
 // List returns one page of entries (pinned first, then by sort_at descending,
@@ -274,6 +304,10 @@ func (s *Store) List(f ListFilter) ([]Entry, int, error) {
 	}
 	if f.NoteOnly {
 		where = append(where, "note <> ''")
+	}
+	if f.Since > 0 {
+		where = append(where, "(CASE WHEN sort_at > 0 THEN sort_at ELSE created_at END) >= ?")
+		args = append(args, f.Since)
 	}
 	clause := " WHERE " + strings.Join(where, " AND ")
 

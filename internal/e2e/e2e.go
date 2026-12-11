@@ -228,7 +228,10 @@ func (k *Keys) OpenMqttText(payload string, nowMS int64) (string, Reject) {
 }
 
 // rememberID is the replay-protection cache: a FIFO of seen ids, oldest
-// evicted past the cap.
+// evicted past the cap. It is IN MEMORY only — a restart inside the 10-minute
+// window can re-ingest a broker-redelivered message (use_count/last_used_at
+// tick once more). Accepted: content dedup hides almost all of the symptom,
+// and persisting the id set would cost a settings write per message.
 func (k *Keys) rememberID(id string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()

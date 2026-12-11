@@ -25,13 +25,18 @@ type Config struct {
 	ClientID    string
 	Topic       string
 	SSL         bool
+	// TLSInsecure skips broker certificate verification (the user's own broker
+	// with a self-signed cert). The ws:// transport it once reserved room for is
+	// still unwired, so only tcp/tls hosts are dialled.
 	TLSInsecure bool
-	WSPath      string // reserved: the ws:// transport is not wired yet
 }
 
 // keepAlive is the PINGREQ interval (seconds) and the packet ceiling.
 const (
-	keepAlive      = 60
+	// keepAlive is the PINGREQ interval in seconds. TieZ's rumqttc uses 30; 60
+	// halves the keepalive traffic for hosts that are always reachable, and the
+	// half-open check below still catches a dead peer within two intervals.
+	keepAlive = 60
 	maxPacketBytes = 1024 * 1024
 	// stableConnection resets the reconnect counter after a connection of
 	// this length (XClip's STABLE_CONNECTION).
@@ -559,6 +564,18 @@ func (c *Client) setDisconnected(gen uint64) {
 // stopped flag clears and the current connection drops, so a running Run
 // loop dials a fresh one — which re-subscribes through OnConnect.
 func (c *Client) Restart() {
+	// Drain a stop signal left by the previous Close: the backoff select and
+	// the ping loop both consume from c.stop, so a stale signal would end the
+	// NEW Run at once and Restart would look broken. (Restart only revives a
+	// Run that is still alive — a Run that already returned stays returned.)
+	select {
+	case <-c.stop:
+	default:
+	}
+	select {
+	case <-c.restart:
+	default:
+	}
 	c.mu.Lock()
 	c.stopped = false
 	conn := c.conn

@@ -700,23 +700,32 @@ func (e *Engine) fetchSyncable(since int64) ([]store.Entry, error) {
 		all, _, err := e.cfg.Store.List(store.ListFilter{Limit: 1 << 20})
 		return all, err
 	}
-	all, _, err := e.cfg.Store.List(store.ListFilter{Limit: 1 << 20})
+	// Push the cursor into SQL (ListFilter.Since covers sort_at/created_at) so
+	// the incremental pull no longer fetches the WHOLE history — content and
+	// HTML columns included — and throws most of it away in Go. The tag-edit
+	// half (tags_updated_at) has no single-column equivalent, so it stays a
+	// Go-side widening of the SQL window: ask for everything touched since the
+	// cursor OR tag-edited since it, by lowering the SQL bound to the older of
+	// the two only when a tag edit is recent enough to matter. Simpler and
+	// correct: SQL filters on the time window, then the tag check widens it.
+	all, _, err := e.cfg.Store.List(store.ListFilter{Limit: 1 << 20, Since: since})
 	if err != nil {
 		return nil, err
 	}
-	var out []store.Entry
+	// The SQL window covers sort_at/created_at; a tag edit that left both alone
+	// is caught by a second, narrow query (TagEditsSince) rather than by pulling
+	// the whole history a third time.
+	seen := map[int64]bool{}
+	out := make([]store.Entry, 0, len(all))
 	for _, entry := range all {
-		ts := entry.SortAt
-		if ts == 0 {
-			ts = entry.Timestamp
-		}
-		// A tag edit (or any edit that leaves sort_at alone) would otherwise
-		// stay outside the cursor window until the next periodic snapshot — up
-		// to 12h on another device. SetTags stamps tags_updated_at, so treat a
-		// tag edit newer than the cursor as syncable too (TieZ compensates with
-		// edited_ids + tag_edit_times for exactly this).
-		if ts >= since || entry.TagsUpdatedAt >= since {
-			out = append(out, entry)
+		seen[entry.ID] = true
+		out = append(out, entry)
+	}
+	if late, err := e.cfg.Store.TagEditsSince(since); err == nil {
+		for _, entry := range late {
+			if !seen[entry.ID] {
+				out = append(out, entry)
+			}
 		}
 	}
 	return out, nil

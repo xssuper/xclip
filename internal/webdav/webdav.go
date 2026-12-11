@@ -31,7 +31,11 @@ func NewClient(baseURL, user, pass, basePath string) *Client {
 		user:     user,
 		pass:     pass,
 		basePath: strings.Trim(strings.TrimSpace(basePath), "/"),
-		http:     &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			// 30s, where TieZ's reqwest client waits 45s: XClip's WebDAV hosts are
+			// LAN/NAS-local and a 45s stall blocks a sync cycle visibly. Deliberate.
+			Timeout: 30 * time.Second,
+		},
 	}
 }
 
