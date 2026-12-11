@@ -38,7 +38,7 @@ func TestSealUnsealRoundTrip(t *testing.T) {
 		t.Fatal("short archive unsealed")
 	}
 	// Bad magic.
-	badMagic := append([]byte("TIEZXFR\x02"), sealed[8:]...)
+	badMagic := append([]byte("XCLIPFR\x02"), sealed[8:]...)
 	if _, err := Unseal(badMagic, "a-long-enough-password"); err == nil {
 		t.Fatal("bad magic unsealed")
 	}
@@ -88,7 +88,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 	seed("image", "img.png", false) // excluded
 	seed("file", "C:\\f.txt", true) // external → excluded
 
-	path := filepath.Join(dir, "out.tiezxfr")
+	path := filepath.Join(dir, "out.xclipfr")
 	rep, err := Export(src, path, "transfer-password-1234")
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestExportFileExists(t *testing.T) {
 	if _, err := s.Insert(&store.Entry{ContentType: "text", Content: "x", Preview: "x", SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "a.tiezxfr")
+	path := filepath.Join(dir, "a.xclipfr")
 	if _, err := Export(s, path, "pw-password-12345"); err != nil {
 		t.Fatal(err)
 	}

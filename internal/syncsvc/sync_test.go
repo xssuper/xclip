@@ -479,7 +479,7 @@ func TestSettingsEligibleKeys(t *testing.T) {
 	for key, value := range map[string]string{
 		"app.language":          "en",
 		"cloud_sync_webdav_url": "https://x/",
-		"mqtt_client_id":        "tiez_abc",
+		"mqtt_client_id":        "xclip_abc",
 		"e2e_key":               "AAECAwQF",
 		"app.hotkey":            "Alt+G",
 		"cloud_sync_cursor":     "123",

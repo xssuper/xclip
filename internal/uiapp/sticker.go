@@ -58,7 +58,7 @@ func stickerBitmap(e store.Entry) *ui.Bitmap {
 	return &bm
 }
 
-// exportData writes a password-protected TIEZXFR archive of the text history
+// exportData writes a password-protected XCLIPFR archive of the text history
 // (P5 data export): the password comes from the settings model's draft, the
 // destination from a save-file picker; the machine stays awake meanwhile.
 func (a *App) exportData(password string) {
@@ -67,9 +67,9 @@ func (a *App) exportData(password string) {
 	}
 	path, err := app.SaveFile(app.SaveFileOptions{
 		Title:            i18n.T("export_data"),
-		SuggestedName:    "xclip-transfer.tiezxfr",
-		DefaultExtension: "tiezxfr",
-		Filters:          []app.FileFilter{{Name: "TIEZXFR", Pattern: "*.tiezxfr"}},
+		SuggestedName:    "xclip-transfer.xclipfr",
+		DefaultExtension: "xclipfr",
+		Filters:          []app.FileFilter{{Name: "XCLIPFR", Pattern: "*.xclipfr"}},
 	})
 	if err != nil || path == "" {
 		return
@@ -88,7 +88,7 @@ func (a *App) exportData(password string) {
 	a.invalidate()
 }
 
-// importData reads a TIEZXFR archive into the library (P5 data import).
+// importData reads a XCLIPFR archive into the library (P5 data import).
 func (a *App) importData(path, password string) {
 	if path == "" || password == "" {
 		return
@@ -107,11 +107,11 @@ func (a *App) importData(path, password string) {
 	a.invalidate()
 }
 
-// pickImportFile opens the file picker for a TIEZXFR archive.
+// pickImportFile opens the file picker for a XCLIPFR archive.
 func (a *App) pickImportFile(password string) {
 	paths, err := app.OpenFiles(app.OpenFileOptions{
 		Title:   i18n.T("import_data"),
-		Filters: []app.FileFilter{{Name: "TIEZXFR", Pattern: "*.tiezxfr"}},
+		Filters: []app.FileFilter{{Name: "XCLIPFR", Pattern: "*.xclipfr"}},
 	})
 	if err != nil || len(paths) == 0 {
 		return

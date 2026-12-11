@@ -481,7 +481,7 @@ type SettingsModel struct {
 	// hides the button. ImportReport renders the last import's result.
 	OpenImport   func()
 	ImportReport func() *imps.Report
-	// ExportData/ImportData/PickImportFile drive the TIEZXFR transfer (P5);
+	// ExportData/ImportData/PickImportFile drive the XCLIPFR transfer (P5);
 	// TransferPasswordDraft is the password field's buffer; TransferReport
 	// renders the last transfer's result and its error.
 	ExportData            func(password string)
@@ -677,7 +677,7 @@ func (m *SettingsModel) Page(c ui.C) {
 					ui.Text(c, importReportLine(rep)).Muted().FontSize(12)
 				}
 			}
-			// TIEZXFR transfer (export/import between devices or copies).
+			// XCLIPFR transfer (export/import between devices or copies).
 			m.secretSetting(c, &m.TransferPasswordDraft, i18n.T("secure_transfer_password"), i18n.T("secure_transfer_password_placeholder"), nil)
 			if m.ExportData != nil && ui.Button(c, i18n.T("export_data")).Outline().Clicked() {
 				m.ExportData(m.TransferPasswordDraft)
@@ -743,7 +743,7 @@ func importReportLine(rep *imps.Report) string {
 	return line
 }
 
-// transferReportLine renders the TIEZXFR transfer's outcome.
+// transferReportLine renders the XCLIPFR transfer's outcome.
 func transferReportLine(rep *xfer.Report) string {
 	return i18n.T("secure_transfer_desc_short") + ": " + itoa(rep.Transferred) + " / " + itoa(rep.Excluded)
 }

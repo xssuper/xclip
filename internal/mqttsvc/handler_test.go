@@ -8,24 +8,24 @@ import (
 
 func TestNoticeTopicAndScope(t *testing.T) {
 	// The topic is the trimmed mqtt topic's sha256 under the namespace.
-	got := NotificationTopic("xclip/tiez_abc")
+	got := NotificationTopic("xclip/xclip_abc")
 	if !strings.HasPrefix(got, "xclip-sync/v1/") || !strings.HasSuffix(got, "/changed") {
 		t.Fatalf("topic = %q", got)
 	}
 	// Surrounding whitespace and trailing slashes are trimmed (upstream's
 	// trim→trim_end('/') order: a space BEFORE a slash survives, exactly
 	// as the Rust original keeps it).
-	if NotificationTopic("xclip/tiez_abc   ") != got {
+	if NotificationTopic("xclip/xclip_abc   ") != got {
 		t.Fatal("trailing whitespace not trimmed")
 	}
-	if NotificationTopic("xclip/tiez_abc///") != got {
+	if NotificationTopic("xclip/xclip_abc///") != got {
 		t.Fatal("trailing slashes not trimmed")
 	}
-	if NotificationTopic("xclip/tiez_abc /") == got {
+	if NotificationTopic("xclip/xclip_abc /") == got {
 		t.Fatal("space-before-slash should survive (upstream fidelity)")
 	}
 	// A different topic gives a different notice topic.
-	if NotificationTopic("xclip/tiez_xyz") == got {
+	if NotificationTopic("xclip/xclip_xyz") == got {
 		t.Fatal("topics collide")
 	}
 	// The scope: url (fragment/credentials stripped, trailing slash removed)
@@ -58,14 +58,14 @@ func TestNoticeTopicAndScope(t *testing.T) {
 }
 
 func TestRouteNoticeVsClipboard(t *testing.T) {
-	own := NotificationTopic("xclip/tiez_x")
+	own := NotificationTopic("xclip/xclip_x")
 	if RoutePublish(own, own) != RouteSyncNotice {
 		t.Fatal("own notice topic misrouted")
 	}
 	if RoutePublish("xclip-sync/v1/deadbeef/changed", own) != RouteIgnore {
 		t.Fatal("foreign notice became clipboard text")
 	}
-	if RoutePublish("xclip/tiez_x", own) != RouteClipboard {
+	if RoutePublish("xclip/xclip_x", own) != RouteClipboard {
 		t.Fatal("clipboard topic misrouted")
 	}
 }
@@ -132,18 +132,18 @@ func TestHandlerE2ERejections(t *testing.T) {
 	// A keyless handler: plaintext in, tze1 ignored.
 	var got []string
 	h := NewHandler(HandlerConfig{
-		OwnDevice: "dev-a", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-a", OwnTopic: "xclip/xclip_x",
 		Ingest: func(text string) { got = append(got, text) },
 	})
-	h.Message("xclip/tiez_x", []byte("plain hello"), false)
-	h.Message("xclip/tiez_x", []byte("tze1:abc"), false)
+	h.Message("xclip/xclip_x", []byte("plain hello"), false)
+	h.Message("xclip/xclip_x", []byte("tze1:abc"), false)
 	if len(got) != 1 || got[0] != "plain hello" {
 		t.Fatalf("keyless ingest = %v", got)
 	}
 	// A keyed handler: the rejector decides.
 	got = nil
 	keyed := NewHandler(HandlerConfig{
-		OwnDevice: "dev-a", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-a", OwnTopic: "xclip/xclip_x",
 		Ingest: func(text string) { got = append(got, text) },
 		OpenMqtt: func(payload string, nowMS int64) (string, Rejector) {
 			if strings.HasPrefix(strings.TrimSpace(payload), "tze1:") {
@@ -152,15 +152,15 @@ func TestHandlerE2ERejections(t *testing.T) {
 			return "", RejectNotEncrypted
 		},
 	})
-	keyed.Message("xclip/tiez_x", []byte("plaintext"), false) // rejected: not encrypted
-	keyed.Message("xclip/tiez_x", []byte("tze1:box"), false)  // accepted
+	keyed.Message("xclip/xclip_x", []byte("plaintext"), false) // rejected: not encrypted
+	keyed.Message("xclip/xclip_x", []byte("tze1:box"), false)  // accepted
 	if len(got) != 1 || got[0] != "sealed" {
 		t.Fatalf("keyed ingest = %v", got)
 	}
 	// Replay: the same id twice → one ingest.
 	got = nil
 	replay := NewHandler(HandlerConfig{
-		OwnDevice: "dev-a", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-a", OwnTopic: "xclip/xclip_x",
 		Ingest: func(text string) { got = append(got, text) },
 		OpenMqtt: func(payload string, nowMS int64) (string, Rejector) {
 			// The handler itself dedups ids via rememberID only when the
@@ -171,8 +171,8 @@ func TestHandlerE2ERejections(t *testing.T) {
 	})
 	// rememberID is the handler's own cache; wire it through Message by
 	// checking the id in the payload.
-	replay.Message("xclip/tiez_x", []byte(`{"msg":"dup","timestamp":1,"id":"same"}`), false)
-	replay.Message("xclip/tiez_x", []byte(`{"msg":"dup","timestamp":1,"id":"same"}`), false)
+	replay.Message("xclip/xclip_x", []byte(`{"msg":"dup","timestamp":1,"id":"same"}`), false)
+	replay.Message("xclip/xclip_x", []byte(`{"msg":"dup","timestamp":1,"id":"same"}`), false)
 	// Both carried the same id but the adapter has no id awareness; the
 	// handler dedups at the e2e layer in production. Assert what the
 	// handler itself guarantees: retained-once below.
@@ -181,26 +181,26 @@ func TestHandlerE2ERejections(t *testing.T) {
 func TestHandlerRetainedOnce(t *testing.T) {
 	var got []string
 	h := NewHandler(HandlerConfig{
-		OwnDevice: "dev-a", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-a", OwnTopic: "xclip/xclip_x",
 		Ingest: func(text string) { got = append(got, text) },
 	})
-	h.Message("xclip/tiez_x", []byte("retained msg"), true)
-	h.Message("xclip/tiez_x", []byte("retained msg"), true) // redelivery: ignored
+	h.Message("xclip/xclip_x", []byte("retained msg"), true)
+	h.Message("xclip/xclip_x", []byte("retained msg"), true) // redelivery: ignored
 	if len(got) != 1 {
 		t.Fatalf("retained applied %d times", len(got))
 	}
 	// A digest from a previous run suppresses it across restarts.
 	h2 := NewHandler(HandlerConfig{
-		OwnDevice: "dev-a", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-a", OwnTopic: "xclip/xclip_x",
 		Ingest: func(text string) { got = append(got, text) },
 	})
 	h2.SetRetainedDigest(h.RetainedDigest())
-	h2.Message("xclip/tiez_x", []byte("retained msg"), true)
+	h2.Message("xclip/xclip_x", []byte("retained msg"), true)
 	if len(got) != 1 {
 		t.Fatalf("restart re-applied the retained message: %v", got)
 	}
 	// A NEW retained payload still gets through.
-	h.Message("xclip/tiez_x", []byte("retained two"), true)
+	h.Message("xclip/xclip_x", []byte("retained two"), true)
 	if len(got) != 2 || got[1] != "retained two" {
 		t.Fatalf("new retained lost: %v", got)
 	}
@@ -209,7 +209,7 @@ func TestHandlerRetainedOnce(t *testing.T) {
 func TestHandlerNoticeWakesSync(t *testing.T) {
 	var woke int
 	h := NewHandler(HandlerConfig{
-		OwnDevice: "dev-a", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-a", OwnTopic: "xclip/xclip_x",
 		NoticeSink: func() { woke++ },
 	})
 	h.SetScope("thescope")
@@ -217,14 +217,14 @@ func TestHandlerNoticeWakesSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.Message(NotificationTopic("xclip/tiez_x"), notice, false)
+	h.Message(NotificationTopic("xclip/xclip_x"), notice, false)
 	if woke != 1 {
 		t.Fatalf("woke = %d", woke)
 	}
 	// Echo and duplicate do not wake again.
-	h.Message(NotificationTopic("xclip/tiez_x"), notice, false)
+	h.Message(NotificationTopic("xclip/xclip_x"), notice, false)
 	own, _ := EncodeNotice("thescope", "dev-a")
-	h.Message(NotificationTopic("xclip/tiez_x"), own, false)
+	h.Message(NotificationTopic("xclip/xclip_x"), own, false)
 	if woke != 1 {
 		t.Fatalf("woke after echo/duplicate = %d", woke)
 	}
@@ -277,20 +277,20 @@ func itoa64(n int64) string {
 func TestRetainedDigestPersists(t *testing.T) {
 	var persisted []string
 	h := NewHandler(HandlerConfig{
-		OwnDevice: "dev-a", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-a", OwnTopic: "xclip/xclip_x",
 		PersistDigest: func(d string) { persisted = append(persisted, d) },
 	})
-	h.Message("xclip/tiez_x", []byte("retained x"), true)
+	h.Message("xclip/xclip_x", []byte("retained x"), true)
 	if len(persisted) != 1 {
 		t.Fatalf("digest persisted %d times", len(persisted))
 	}
 	// The second delivery of the same payload: no re-apply, no re-persist.
-	h.Message("xclip/tiez_x", []byte("retained x"), true)
+	h.Message("xclip/xclip_x", []byte("retained x"), true)
 	if len(persisted) != 1 {
 		t.Fatalf("redelivery re-persisted: %v", persisted)
 	}
 	// A different retained payload persists again.
-	h.Message("xclip/tiez_x", []byte("retained y"), true)
+	h.Message("xclip/xclip_x", []byte("retained y"), true)
 	if len(persisted) != 2 {
 		t.Fatalf("new payload not persisted: %v", persisted)
 	}

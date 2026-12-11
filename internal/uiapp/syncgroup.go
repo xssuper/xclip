@@ -71,7 +71,7 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		sec.SaveSecrets()
 		changed = true
 	})
-	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "xclip/tiez_…")
+	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "xclip/xclip_…")
 	if m.toggle("mqttNotification", &m.Store.MqttNotification, nil) {
 		changed = true
 	}

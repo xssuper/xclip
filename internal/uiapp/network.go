@@ -217,7 +217,7 @@ func (a *App) deviceID() string {
 // mqttClientID is the broker session id: derived from the device id so two
 // machines sharing a topic never collide (XClip's default_client_id).
 func (a *App) mqttClientID() string {
-	return "tiez_" + shortHash(a.deviceID())
+	return "xclip_" + shortHash(a.deviceID())
 }
 
 func shortHash(s string) string {

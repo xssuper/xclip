@@ -184,7 +184,7 @@ func (b *fakeBroker) lastConnect(t *testing.T) []byte {
 func testClient(t *testing.T, b *fakeBroker) *Client {
 	t.Helper()
 	host, port := b.addr(t)
-	c, err := New(Config{Host: host, Port: port, ClientID: "tiez_test", Topic: "xclip/tiez_x"})
+	c, err := New(Config{Host: host, Port: port, ClientID: "xclip_test", Topic: "xclip/xclip_x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,9 +203,9 @@ func TestPacketRoundTrip(t *testing.T) {
 		t.Fatalf("varlen(16384) = %v", got)
 	}
 	// String round trip.
-	b := appendString(nil, "xclip/tiez_x")
+	b := appendString(nil, "xclip/xclip_x")
 	topic, rest, ok := readString(b)
-	if !ok || topic != "xclip/tiez_x" || len(rest) != 0 {
+	if !ok || topic != "xclip/xclip_x" || len(rest) != 0 {
 		t.Fatalf("string round trip = %q %v %v", topic, rest, ok)
 	}
 	// Packet round trip through a pipe.
@@ -228,7 +228,7 @@ func TestPacketRoundTrip(t *testing.T) {
 func TestConnectHandshake(t *testing.T) {
 	b := newBroker(t)
 	host, port := b.addr(t)
-	c, _ := New(Config{Host: host, Port: port, ClientID: "tiez_user", User: "mu", Pass: "mp"})
+	c, _ := New(Config{Host: host, Port: port, ClientID: "xclip_user", User: "mu", Pass: "mp"})
 	if err := c.Dial(); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestConnectHandshake(t *testing.T) {
 		t.Fatalf("connect flags = %x, want clean session + user + pass", flags)
 	}
 	id, rest, ok := readString(body)
-	if !ok || id != "tiez_user" {
+	if !ok || id != "xclip_user" {
 		t.Fatalf("client id = %q", id)
 	}
 	user, rest, ok := readString(rest)
@@ -273,7 +273,7 @@ func TestPublishSubscribeQoS1(t *testing.T) {
 	sub.OnMessage(func(topic string, payload []byte, retain bool) {
 		got <- topic + "|" + string(payload)
 	})
-	if err := sub.Subscribe("xclip/tiez_x"); err != nil {
+	if err := sub.Subscribe("xclip/xclip_x"); err != nil {
 		t.Fatal(err)
 	}
 	// Let the broker register the subscription.
@@ -287,12 +287,12 @@ func TestPublishSubscribeQoS1(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := pub.Publish("xclip/tiez_x", []byte("hello mqtt"), 1, false); err != nil {
+	if err := pub.Publish("xclip/xclip_x", []byte("hello mqtt"), 1, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case msg := <-got:
-		if msg != "xclip/tiez_x|hello mqtt" {
+		if msg != "xclip/xclip_x|hello mqtt" {
 			t.Fatalf("message = %q", msg)
 		}
 	case <-time.After(2 * time.Second):
@@ -344,7 +344,7 @@ func TestReconnectBackoff(t *testing.T) {
 func TestRunReconnectsAfterBrokerDrop(t *testing.T) {
 	b := newBroker(t)
 	host, port := b.addr(t)
-	c, err := New(Config{Host: host, Port: port, ClientID: "tiez_retry"})
+	c, err := New(Config{Host: host, Port: port, ClientID: "xclip_retry"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestHandshakeRefused(t *testing.T) {
 func TestOnConnectFiresOnEveryDial(t *testing.T) {
 	b := newBroker(t)
 	host, port := b.addr(t)
-	c, _ := New(Config{Host: host, Port: port, ClientID: "tiez_resub"})
+	c, _ := New(Config{Host: host, Port: port, ClientID: "xclip_resub"})
 	var connects int
 	c.OnConnect(func() { connects++ })
 	if err := c.Dial(); err != nil {
@@ -426,7 +426,7 @@ func TestOnConnectFiresOnEveryDial(t *testing.T) {
 func TestRestartAllowsRunAgain(t *testing.T) {
 	b := newBroker(t)
 	host, port := b.addr(t)
-	c, _ := New(Config{Host: host, Port: port, ClientID: "tiez_restart"})
+	c, _ := New(Config{Host: host, Port: port, ClientID: "xclip_restart"})
 	done := make(chan struct{})
 	go func() { c.Run(); close(done) }()
 	deadline := time.Now().Add(3 * time.Second)

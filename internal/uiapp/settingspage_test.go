@@ -440,7 +440,7 @@ func TestSettingsP3RoundTrip(t *testing.T) {
 		CloudSyncBasePath: "my-sync", CloudSyncIntervalSec: 300, CloudSyncSnapshotInterval: 60,
 		CloudSyncContent: ContentPrefs{Text: true, Image: false, FilePath: true, Emoji: false},
 		MqttEnabled:      true, MqttServer: "broker.example", MqttPort: 8883,
-		MqttUser: "mu", MqttTopic: "xclip/tiez_x", MqttNotification: false,
+		MqttUser: "mu", MqttTopic: "xclip/xclip_x", MqttNotification: false,
 		E2EFingerprint: "ABCD-1234",
 	}
 	st.Save(s)
@@ -453,7 +453,7 @@ func TestSettingsP3RoundTrip(t *testing.T) {
 		t.Fatalf("prefs round trip: %+v", back.CloudSyncContent)
 	}
 	if !back.MqttEnabled || back.MqttServer != "broker.example" || back.MqttPort != 8883 ||
-		back.MqttUser != "mu" || back.MqttTopic != "xclip/tiez_x" || back.MqttNotification ||
+		back.MqttUser != "mu" || back.MqttTopic != "xclip/xclip_x" || back.MqttNotification ||
 		back.E2EFingerprint != "ABCD-1234" {
 		t.Fatalf("mqtt round trip: %+v", back)
 	}

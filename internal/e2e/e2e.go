@@ -46,15 +46,15 @@ const (
 func (k Kind) AAD() string {
 	switch k {
 	case KindMqtt:
-		return "tiez-e2e-v1/mqtt"
+		return "xclip-e2e-v1/mqtt"
 	case KindSnapshot:
-		return "tiez-e2e-v1/snapshot"
+		return "xclip-e2e-v1/snapshot"
 	case KindOps:
-		return "tiez-e2e-v1/ops"
+		return "xclip-e2e-v1/ops"
 	case KindSettings:
-		return "tiez-e2e-v1/settings"
+		return "xclip-e2e-v1/settings"
 	case KindBlob:
-		return "tiez-e2e-v1/blob"
+		return "xclip-e2e-v1/blob"
 	}
 	return ""
 }
@@ -79,9 +79,9 @@ func FromMaster(master [32]byte) *Keys {
 	upper := fmt.Sprintf("%02X%02X%02X%02X", digest[0], digest[1], digest[2], digest[3])
 	return &Keys{
 		master:      master,
-		mqttKey:     hmacSHA256(master[:], []byte("tiez-e2e-v1 mqtt")),
-		webdavKey:   hmacSHA256(master[:], []byte("tiez-e2e-v1 webdav")),
-		blobNameKey: hmacSHA256(master[:], []byte("tiez-e2e-v1 blob-name")),
+		mqttKey:     hmacSHA256(master[:], []byte("xclip-e2e-v1 mqtt")),
+		webdavKey:   hmacSHA256(master[:], []byte("xclip-e2e-v1 webdav")),
+		blobNameKey: hmacSHA256(master[:], []byte("xclip-e2e-v1 blob-name")),
 		fingerprint: upper[:4] + "-" + upper[4:],
 	}
 }

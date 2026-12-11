@@ -101,7 +101,7 @@ type App struct {
 	// importReport is the last Ditto import's outcome (P5), shown by the
 	// settings data group's import result line.
 	importReport *imps.Report
-	// transferReport/transferWarn are the last TIEZXFR export/import's
+	// transferReport/transferWarn are the last XCLIPFR export/import's
 	// outcome and error (P5), shown by the settings data group.
 	transferReport *xfer.Report
 	transferWarn   string

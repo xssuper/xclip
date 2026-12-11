@@ -4,7 +4,7 @@
 
 **Goal:** XClip 重写的第五阶段：把 P1–P3 的功能打磨到可发布——边缘停靠、桌面贴图、复制/粘贴提示音、防休眠、Ditto 导入、密码保护的数据导出/导入、配置二维码、Ed25519 签名 feed 的自动更新、NSIS/zip 打包、关于面板，并以 headless e2e 补全验收。
 
-**Architecture:** 全部接在既有装配上，不新起服务框架。提示音/防休眠/停靠走 viva 的 `app.PlaySystemSound`、`app.PreventSleep`、`Config.OnFrameChange` + `Window.Hide/Show`；导入器是新包 `internal/imps`（Ditto.db 只读遍历 + 去重入库），数据导出/导入是新包 `internal/xfer`（TIEZXFR 容器：pbkdf2-HMAC-SHA256 600k 派生密钥 + AES-256-GCM，header 作 AAD，逐字节对齐上游 secure_transfer.rs）；二维码用 `github.com/skip2/go-qrcode`（已入 go.mod）编码进 `gfx.Bitmap`；自动更新用 viva 的 `update` 包（`update.Client.Check/Download` + `update.Install`，Ed25519 feed）；打包用 `go tool viva package`（NSIS/zip）+ `go tool viva feed`（签名 latest.json）。版本号经 `-ldflags -X main.version=` 注入，`viva.toml` 补 `[app] version`。
+**Architecture:** 全部接在既有装配上，不新起服务框架。提示音/防休眠/停靠走 viva 的 `app.PlaySystemSound`、`app.PreventSleep`、`Config.OnFrameChange` + `Window.Hide/Show`；导入器是新包 `internal/imps`（Ditto.db 只读遍历 + 去重入库），数据导出/导入是新包 `internal/xfer`（XCLIPFR 容器：pbkdf2-HMAC-SHA256 600k 派生密钥 + AES-256-GCM，header 作 AAD，逐字节对齐上游 secure_transfer.rs）；二维码用 `github.com/skip2/go-qrcode`（已入 go.mod）编码进 `gfx.Bitmap`；自动更新用 viva 的 `update` 包（`update.Client.Check/Download` + `update.Install`，Ed25519 feed）；打包用 `go tool viva package`（NSIS/zip）+ `go tool viva feed`（签名 latest.json）。版本号经 `-ldflags -X main.version=` 注入，`viva.toml` 补 `[app] version`。
 
 **Tech Stack:** Go 1.27.5、modernc/sqlite、`github.com/skip2/go-qrcode`（二维码）、`golang.org/x/crypto/pbkdf2`（导出密钥派生）、viva `app`（PlaySystemSound/PreventSleep/OnFrameChange/Hide/Show/OpenFiles/SaveFile/Monitors）、viva `update`（Check/Download/Install/Compare/ParsePublicKey）、viva `headless`（Open/Session/Expect/Screenshot/WaitFor）、viva `cmd/viva`（package/feed/build）。
 
@@ -14,7 +14,7 @@
 
 - 提交身份一律 `git -c user.name=shrs -c user.email=shrs@local commit`；每任务一提交 `p5: ...`；i18n 三语键随任务加（zh/en/tw 同键——P5 所需键已全部移植自 XClip locales.ts，见各任务的键名）。
 - 测试全 headless：UI 用 `app.Driver`（Snapshot/Hits/Click/Paint，点击前先 Paint）；数据/格式用纯函数单测；e2e 验收用 `headless.Open` + `Session`（ClickLabel/Type/Expect/Screenshot/WaitFor）。
-- 逐字节对齐上游的线上格式：TIEZXFR 容器（magic `TIEZXFR\x01` 8 字节、header 36 字节 = magic‖salt16‖nonce12、AAD = 整个 header、pbkdf2-HMAC-SHA256 迭代 600_000、密码 12–1024 UTF-8 字节、明文上限 64 MiB、行数上限 50_000、只导出 `text/code/url/rich_text` 且非 external，其余计入 excluded）。
+- 逐字节对齐上游的线上格式：XCLIPFR 容器（magic `XCLIPFR\x01` 8 字节、header 36 字节 = magic‖salt16‖nonce12、AAD = 整个 header、pbkdf2-HMAC-SHA256 迭代 600_000、密码 12–1024 UTF-8 字节、明文上限 64 MiB、行数上限 50_000、只导出 `text/code/url/rich_text` 且非 external，其余计入 excluded）。
 - 提示音用 viva `app.PlaySystemSound(app.SystemSound)`（Windows = MessageBeep，无需自带 wav）；音量/开关走设置键 `app.sound_enabled`、`app.sound_paste_enabled`、`app.sound_volume`（0–1，>1 视为旧的 0–100 百分比，照上游 `sound_volume_from_setting`）。
 - 停靠检测走 `Config.OnFrameChange`（Windows 上 wmMove/wmExitSizeMove 都触发，报告逻辑像素的内容矩形）；`*app.Window` 暂无 `MoveTo`（缺口 #3）——本阶段停靠 = 检测贴边 + `Hide`/`Show` 原位收展，`MoveTo` 留作 viva PR 后的升级（Ruling #27）。
 - 防休眠走 `app.PreventSleep(reason) (release func(), err error)`，在同步/导出导入期间持有，结束释放。
@@ -26,7 +26,7 @@
 
 ## Review Focus
 
-1. **空/坏输入**：Ditto.db 缺失或无 `Main` 表 → discover 返回空、import 报「无法识别」而非 panic；TIEZXFR 密码 <12 字节或 >1024 → 报错；错密码 unseal → 「密码错误或档案损坏」；archive 超 64 MiB / 超 50_000 行 → 截断并计入 excluded/warning。
+1. **空/坏输入**：Ditto.db 缺失或无 `Main` 表 → discover 返回空、import 报「无法识别」而非 panic；XCLIPFR 密码 <12 字节或 >1024 → 报错；错密码 unseal → 「密码错误或档案损坏」；archive 超 64 MiB / 超 50_000 行 → 截断并计入 excluded/warning。
 2. **提示音边界**：`sound_volume=0` → 静音不播；`sound_enabled=false` → 全静音；paste 音只在 `sound_paste_enabled` 时播；音量 >1 按旧百分比换算（100 → 1.0）。
 3. **停靠状态机**：窗口贴边 → 收（Hide 或记录 dock）；移开/唤出 → 展（Show + 取消 dock）；最大化/最小化/DPI 变化期间 OnFrameChange 被抑制 → 不误判收展；多显示器 → 以当前显示器边界判定。
 4. **更新边界**：feed 签名不匹配 → 拒收；feed.App/Channel 不符 → 拒收；`Current >= Latest` → `(nil,nil)` 不提示；便携版（zip）Install → `ErrManagedExternally` 走「手动下载」提示；feed 不可达 → 静默（不打断使用）。
@@ -175,7 +175,7 @@
 
 ---
 
-### Task 7: 数据导出/导入（TIEZXFR，internal/xfer）
+### Task 7: 数据导出/导入（XCLIPFR，internal/xfer）
 
 **Files:**
 - Create: `internal/xfer/xfer.go`、`internal/xfer/xfer_test.go`
@@ -185,7 +185,7 @@
 **Interfaces:**
 - Consumes: `golang.org/x/crypto/pbkdf2`、`crypto/aes`+`crypto/cipher`（GCM）、`crypto/rand`、`crypto/sha256`（hmac）、`store.Store.List/Insert`、`app.SaveFile/OpenFiles`
 - Produces:
-  - `const Magic = "TIEZXFR\x01"; HeaderLen = 36; MaxPlain = 64<<20; MaxRows = 50000`
+  - `const Magic = "XCLIPFR\x01"; HeaderLen = 36; MaxPlain = 64<<20; MaxRows = 50000`
   - `type Report struct{ Transferred, Excluded int }`
   - `func Seal(plain []byte, password string) ([]byte, error)`（header=magic‖rand16‖rand12；key=pbkdf2(password, salt16, 600000, 32)；body=AES-GCM(key, nonce=header[24:36], AAD=header, plain)；输出 header‖body‖tag16）
   - `func Unseal(data []byte, password string) ([]byte, error)`（长度/magic 校验；错密码/损坏 → error）
@@ -200,8 +200,8 @@
   - `TestPasswordBounds`：<12 字节、>1024 字节 → error。
 - [ ] **Step 2: 跑测试确认失败** Run: `go test ./internal/xfer/ -v` Expected: FAIL（包未建）。
 - [ ] **Step 3: 实现** xfer.go（Seal/Unseal/supported/Export/ImportXfer；Archive 的 entries 用 `store.Entry` 的 JSON 投影，字段名照上游 ClipboardEntry 的 serde 命名以便与上游/XClip-mobile 互通——至少 content_type/content/preview/html_content/source_app/timestamp/created_at/last_used_at/sort_at/is_pinned/tags/note/use_count/is_external/pinned_order）。
-- [ ] **Step 4: UI 接线** 数据组「导出数据」→ 密码输入（secretSetting）→ `app.SaveFile`（默认名 `xclip-transfer.tiezxfr`）→ Export → 报告；「导入数据」→ `app.OpenFiles` → 密码 → ImportXfer（acknowledgePlaintext 走 `secure_transfer_ack` 确认）；两者期间 `a.holdAwake("transfer")`。
-- [ ] **Step 5: 跑测试确认通过 + 全量门 + 提交** Run: `go test ./internal/xfer/ ./internal/uiapp/ -v` PASS；`go test ./... -count=1`；`git ... commit -m "p5: TIEZXFR export/import"`
+- [ ] **Step 4: UI 接线** 数据组「导出数据」→ 密码输入（secretSetting）→ `app.SaveFile`（默认名 `xclip-transfer.xclipfr`）→ Export → 报告；「导入数据」→ `app.OpenFiles` → 密码 → ImportXfer（acknowledgePlaintext 走 `secure_transfer_ack` 确认）；两者期间 `a.holdAwake("transfer")`。
+- [ ] **Step 5: 跑测试确认通过 + 全量门 + 提交** Run: `go test ./internal/xfer/ ./internal/uiapp/ -v` PASS；`go test ./... -count=1`；`git ... commit -m "p5: XCLIPFR export/import"`
 
 ---
 

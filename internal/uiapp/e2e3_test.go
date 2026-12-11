@@ -200,7 +200,7 @@ func TestE2EMqttInstantSync(t *testing.T) {
 	eb := newTestEngine(t, f, "dev-b", nil)
 	var woke int
 	handler := mqttsvc.NewHandler(mqttsvc.HandlerConfig{
-		OwnDevice: "dev-b", OwnTopic: "xclip/tiez_x",
+		OwnDevice: "dev-b", OwnTopic: "xclip/xclip_x",
 		NoticeSink: func() { woke++; eb.RequestSync() },
 	})
 	handler.SetScope(mustScope(t, f.srv.URL, "", "xclip-sync"))
@@ -208,7 +208,7 @@ func TestE2EMqttInstantSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler.Message(mqttsvc.NotificationTopic("xclip/tiez_x"), notice, false)
+	handler.Message(mqttsvc.NotificationTopic("xclip/xclip_x"), notice, false)
 	if woke != 1 {
 		t.Fatalf("wake = %d", woke)
 	}
@@ -222,7 +222,7 @@ func TestE2EMqttInstantSync(t *testing.T) {
 	}
 	// An echo (B's own device id) does not wake again.
 	own, _ := mqttsvc.EncodeNotice(mustScope(t, f.srv.URL, "", "xclip-sync"), "dev-b")
-	handler.Message(mqttsvc.NotificationTopic("xclip/tiez_x"), own, false)
+	handler.Message(mqttsvc.NotificationTopic("xclip/xclip_x"), own, false)
 	if woke != 1 {
 		t.Fatalf("echo woke = %d", woke)
 	}

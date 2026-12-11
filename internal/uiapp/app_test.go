@@ -360,7 +360,7 @@ func TestBootWiresMQTT(t *testing.T) {
 	if err := s.SettingSet("mqtt_server", "broker.example"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SettingSet("mqtt_topic", "xclip/tiez_test"); err != nil {
+	if err := s.SettingSet("mqtt_topic", "xclip/xclip_test"); err != nil {
 		t.Fatal(err)
 	}
 	fake := platwin.NewFake()
@@ -374,7 +374,7 @@ func TestBootWiresMQTT(t *testing.T) {
 		t.Fatal("mqtt handler not built")
 	}
 	// The client id derives from the device id.
-	if !strings.HasPrefix(a.mqttClientID(), "tiez_") {
+	if !strings.HasPrefix(a.mqttClientID(), "xclip_") {
 		t.Fatalf("client id = %q", a.mqttClientID())
 	}
 }

@@ -29,7 +29,7 @@ func TestImageExtensionFromMagic(t *testing.T) {
 
 func TestWriteAttachmentContentAddressed(t *testing.T) {
 	dir := t.TempDir()
-	data := []byte("\x89PNG\r\n\x1a\ntiez-pixel-data")
+	data := []byte("\x89PNG\r\n\x1a\nxclip-pixel-data")
 	first, err := WriteAttachment(dir, data, "png")
 	if err != nil {
 		t.Fatal(err)

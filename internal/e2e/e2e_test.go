@@ -185,11 +185,11 @@ func itoa(n int) string {
 
 func TestAADLabels(t *testing.T) {
 	want := map[Kind]string{
-		KindMqtt:     "tiez-e2e-v1/mqtt",
-		KindSnapshot: "tiez-e2e-v1/snapshot",
-		KindOps:      "tiez-e2e-v1/ops",
-		KindSettings: "tiez-e2e-v1/settings",
-		KindBlob:     "tiez-e2e-v1/blob",
+		KindMqtt:     "xclip-e2e-v1/mqtt",
+		KindSnapshot: "xclip-e2e-v1/snapshot",
+		KindOps:      "xclip-e2e-v1/ops",
+		KindSettings: "xclip-e2e-v1/settings",
+		KindBlob:     "xclip-e2e-v1/blob",
 	}
 	for kind, aad := range want {
 		if got := kind.AAD(); got != aad {

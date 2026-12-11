@@ -1,15 +1,15 @@
-# XClip（Go × Viva 重写）
+# XClip
 
-剪贴板管理器：采集、管理、同步剪贴板历史。由一个 Tauri 2 + React + Rust 实现整体重写——
-功能不打折，换掉整个技术栈为 [Viva](https://github.com/vivaui/viva)（Go-first
-GPU 原生桌面框架，无 WebView）。
+剪贴板管理器：采集、管理、同步剪贴板历史。用 [Viva](https://github.com/vivaui/viva)
+（Go-first GPU 原生桌面框架，无 WebView）构建的单一 Go 代码库——小二进制、低空闲占用、
+直接调用原生平台能力。
 
 ## 特性
 
 - **采集与历史**：剪贴板监听（文本/代码/URL/图片/文件/富文本）、去重、置顶、标签、备注、搜索、类型筛选、虚拟滚动列表。
 - **粘贴**：全局快捷键唤出、顺序粘贴、纯文本粘贴、数字快速粘贴、点击复制。
 - **管理**：标签系统、Emoji 面板（含收藏）、隐私打码、图片缩略图、外部编辑器协作、桌面贴纸窗、边缘停靠。
-- **同步**：WebDAV 云同步（E2E 加密、tombstone、断点续传）、MQTT 通知、Ditto/Maccy 导入、TIEZXFR 导出/导入。
+- **同步**：WebDAV 云同步（E2E 加密、tombstone、断点续传）、MQTT 通知、Ditto/Maccy 导入、XCLIPFR 导出/导入。
 - **打磨**：深/浅/自动主题、提示音、防休眠、开机自启、自动更新（Ed25519 签名 feed）、托盘、无障碍。
 - **主题**：深色 / 浅色 / 自动（跟随系统），设置即选即生效。
 - **快捷键**：点击录制（含冲突提示），全部可改。
@@ -36,7 +36,7 @@ scripts/make-feed.sh                    # 打包 + 签名更新 feed
 | `platwin` | Win32 平台能力（purego 绑定：剪贴板、热键、窗口） |
 | `uiapp` | 全部页面与装配（主窗、设置、标签、Emoji、贴纸、关于…） |
 | `syncsvc` / `webdav` / `mqttsvc` / `e2e` | 云同步、WebDAV、MQTT、E2E 加密 |
-| `imps` / `xfer` | Ditto 导入、TIEZXFR 导出/导入 |
+| `imps` / `xfer` | Ditto 导入、XCLIPFR 导出/导入 |
 | `thumbs` / `emojidata` | 缩略图、Emoji 数据 |
 
 设计与分阶段计划：[`docs/superpowers/specs/`](docs/superpowers/specs/) 与

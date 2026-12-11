@@ -1,5 +1,5 @@
 // Package xfer moves the text history between devices or between an installed
-// and a portable copy: a password-protected TIEZXFR archive (AES-256-GCM with
+// and a portable copy: a password-protected XCLIPFR archive (AES-256-GCM with
 // a pbkdf2-derived key, the header as authenticated additional data), byte
 // for byte the shape of the original secure_transfer.rs. Settings, image
 // bytes, files and local rich-text attachments do not travel — only the text
@@ -28,7 +28,7 @@ import (
 // The wire format, verbatim from secure_transfer.rs.
 const (
 	// Magic is the archive's first 8 bytes (version 1).
-	Magic = "TIEZXFR\x01"
+	Magic = "XCLIPFR\x01"
 	// HeaderLen is magic(8) ‖ salt(16) ‖ nonce(12).
 	HeaderLen = 36
 	// MaxPlain bounds the unsealed JSON (64 MiB).
@@ -85,7 +85,7 @@ func passwordKey(password string, salt []byte) ([]byte, error) {
 	return pbkdf2.Key([]byte(password), salt, pbkdf2Iterations, keySize, sha256.New), nil
 }
 
-// Seal encrypts plain under password into a TIEZXFR archive.
+// Seal encrypts plain under password into a XCLIPFR archive.
 func Seal(plain []byte, password string) ([]byte, error) {
 	if len(plain) > MaxPlain {
 		return nil, errors.New("xfer: archive exceeds 64 MiB")
@@ -119,7 +119,7 @@ func Seal(plain []byte, password string) ([]byte, error) {
 	return out, nil
 }
 
-// Unseal decrypts a TIEZXFR archive under password.
+// Unseal decrypts a XCLIPFR archive under password.
 func Unseal(data []byte, password string) ([]byte, error) {
 	if len(data) < HeaderLen+16 || len(data) > MaxPlain+HeaderLen+16 {
 		return nil, errors.New("xfer: invalid archive size")
@@ -161,7 +161,7 @@ func supported(e store.Entry) bool {
 	return false
 }
 
-// Export snapshots the library's text history into a TIEZXFR file at path.
+// Export snapshots the library's text history into a XCLIPFR file at path.
 func Export(s *store.Store, path, password string) (Report, error) {
 	var rep Report
 	all, _, err := s.List(store.ListFilter{Limit: 1 << 20})
@@ -195,7 +195,7 @@ func Export(s *store.Store, path, password string) (Report, error) {
 	return rep, nil
 }
 
-// ImportXfer reads a TIEZXFR file at path and inserts its entries into the
+// ImportXfer reads a XCLIPFR file at path and inserts its entries into the
 // library, deduping by content. acknowledgePlaintext is the portable-copy
 // consent (XClip's secure_transfer_ack): a portable import stores plaintext,
 // which the caller confirms first; it is recorded, not enforced here.
