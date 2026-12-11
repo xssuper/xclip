@@ -881,11 +881,12 @@ func (m *SettingsModel) customRulesRow(c ui.C) bool {
 		m.rulesDraft = strings.Join(m.Store.PrivacyCustomRules, "\n")
 		m.rulesLoaded = true
 	}
-	// Height: a TextArea is one row tall by default, which clipped the two-line
-	// 示例 placeholder to its first line. Size it for the placeholder (示例： +
-	// a blank line + two rule examples) so the example is actually readable.
+	// Height: a TextArea is one row tall by default, which clipped the 示例
+	// placeholder. Size it for the placeholder's three lines (示例： + two rule
+	// examples) plus the field's padding — enough to read, not so much that the
+	// box dwarfs the toggles above it.
 	ui.TextArea(c, &m.rulesDraft, i18n.T("privacy_protection_custom_rules"),
-		i18n.T("privacy_protection_custom_rules_placeholder")).Height(120)
+		i18n.T("privacy_protection_custom_rules_placeholder")).Height(84)
 	joined := strings.Join(m.Store.PrivacyCustomRules, "\n")
 	if m.rulesDraft != joined {
 		m.Store.PrivacyCustomRules = splitLines(m.rulesDraft)
