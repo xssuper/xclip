@@ -3,6 +3,7 @@
 package platwin
 
 import (
+	"log"
 	"path/filepath"
 	"syscall"
 	"unsafe"
@@ -120,6 +121,7 @@ func SingleInstance() bool {
 	// VivaNativeWindow from another process is the ground truth.
 	class, _ := syscall.UTF16PtrFromString(singleInstanceClassName)
 	if hwnd := findWindowW(class, nil); hwnd != 0 {
+		log.Printf("xclip: found an existing %s window (hwnd=%d); waking it", singleInstanceClassName, hwnd)
 		// The first instance hides to the tray on close, so its window is often
 		// HIDDEN, not merely minimised: SW_RESTORE alone leaves a hidden window
 		// hidden (the "shortcut does nothing" symptom). Show it explicitly, and
