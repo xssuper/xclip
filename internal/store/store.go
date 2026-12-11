@@ -33,7 +33,10 @@ func Open(path string) (*Store, error) {
 	}
 	dsn := path
 	if dsn == "" {
-		dsn = ":memory:"
+		// A bare ":memory:" gives EVERY pool connection its own empty database
+		// (measured: 394 of 400 concurrent Gets came back not-found). The
+		// shared-cache DSN keeps one in-memory database for the whole pool.
+		dsn = "file:xclip?mode=memory&cache=shared"
 	} else {
 		dsn = path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
 	}

@@ -1,7 +1,10 @@
 package clipops
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"strings"
 	"time"
@@ -51,6 +54,15 @@ func writeClipboard(e store.Entry, plainText bool) error {
 		data, err := os.ReadFile(e.Content)
 		if err != nil {
 			return fmt.Errorf("clipops: read image attachment: %w", err)
+		}
+		// The clipboard image API takes PNG only. Captures are already PNG (the
+		// read path converts), but a FILE copy keeps its original bytes — a GIF,
+		// JPG or BMP attachment would fail here. Transcode anything else.
+		if !isPNG(data) {
+			data, err = toPNG(data)
+			if err != nil {
+				return fmt.Errorf("clipops: transcode image attachment: %w", err)
+			}
 		}
 		return setClipImage(data)
 	case "file", "video":
@@ -104,4 +116,23 @@ func WireClipboard(text func(string) error, html func(string, string) error, ima
 // write-back half of Paste without the bump (the model bumps separately).
 func WriteClipboardForTest(e store.Entry, plainText bool) error {
 	return writeClipboard(e, plainText)
+}
+
+// isPNG reports whether data carries the PNG signature.
+func isPNG(data []byte) bool {
+	return len(data) >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
+}
+
+// toPNG decodes any image format the thumbnail decoders know and re-encodes it
+// as PNG (the clipboard image API's only input).
+func toPNG(data []byte) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

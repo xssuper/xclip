@@ -111,7 +111,7 @@ func (p *Pipeline) discover(in CaptureInput) (store.Entry, error) {
 	preview := BuildEntryPreview(contentType, content, html)
 	isExternal := (contentType == "file" || contentType == "video" || contentType == "image") &&
 		!strings.HasPrefix(content, "data:")
-	return store.Entry{
+	entry := store.Entry{
 		ContentType: contentType,
 		Content:     content,
 		HTMLContent: html,
@@ -121,7 +121,15 @@ func (p *Pipeline) discover(in CaptureInput) (store.Entry, error) {
 		SortAt:      in.Timestamp,
 		Preview:     preview,
 		IsExternal:  isExternal,
-	}, nil
+	}
+	// The capturing app's full path: watch.go fills it from Foreground.Source(),
+	// and the spreadsheet-style source check matches on it. Dropping it here
+	// left the column NULL forever and that branch dead in production.
+	if in.SourceAppPath != "" {
+		path := in.SourceAppPath
+		entry.SourceAppPath = &path
+	}
+	return entry, nil
 }
 
 // transform normalises line endings and externalises images
@@ -313,6 +321,15 @@ func (p *Pipeline) dedup(e *store.Entry) (bool, error) {
 	e.PinnedOrder = existing.PinnedOrder
 	e.Note = existing.Note
 	e.UseCount = existing.UseCount + 1
+	// Per-entry configuration the user set: persist UPDATEs EVERY column, so a
+	// merge that does not carry these over silently clears them — copying the
+	// same text again used to wipe the entry's hotkey and reset tags_updated_at
+	// (which also broke the TagEditsSince cursor).
+	e.ItemHotkey = existing.ItemHotkey
+	e.ItemHotkeyGlobal = existing.ItemHotkeyGlobal
+	e.MoveToGroupHotkey = existing.MoveToGroupHotkey
+	e.MoveToGroupHotkeyGlobal = existing.MoveToGroupHotkeyGlobal
+	e.TagsUpdatedAt = existing.TagsUpdatedAt
 	if len(e.Tags) == 0 {
 		e.Tags = existing.Tags
 	} else {

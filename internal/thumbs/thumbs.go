@@ -14,6 +14,7 @@ import (
 	"image/draw"
 	"image/gif"
 	"image/jpeg"
+	_ "image/png"
 	"io"
 	"os"
 	"path/filepath"

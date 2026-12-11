@@ -84,8 +84,19 @@ func (s *Store) Insert(e *Entry) (int64, error) {
 }
 
 // Update writes every mutable column of an existing entry back.
+//
+// The tags column AND the entry_tags table are written together: Get, the tag
+// filter in List, tagsForEntries and the sync upload all read entry_tags, so a
+// tags-only write to the column (the sync down-path and the privacy merge both
+// go through here) left every other reader seeing the OLD tags — a remote tag
+// edit never propagated and the "sensitive" tag privacy added was half-blind.
 func (s *Store) Update(e *Entry) error {
-	_, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`
 		UPDATE clipboard_history SET
 			content_type=?, content=?, html_content=?, source_app=?, source_app_path=?,
 			timestamp=?, preview=?, is_pinned=?, content_hash=?, tags=?, note=?, use_count=?,
@@ -102,29 +113,64 @@ func (s *Store) Update(e *Entry) error {
 	if err != nil {
 		return fmt.Errorf("store: update: %w", err)
 	}
-	return nil
-}
-
-// Delete removes one entry and its tag rows.
-// Delete removes an entry and its tag rows; a hashed entry's deletion is
-// recorded as a tombstone so peers delete the same content (XClip's
-// cloud_sync.rs delete path).
-func (s *Store) Delete(id int64) error {
-	ct, hash, err := s.entryHash(id)
-	if err != nil {
-		return fmt.Errorf("store: delete lookup: %w", err)
+	if _, err := tx.Exec(`DELETE FROM entry_tags WHERE entry_id=?`, e.ID); err != nil {
+		return err
 	}
-	_, err = s.db.Exec(`DELETE FROM clipboard_history WHERE id=?`, id)
-	if err != nil {
-		return fmt.Errorf("store: delete: %w", err)
-	}
-	if hash != 0 && ct != "" {
-		if err := s.RecordTombstone(ct, hash, nowMillis()); err != nil {
+	for _, tag := range e.Tags {
+		if strings.TrimSpace(tag) == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO entry_tags (entry_id, tag) VALUES (?,?)`, e.ID, tag); err != nil {
 			return err
 		}
 	}
-	_, err = s.db.Exec(`DELETE FROM entry_tags WHERE entry_id=?`, id)
-	return err
+	return tx.Commit()
+}
+
+// Delete removes an entry and its tag rows; a hashed entry's deletion is
+// recorded as a tombstone so peers delete the same content (XClip's
+// cloud_sync.rs delete path). One transaction: a crash between the steps used
+// to leave orphan tag rows or a lost tombstone. An id that is not there is a
+// no-op rather than an error.
+func (s *Store) Delete(id int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ct, hash, err := s.entryHashTx(tx, id)
+	if err != nil {
+		return fmt.Errorf("store: delete lookup: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM clipboard_history WHERE id=?`, id); err != nil {
+		return fmt.Errorf("store: delete: %w", err)
+	}
+	if hash != 0 && ct != "" {
+		// Same semantics as RecordTombstone: keep the LATER deletion time when a
+		// peer already tombstoned this content.
+		if _, err := tx.Exec(`INSERT INTO cloud_sync_tombstones (content_type, content_hash, deleted_at)
+			VALUES (?,?,?)
+			ON CONFLICT(content_type, content_hash)
+			DO UPDATE SET deleted_at = MAX(cloud_sync_tombstones.deleted_at, excluded.deleted_at)`,
+			ct, hash, nowMillis()); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM entry_tags WHERE entry_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// entryHashTx is entryHash inside an open transaction.
+func (s *Store) entryHashTx(tx *sql.Tx, id int64) (string, int64, error) {
+	var ct string
+	var hash int64
+	err := tx.QueryRow(`SELECT content_type, content_hash FROM clipboard_history WHERE id=?`, id).Scan(&ct, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, nil
+	}
+	return ct, hash, err
 }
 
 // nowMillis is time.Now().UnixMilli (the tombstone clock).
@@ -290,8 +336,11 @@ func (s *Store) List(f ListFilter) ([]Entry, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if f.Query != "" {
-		like := "%" + f.Query + "%"
-		where = append(where, "(preview LIKE ? OR content LIKE ?)")
+		// Escape the LIKE wildcards: searching "100%" or "a_b" used to match
+		// everything (% and _ are quantifiers, not literals).
+		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+		like := "%" + esc.Replace(f.Query) + "%"
+		where = append(where, "(preview LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')")
 		args = append(args, like, like)
 	}
 	if f.ContentType != "" {
