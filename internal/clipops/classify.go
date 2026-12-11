@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
-
-	"xclip/internal/stablehash"
 )
 
 // Preview and content limits, from clipboard/utils.rs.
@@ -256,11 +254,4 @@ func ExtractPlainTextFromHTMLish(html string) string {
 
 func SanitizeRichTextPlainText(content string) string {
 	return strings.TrimSpace(NormalizeLineEndings(content))
-}
-
-// CalcTextHash is XClip's calc_text_hash: normalise line endings, then the
-// stable str hash. Content hashes stored in the DB depend on it.
-func CalcTextHash(content string) int64 {
-	normalized := NormalizeLineEndings(content)
-	return int64(stablehash.Text(normalized))
 }

@@ -3,6 +3,7 @@ package clipops
 import (
 	"strings"
 	"testing"
+	"xclip/internal/store"
 )
 
 func TestDetectContentTypeURL(t *testing.T) {
@@ -114,8 +115,10 @@ func TestBuildEntryPreviewRichText(t *testing.T) {
 func TestCalcTextHashMatchesXClip(t *testing.T) {
 	// normalize_text: \r\n and \r become \n, then str-hash. CRLF and LF forms
 	// of the same text must hash alike (XClip's normalize_text).
-	a := CalcTextHash("line1\r\nline2")
-	b := CalcTextHash("line1\nline2")
+	// The hash itself lives in the store now (clipops had a second copy of the
+	// same function); this test pins the normalisation contract.
+	a := store.CalcTextHash(NormalizeLineEndings("line1\r\nline2"))
+	b := store.CalcTextHash(NormalizeLineEndings("line1\nline2"))
 	if a != b {
 		t.Fatalf("CRLF/LF hashes differ: %d vs %d", a, b)
 	}

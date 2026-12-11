@@ -47,16 +47,20 @@ func TestRenameTagSyncsEntries(t *testing.T) {
 	if err := s.RenameTag("old", "new"); err != nil {
 		t.Fatal(err)
 	}
-	// entry_tags rows moved.
-	entries, err := s.GetEntriesByTag("new")
-	if err != nil {
-		t.Fatal(err)
+	// entry_tags rows moved — read through the tag filter, the path the list
+	// and the sync upload actually use.
+	count := func(tag string) int {
+		_, total, err := s.List(ListFilter{Tag: tag, Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return total
 	}
-	if len(entries) != 2 {
-		t.Fatalf("entries by 'new' = %d, want 2", len(entries))
+	if n := count("new"); n != 2 {
+		t.Fatalf("entries by 'new' = %d, want 2", n)
 	}
-	if old, _ := s.GetEntriesByTag("old"); len(old) != 0 {
-		t.Fatalf("entries by 'old' = %d, want 0", len(old))
+	if n := count("old"); n != 0 {
+		t.Fatalf("entries by 'old' = %d, want 0", n)
 	}
 	// saved_tags renamed.
 	info, _ := s.TagInfo()
@@ -81,39 +85,12 @@ func TestDeleteTagFromAllCounts(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("affected entries = %d, want 2", n)
 	}
-	if entries, _ := s.GetEntriesByTag("gone"); len(entries) != 0 {
-		t.Fatalf("entries by 'gone' = %d", len(entries))
+	if _, total, _ := s.List(ListFilter{Tag: "gone", Limit: 100}); total != 0 {
+		t.Fatalf("entries by 'gone' = %d", total)
 	}
 	// The other tag survives.
-	if entries, _ := s.GetEntriesByTag("stay"); len(entries) != 1 {
-		t.Fatalf("entries by 'stay' = %d, want 1", len(entries))
-	}
-}
-
-func TestGetEntriesByTag(t *testing.T) {
-	s := openMem(t)
-	seedTagged(t, s, "first", "x")
-	seedTagged(t, s, "second", "x", "y")
-	entries, err := s.GetEntriesByTag("x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("entries = %d, want 2", len(entries))
-	}
-}
-
-func TestTagColorsRoundTrip(t *testing.T) {
-	s := openMem(t)
-	if err := s.SetTagColor("work", "#4CAF50"); err != nil {
-		t.Fatal(err)
-	}
-	colors, err := s.TagColors()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if colors["work"] != "#4CAF50" {
-		t.Fatalf("colors = %v", colors)
+	if _, total, _ := s.List(ListFilter{Tag: "stay", Limit: 100}); total != 1 {
+		t.Fatalf("entries by 'stay' = %d, want 1", total)
 	}
 }
 

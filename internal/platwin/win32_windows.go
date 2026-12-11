@@ -39,12 +39,10 @@ var (
 	globalLock               func(handle uintptr) unsafe.Pointer
 	globalUnlock             func(handle uintptr) uintptr
 	globalSize               func(handle uintptr) uintptr
-	createMutexW             func(mutexAttrs uintptr, initiallyOwned int32, name *uint16, createdOut *uint32) uintptr
 	findWindowW              func(class, title *uint16) uintptr
 	showWindow               func(hwnd uintptr, cmd int32) int32
 	setForegroundWindow      func(hwnd uintptr) int32
 	isIconic                 func(hwnd uintptr) int32
-	getLastError             func() uint32
 	getCurrentThreadID       func() uint32
 	attachThreadInput        func(idAttach, idAttachTo uint32, attach int32) int32
 	bringWindowToTop         func(hwnd uintptr) int32
@@ -126,12 +124,10 @@ func init() {
 	bind(&globalSize, kernel32, "GlobalSize")
 	bind(&getClipboardSequence, user32, "GetClipboardSequenceNumber")
 	bind(&getClipboardOwner, user32, "GetClipboardOwner")
-	bind(&createMutexW, kernel32, "CreateMutexW")
 	bind(&findWindowW, user32, "FindWindowW")
 	bind(&showWindow, user32, "ShowWindow")
 	bind(&setForegroundWindow, user32, "SetForegroundWindow")
 	bind(&isIconic, user32, "IsIconic")
-	bind(&getLastError, kernel32, "GetLastError")
 	bind(&getCurrentThreadID, kernel32, "GetCurrentThreadId")
 	bind(&attachThreadInput, user32, "AttachThreadInput")
 	bind(&bringWindowToTop, user32, "BringWindowToTop")
@@ -143,10 +139,6 @@ func init() {
 	bind(&enumWindowsRaw, user32, "EnumWindows")
 }
 
-// errorAlreadyExists is what GetLastError reports when CreateMutexW finds the
-// named mutex already held by another process.
-const errorAlreadyExists = 183
-
 // singleInstanceClassName is the window class viva registers every native
 // window under; FindWindowW uses it to locate the first instance's window.
 const singleInstanceClassName = "VivaNativeWindow"
@@ -154,9 +146,6 @@ const singleInstanceClassName = "VivaNativeWindow"
 // appTitle is the main window's title; mainWindowOf matches it to find the
 // process's history window rather than a settings/sticker sub-window.
 const appTitle = "XClip"
-
-// singleInstanceMutexName is the named mutex that marks "an XClip is running".
-const singleInstanceMutexName = "Local\\XClipSingleInstance"
 
 // SingleInstance reports whether this process is the first XClip. When another
 // instance already holds the named mutex, the existing window is brought to the
@@ -278,16 +267,9 @@ func wakeWindow(hwnd uintptr) {
 	time.Sleep(150 * time.Millisecond)
 }
 
-// singleInstanceMutex keeps the named mutex's handle alive for the process's
-// life; without it the mutex could be collected and a third instance admitted.
-var singleInstanceMutex uintptr
-
 // ClipboardSequence reports the platform's clipboard change counter (XClip's
 // GetClipboardSequenceNumber dedup). 0 when unavailable.
 func ClipboardSequence() int64 { return int64(getClipboardSequence()) }
-
-// ClipboardOwnerHWND reports the window that last wrote the clipboard.
-func ClipboardOwnerHWND() uintptr { return getClipboardOwner() }
 
 func currentPlatform() Platform {
 	return Platform{

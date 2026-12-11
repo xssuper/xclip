@@ -41,13 +41,6 @@ func (s *Store) TagInfo() ([]TagInfo, error) {
 	return out, rows.Err()
 }
 
-// SetTagColor stores a tag's colour.
-func (s *Store) SetTagColor(name, color string) error {
-	_, err := s.db.Exec(`INSERT INTO saved_tags (name, color) VALUES (?,?)
-		ON CONFLICT(name) DO UPDATE SET color=excluded.color`, name, color)
-	return err
-}
-
 // tagsJSON encodes tags the way XClip stores the tags column (a JSON array,
 // "[]" when empty).
 func tagsJSON(tags []string) string {
@@ -189,23 +182,6 @@ func (s *Store) DeleteTagFromAll(name string) (int, error) {
 	return affected, nil
 }
 
-// GetEntriesByTag returns the entries carrying a tag.
-func (s *Store) GetEntriesByTag(tag string) ([]Entry, error) {
-	ids, err := s.idsByTag(tag)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Entry, 0, len(ids))
-	for _, id := range ids {
-		e, err := s.Get(id)
-		if err != nil {
-			continue
-		}
-		out = append(out, e)
-	}
-	return out, nil
-}
-
 func (s *Store) idsByTag(tag string) ([]int64, error) {
 	rows, err := s.db.Query(`SELECT entry_id FROM entry_tags WHERE tag=? ORDER BY entry_id`, tag)
 	if err != nil {
@@ -221,22 +197,4 @@ func (s *Store) idsByTag(tag string) ([]int64, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
-}
-
-// TagColors returns every saved tag's colour.
-func (s *Store) TagColors() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT name, COALESCE(color, '') FROM saved_tags`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var name, color string
-		if err := rows.Scan(&name, &color); err != nil {
-			return nil, err
-		}
-		out[name] = color
-	}
-	return out, rows.Err()
 }

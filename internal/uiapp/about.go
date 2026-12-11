@@ -16,8 +16,6 @@ type AboutModel struct {
 	Version string
 	// OnReset clears the settings back to defaults (the app wires it).
 	OnReset func()
-	// OnClose closes the window.
-	OnClose func()
 }
 
 // Page implements app.Page.

@@ -366,24 +366,6 @@ func (m *MainModel) activate(index int) {
 	}
 }
 
-func pinLabel(pinned bool) string {
-	if pinned {
-		return i18nT("unpin")
-	}
-	return i18nT("pin")
-}
-
-func notifyPin(m *MainModel, e store.Entry) {
-	if m.Notify == nil {
-		return
-	}
-	if e.IsPinned {
-		m.Notify(i18nT("app_name"), i18nT("pinned"))
-	} else {
-		m.Notify(i18nT("app_name"), i18nT("unpin"))
-	}
-}
-
 func typeName(t string) string {
 	if t == "" {
 		return ""
@@ -447,22 +429,6 @@ func imageLabel(e store.Entry) string {
 }
 
 func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }
-
-// isFileEntry reports whether an entry's content is a path (file ops apply).
-func isFileEntry(e store.Entry) bool {
-	switch e.ContentType {
-	case "file", "video", "image":
-		return e.Content != "" && !strings.HasPrefix(e.Content, "data:")
-	}
-	return false
-}
-
-func copyEntryPath(m *MainModel, e store.Entry) {
-	path := strings.SplitN(e.Content, "\n", 2)[0]
-	if m.CopyToClipboard != nil {
-		_ = m.CopyToClipboard(path)
-	}
-}
 
 // syncSelection mirrors the list's chosen row into the detail model. A list
 // without a choice yet (Selected() == -1, before any click) keeps whatever

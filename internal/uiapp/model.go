@@ -56,9 +56,6 @@ type MainModel struct {
 	// full-width list instead of an empty detail pane beside it.
 	WindowWide bool
 
-	// ConfirmClear is the clear-history dialog's open state.
-	ConfirmClear bool
-
 	// Notify is set by the app to send system notifications (Task 9); the
 	// model calls it after user actions, nil in tests.
 	Notify func(title, body string)
@@ -121,31 +118,6 @@ type MainModel struct {
 	// re-queries only once the text has been still for searchDebounceMS, so
 	// typing does not re-query the store on every keystroke.
 	searchChangedAt int64
-}
-
-// rowKey names list row i by its entry id, so focus survives list changes
-// (ListState.Key wants ids in [0, 2^31-1]; entry ids are positive).
-func (m *MainModel) rowKey(i int) int {
-	if i < 0 || i >= len(m.Entries) {
-		return 0
-	}
-	id := m.Entries[i].ID
-	if id < 0 {
-		return 0
-	}
-	if id > 1<<31-1 {
-		return int(int64(id) % (1 << 31))
-	}
-	return int(id)
-}
-
-// rowLabel is the row's text for type-ahead and screen readers.
-func (m *MainModel) rowLabel(i int) string {
-	if i < 0 || i >= len(m.Entries) {
-		return ""
-	}
-	e := m.Entries[i]
-	return e.Preview
 }
 
 // Refresh re-queries the store for the current filter (first page).
@@ -312,12 +284,6 @@ func invalidateEntryThumbs(e store.Entry) {
 			thumbs.RemoveCached(t)
 		}
 	}
-}
-
-// SetNote writes an entry's remark.
-func (m *MainModel) SetNote(e store.Entry, note string) {
-	_ = m.Store.SetNote(e.ID, note)
-	m.Refresh()
 }
 
 // EntryAt returns the entry at a list row, or false.
