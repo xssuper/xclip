@@ -82,6 +82,10 @@ func escapeSegment(seg string) string {
 	return url.PathEscape(seg)
 }
 
+// cooldownBackoff is the pause after a 429/503 (TieZ waits 5 minutes before
+// retrying a rate-limited or overloaded server, so a ban is not extended).
+const cooldownBackoff = 5 * time.Minute
+
 // Do issues one request and returns the response (the caller closes the
 // body). contentType may be empty. Non-2xx is not an error here: callers
 // branch on the status.
@@ -109,7 +113,62 @@ func (c *Client) do(method, rel string, body []byte, contentType, depth string) 
 	if c.user != "" || c.pass != "" {
 		req.SetBasicAuth(c.user, c.pass)
 	}
-	return c.http.Do(req)
+
+	// Bounded retry with exponential backoff (TieZ's webdav_send_with_retry:
+	// 3 attempts on 408/500/502/504) plus a cooldown on 429/503 so a rate-
+	// limiting server (坚果云) is not hammered into a longer ban. One transient
+	// failure used to fail the whole sync cycle. Only idempotent-ish methods
+	// retry: a PUT/GET/MKCOL/PROPFIND/DELETE replay is safe, a POST body might
+	// not be (XClip issues none).
+	attempts := 3
+	var resp *http.Response
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			// Rebuild the request: the body reader is consumed.
+			var r2 io.Reader
+			if body != nil {
+				r2 = bytes.NewReader(body)
+			}
+			req, err = http.NewRequest(method, c.urlFor(rel), r2)
+			if err != nil {
+				return nil, err
+			}
+			if contentType != "" {
+				req.Header.Set("Content-Type", contentType)
+			}
+			if depth != "" {
+				req.Header.Set("Depth", depth)
+			}
+			if c.user != "" || c.pass != "" {
+				req.SetBasicAuth(c.user, c.pass)
+			}
+		}
+		resp, err = c.http.Do(req)
+		if err == nil && retryableStatus(resp.StatusCode) && i < attempts-1 {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			delay := time.Duration(1<<uint(i)) * 500 * time.Millisecond
+			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+				delay = cooldownBackoff // 坚果云's 5-minute ban, clamped for tests
+			}
+			time.Sleep(delay)
+			continue
+		}
+		break
+	}
+	return resp, err
+}
+
+// retryableStatus reports whether a transient WebDAV/HTTP failure is worth
+// another attempt (TieZ retries 408/500/502/504; 429/503 get the long cooldown).
+func retryableStatus(code int) bool {
+	switch code {
+	case http.StatusRequestTimeout, http.StatusInternalServerError,
+		http.StatusBadGateway, http.StatusGatewayTimeout,
+		http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return true
+	}
+	return false
 }
 
 // doDepth is do with a Depth header (PROPFIND).
@@ -121,20 +180,77 @@ func (c *Client) doDepth(method, rel string, body []byte, contentType, depth str
 // exists (405/409) is a success, as XClip's ensure_webdav_directories treats
 // it.
 func (c *Client) EnsureCollections(rels ...string) error {
+	// The base path itself ("xclip-sync" and each level under it) must exist
+	// before the relative collections: a strict server (Apache mod_dav) answers
+	// 409 for a PUT under a missing parent, and XClip treated that 409 as
+	// "already there", leaving the base collection absent and every later PUT
+	// failing (TieZ's ensure_webdav_directories MKCOLs the base segment by
+	// segment). Build the full chain for every requested collection.
+	seen := map[string]bool{}
 	for _, rel := range rels {
-		resp, err := c.Do("MKCOL", rel, nil, "")
-		if err != nil {
-			return err
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK &&
-			resp.StatusCode != http.StatusNoContent &&
-			resp.StatusCode != http.StatusMethodNotAllowed && resp.StatusCode != http.StatusConflict {
-			return fmt.Errorf("webdav: MKCOL %s: %s", rel, resp.Status)
+		for _, prefix := range collectionChain(rel) {
+			if seen[prefix] {
+				continue
+			}
+			seen[prefix] = true
+			if err := c.mkcol(prefix); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// collectionChain returns rel plus every ancestor collection up to the root
+// ("" for the base), outermost first, so MKCOL'ing them in order creates the
+// whole path.
+func collectionChain(rel string) []string {
+	rel = strings.Trim(rel, "/")
+	if rel == "" {
+		return nil
+	}
+	parts := strings.Split(rel, "/")
+	out := make([]string, 0, len(parts))
+	for i := range parts {
+		out = append(out, strings.Join(parts[:i+1], "/"))
+	}
+	return out
+}
+
+// mkcol creates one collection, treating "already a collection" as success and
+// verifying an ambiguous 405/409 with PROPFIND (a 405 can also mean a FILE sits
+// there, which TieZ's webdav_collection_exists distinguishes).
+func (c *Client) mkcol(rel string) error {
+	resp, err := c.Do("MKCOL", rel, nil, "")
+	if err != nil {
+		return err
+	}
+	code := resp.StatusCode
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	switch code {
+	case http.StatusCreated, http.StatusOK, http.StatusNoContent:
+		return nil
+	case http.StatusMethodNotAllowed, http.StatusConflict:
+		// Exists — but confirm it is a collection, not a file.
+		if c.isCollection(rel) {
+			return nil
+		}
+		return fmt.Errorf("webdav: MKCOL %s: %s (not a collection)", rel, resp.Status)
+	}
+	return fmt.Errorf("webdav: MKCOL %s: %s", rel, resp.Status)
+}
+
+// isCollection PROPFINDs rel and reports whether it is a collection.
+func (c *Client) isCollection(rel string) bool {
+	resp, err := c.doDepth("PROPFIND", rel, nil, "application/xml", "0")
+	if err != nil {
+		return false
+	}
+	code := resp.StatusCode
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return code == http.StatusMultiStatus || code == http.StatusOK
 }
 
 // Exists reports whether a resource exists (PROPFIND Depth:0; 404 is false).

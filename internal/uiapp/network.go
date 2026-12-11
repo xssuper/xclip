@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -102,13 +103,22 @@ func (a *App) wireNetwork() {
 			// subscription: a broker kick or a dropped session loses it,
 			// and Run's reconnect must restore it.
 			client.OnConnect(func() {
-				_ = client.Subscribe(a.settings.MqttTopic)
+				// Log a failed subscription instead of swallowing it: a refused or
+				// timed-out SUBACK leaves the connection "connected" but listening
+				// to nothing, and the silence was invisible until a message simply
+				// never arrived (TieZ reconnects 2s after a failed subscribe; the
+				// log at least names the topic that did not take).
+				if err := client.Subscribe(a.settings.MqttTopic); err != nil {
+					log.Printf("xclip: mqtt subscribe %s: %v", a.settings.MqttTopic, err)
+				}
 				// The sync-notice topic lives under a different MQTT root
 				// ("xclip-sync/v1/<hash>/changed"), so the clipboard topic's
 				// subscription does not cover it: without this the inbound
 				// webdav_changed notices never arrive and the realtime half of
 				// sync is dead (TieZ subscribes both).
-				_ = client.Subscribe(mqttsvc.NotificationTopic(a.settings.MqttTopic))
+				if err := client.Subscribe(mqttsvc.NotificationTopic(a.settings.MqttTopic)); err != nil {
+					log.Printf("xclip: mqtt subscribe notice: %v", err)
+				}
 			})
 			// The retained digest survives restarts (XClip's
 			// mqtt_last_retained_sha256).

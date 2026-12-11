@@ -43,7 +43,12 @@ const (
 type Client struct {
 	cfg Config
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// writeMu serialises conn.Write across Publish/pingLoop/readLoop/Subscribe
+	// (see write): a partially-accepted large packet must not interleave with
+	// a short one and tear the stream. Distinct from mu, which is released
+	// around the write so a slow send does not block the reader.
+	writeMu   sync.Mutex
 	conn      net.Conn
 	connected bool
 	// generation counts connections: a stale read loop (its conn already
@@ -61,7 +66,7 @@ type Client struct {
 	// consult it, so a wake is never eaten by the wrong select.
 	restartPending bool
 	stopped        bool
-	pending        map[uint16]chan struct{} // QoS 1 packet ids awaiting PUBACK
+	pending        map[uint16]chan subackResult // QoS 1 packet ids awaiting PUBACK/SUBACK
 	nextID         uint16
 	retained       map[string][]byte // last retained message per topic
 
@@ -80,7 +85,7 @@ func New(cfg Config) (*Client, error) {
 		cfg:      cfg,
 		stop:     make(chan struct{}, 1),
 		restart:  make(chan struct{}, 1),
-		pending:  map[uint16]chan struct{}{},
+		pending:  map[uint16]chan subackResult{},
 		retained: map[string][]byte{},
 	}, nil
 }
@@ -287,10 +292,14 @@ func (c *Client) Subscribe(topic string) error {
 	if err := c.write(payload); err != nil {
 		return err
 	}
-	// QoS 1 subscribe: wait for the SUBACK (bounded).
+	// QoS 1 subscribe: wait for the SUBACK (bounded) and honour its grant code
+	// — a 0x80 refusal is a failure, not a success the caller can ignore.
 	deadline := time.After(10 * time.Second)
 	select {
-	case <-ack:
+	case res := <-ack:
+		if res.code == 0x80 {
+			return fmt.Errorf("mqtt: subscription refused (%s)", topic)
+		}
 		return nil
 	case <-deadline:
 		return errors.New("mqtt: SUBACK timeout")
@@ -315,7 +324,7 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool) er
 	var body []byte
 	body = appendString(body, topic)
 	id := uint16(0)
-	var ack chan struct{}
+	var ack chan subackResult
 	if qos == 1 {
 		id, ack = c.allocID()
 		body = appendUint16(body, id)
@@ -336,7 +345,7 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool) er
 }
 
 // awaitPuback waits for the QoS 1 acknowledgement (qos != 1 returns at once).
-func (c *Client) awaitPuback(ack chan struct{}, qos byte) error {
+func (c *Client) awaitPuback(ack chan subackResult, qos byte) error {
 	if qos != 1 {
 		return nil
 	}
@@ -363,14 +372,18 @@ func (c *Client) rewrite(header, body []byte) error {
 
 // allocID mints a packet id and its completion channel (the caller keeps the
 // channel: the read loop may close it before the caller looks it up).
-func (c *Client) allocID() (uint16, chan struct{}) {
+// subackResult carries a PUBACK/SUBACK's outcome to its waiter: code is the
+// SUBACK grant byte (0x80 = refused) or zero for a PUBACK (always accepted).
+type subackResult struct{ code byte }
+
+func (c *Client) allocID() (uint16, chan subackResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nextID++
 	if c.nextID == 0 {
 		c.nextID = 1
 	}
-	ch := make(chan struct{}, 1)
+	ch := make(chan subackResult, 1)
 	c.pending[c.nextID] = ch
 	return c.nextID, ch
 }
@@ -382,7 +395,15 @@ func (c *Client) write(data []byte) error {
 	if conn == nil {
 		return errors.New("mqtt: not connected")
 	}
+	// Serialise the writes: Publish, the ping loop, the read loop's PUBACKs and
+	// Subscribe all write to the one connection, and a large PUBLISH that the
+	// socket buffer partially accepts can interleave with a 2-byte PINGREQ and
+	// tear the byte stream (the broker then misparses the PUBLISH body). c.mu
+	// is released above so a slow write does not block the reader; writeMu is
+	// held for exactly the conn.Write.
+	c.writeMu.Lock()
 	_, err := conn.Write(data)
+	c.writeMu.Unlock()
 	return err
 }
 
@@ -412,17 +433,24 @@ func (c *Client) readLoop(gen uint64) {
 				id := binary.BigEndian.Uint16(pkt.body)
 				c.mu.Lock()
 				if ch, ok := c.pending[id]; ok {
+					ch <- subackResult{} // accepted
 					close(ch)
 					delete(c.pending, id)
 				}
 				c.mu.Unlock()
 			}
 		case pktSuback:
-			// Subscription accepted (or refused; the code byte tells).
+			// The last body byte is the grant code: 0x00/0x01/0x02 accepted,
+			// 0x80 refused. Handing it to the waiter lets Subscribe report a
+			// refused subscription instead of believing it succeeded (the caller
+			// drops the error, so a silent "success" left the connection
+			// subscribed to nothing until the next reconnect).
 			if len(pkt.body) >= 3 {
 				id := binary.BigEndian.Uint16(pkt.body)
+				code := pkt.body[len(pkt.body)-1]
 				c.mu.Lock()
 				if ch, ok := c.pending[id]; ok {
+					ch <- subackResult{code: code}
 					close(ch)
 					delete(c.pending, id)
 				}
@@ -515,25 +543,33 @@ func (c *Client) Restart() {
 	}
 }
 
-// Close ends the client (read loop included).
+// Close ends the client (read loop included). It is idempotent and ALWAYS
+// finishes the teardown: Stop() calls Close() right after setting stopped, and
+// an early return on "already stopped" skipped conn.Close() and wg.Wait(), so
+// the production path leaked the read-loop goroutine and the TCP connection
+// until the broker's keepalive expired. The disconnect packet and the stop
+// signal are best-effort (a second Close finds them gone); the connection close
+// and the wait are not.
 func (c *Client) Close() error {
 	c.mu.Lock()
-	if c.stopped {
-		c.mu.Unlock()
-		return nil
-	}
+	first := !c.stopped
 	c.stopped = true
 	conn := c.conn
 	c.mu.Unlock()
-	if conn != nil {
+	if first && conn != nil {
 		_ = c.write(append([]byte{pktDisconnect}, 0))
-		conn.Close()
 	}
-	// Wake the ping loop (it selects on c.stop); Stop's send is idempotent
-	// through the channel's buffer-free send — guard with a sync.Once-free
-	// non-blocking send.
+	if conn != nil {
+		_ = conn.Close()
+	}
+	// Wake the ping loop and any Run loop waiting in backoff (non-blocking:
+	// a second Close finds the channels already signalled).
 	select {
 	case c.stop <- struct{}{}:
+	default:
+	}
+	select {
+	case c.restart <- struct{}{}:
 	default:
 	}
 	c.wg.Wait()

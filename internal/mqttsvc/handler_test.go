@@ -47,6 +47,23 @@ func TestNoticeTopicAndScope(t *testing.T) {
 	if other == scope {
 		t.Fatal("accounts share a scope")
 	}
+	// Canonicalisation (TieZ's reqwest::Url test): case, the default port and a
+	// credential-only authority must all hash to the SAME scope, or two devices
+	// writing the same endpoint differently never match notices.
+	upper, okUpper := WebDAVScope("HTTPS://DAV.EXAMPLE:443/dav", "user", "xclip-sync")
+	if !okUpper {
+		t.Fatal("upper-case scheme scored no scope")
+	}
+	if upper != scope {
+		t.Fatal("case/default-port changed the scope")
+	}
+	credOnly, okCred := WebDAVScope("https://user@dav.example/dav", "user", "xclip-sync")
+	if !okCred {
+		t.Fatal("credential-only URL scored no scope")
+	}
+	if credOnly != scope {
+		t.Fatal("credential-only authority changed the scope")
+	}
 	folder, _ := WebDAVScope("https://dav.example/dav/", "user", "elsewhere")
 	if folder == scope {
 		t.Fatal("folders share a scope")

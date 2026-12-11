@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -40,33 +41,35 @@ func NotificationTopic(mqttTopic string) string {
 // WebDAVScope is the sync location's digest (XClip's webdav_scope): the URL
 // without fragment or credentials, the username and the base path, joined by
 // newlines and hashed. An unparseable or non-http URL has no scope.
-func WebDAVScope(url, username, basePath string) (string, bool) {
-	trimmed := strings.TrimSpace(url)
+func WebDAVScope(rawURL, username, basePath string) (string, bool) {
+	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return "", false
 	}
-	// Minimal URL split: scheme://host[:port]/path?query#fragment.
-	rest := trimmed
-	scheme := ""
-	if i := strings.Index(rest, "://"); i > 0 {
-		scheme = rest[:i]
-		rest = rest[i+3:]
+	// Parse with net/url so the scope is canonical the way TieZ's reqwest::Url
+	// makes it: the scheme and host lower-case, the default port (80/443)
+	// dropped, credentials and fragment removed, and a trailing slash irrelevant.
+	// The hand-rolled split was case-sensitive (HTTPS://… scored no scope), kept
+	// the host's case and port, and only stripped credentials when a path
+	// followed — so the same endpoint written differently on two devices hashed
+	// to different scopes and the notices never matched.
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", false
 	}
+	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return "", false
 	}
-	// Drop fragment, then credentials in the authority.
-	if i := strings.IndexByte(rest, '#'); i >= 0 {
-		rest = rest[:i]
+	host := strings.ToLower(parsed.Hostname()) // lower-cased, port stripped
+	if (scheme == "http" && parsed.Port() == "80") ||
+		(scheme == "https" && parsed.Port() == "443") {
+		// Default port: omit it so https://host:443/dav == https://host/dav.
+	} else if parsed.Port() != "" {
+		host = host + ":" + parsed.Port()
 	}
-	if i := strings.Index(rest, "/"); i >= 0 {
-		authority, path := rest[:i], rest[i:]
-		if at := strings.LastIndex(authority, "@"); at >= 0 {
-			authority = authority[at+1:]
-		}
-		rest = authority + path
-	}
-	normalized := strings.TrimRight(rest, "/")
+	path := strings.TrimRight(parsed.EscapedPath(), "/")
+	normalized := scheme + "://" + host + path
 	target := normalized + "\n" + strings.TrimSpace(username) + "\n" +
 		strings.Trim(strings.TrimSpace(basePath), "/")
 	sum := sha256.Sum256([]byte(target))
