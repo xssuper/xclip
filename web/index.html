@@ -1,0 +1,138 @@
+<!doctype html>
+
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XClip — 让复制与粘贴，保持有序</title>
+<meta name="description" content="XClip：剪贴板管理器。采集、管理、同步剪贴板历史——Go × Viva 原生构建，无 WebView。">
+<style>
+  :root {
+    --bg: #0d1117;
+    --bg-soft: #161b22;
+    --card: #1c2129;
+    --border: #2d333b;
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --accent: #4c8dff;
+    --accent-soft: rgba(76, 141, 255, 0.14);
+    --green: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  .wrap { max-width: 60rem; margin: 0 auto; padding: 0 1.25rem; }
+
+  /* Nav */
+  nav {
+    display: flex; align-items: center; gap: 1rem;
+    padding: 1rem 0; border-bottom: 1px solid var(--border);
+  }
+  nav .brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; font-size: 1.1rem; }
+  nav .brand img { width: 28px; height: 28px; border-radius: 6px; }
+  nav .spacer { flex: 1; }
+  nav a { color: var(--muted); text-decoration: none; font-size: .9rem; }
+  nav a:hover { color: var(--text); }
+
+  /* Hero */
+  .hero { text-align: center; padding: 4.5rem 0 3rem; }
+  .hero .logo { width: 96px; height: 96px; border-radius: 20px; margin-bottom: 1.2rem; }
+  .hero h1 { font-size: 2.6rem; margin: 0 0 .4rem; letter-spacing: -0.02em; }
+  .hero .slogan { font-size: 1.25rem; color: var(--muted); margin: 0 0 2rem; }
+  .cta { display: flex; gap: .8rem; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: .5rem;
+    padding: .7rem 1.4rem; border-radius: 10px; text-decoration: none;
+    font-weight: 600; font-size: .95rem; transition: filter .15s;
+  }
+  .btn:hover { filter: brightness(1.12); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-ghost { background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); }
+  .version { margin-top: 1.1rem; color: var(--muted); font-size: .85rem; }
+  .version code { background: var(--bg-soft); padding: .1rem .4rem; border-radius: 4px; }
+
+  /* Features */
+  .features { padding: 2.5rem 0 1rem; }
+  .features h2, .section h2 { font-size: 1.3rem; margin: 0 0 1.2rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 1.1rem 1.2rem;
+  }
+  .card h3 { margin: 0 0 .4rem; font-size: 1rem; }
+  .card p { margin: 0; color: var(--muted); font-size: .88rem; }
+
+  /* Section */
+  .section { padding: 2rem 0; }
+  .dl { display: flex; flex-direction: column; gap: .6rem; }
+  .dl a {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: .8rem 1.1rem; text-decoration: none; color: var(--text);
+  }
+  .dl a:hover { border-color: var(--accent); }
+  .dl .meta { color: var(--muted); font-size: .82rem; }
+
+  footer {
+    border-top: 1px solid var(--border); margin-top: 2rem;
+    padding: 1.6rem 0 2.4rem; color: var(--muted); font-size: .85rem;
+    display: flex; gap: 1.2rem; flex-wrap: wrap; justify-content: center;
+  }
+  footer a { color: var(--muted); text-decoration: none; }
+  footer a:hover { color: var(--text); }
+</style>
+</head>
+<body>
+<nav class="wrap">
+  <span class="brand"><img src="icon.png" alt="">XClip</span>
+  <span class="spacer"></span>
+  <a href="https://github.com/xssuper/xclip">GitHub</a>
+  <a href="latest.json">Feed</a>
+</nav>
+
+<header class="hero wrap">
+  <img class="logo" src="icon.png" alt="XClip">
+  <h1>XClip</h1>
+  <p class="slogan">让复制与粘贴，保持有序</p>
+  <div class="cta">
+    <a class="btn btn-primary" href="@@ZIP_HREF@@">⬇ 下载 Windows 版</a>
+    <a class="btn btn-ghost" href="https://github.com/xssuper/xclip">源码</a>
+  </div>
+  <p class="version">v@@VERSION@@ · <code>Go × Viva</code> 原生构建 · 无 WebView · GPL-3.0</p>
+</header>
+
+<main class="wrap">
+  <section class="features">
+    <h2>特性</h2>
+    <div class="grid">
+      <div class="card"><h3>采集与历史</h3><p>文本/代码/URL/图片/文件/富文本全类型监听；去重、置顶、标签、备注、搜索、类型筛选。</p></div>
+      <div class="card"><h3>粘贴</h3><p>全局快捷键唤出、顺序粘贴、纯文本粘贴、数字快速粘贴、点击复制。</p></div>
+      <div class="card"><h3>管理</h3><p>标签系统、Emoji 面板（含收藏）、隐私打码、缩略图、桌面贴纸、边缘停靠。</p></div>
+      <div class="card"><h3>云同步</h3><p>WebDAV 同步（E2E 加密、断点续传）、MQTT 通知、Ditto/Maccy 导入、XCLIPFR 导出。</p></div>
+      <div class="card"><h3>主题与外观</h3><p>深色 / 浅色 / 自动跟随系统；提示音、防休眠、开机自启、托盘。</p></div>
+      <div class="card"><h3>自动更新</h3><p>Ed25519 签名 feed，一键更新；快捷键点击录制，全部可改。</p></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>下载</h2>
+    <div class="dl">
+      <a href="@@ZIP_HREF@@"><span>Windows 便携版（zip）</span><span class="meta">@@ZIP_NAME@@ · v@@VERSION@@</span></a>
+      <a href="latest.json"><span>更新 feed</span><span class="meta">latest.json + latest.json.sig</span></a>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <span>XClip · GPL-3.0</span>
+  <a href="https://github.com/xssuper/xclip">GitHub</a>
+  <a href="https://github.com/xssuper/xclip/issues">问题反馈</a>
+  <a href="https://github.com/vivaui/viva">Built with Viva</a>
+</footer>
+</body>
+</html>

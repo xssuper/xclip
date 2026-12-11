@@ -17,10 +17,11 @@ PAGES_DIR="$REPO_ROOT/.pages-build"
 rm -rf "$PAGES_DIR"
 mkdir -p "$PAGES_DIR"
 
-# Copy the feed and the archives (not the exe or stray files).
+# Copy the feed, the archives and the icon (not the exe or stray files).
 cp build/latest.json build/latest.json.sig "$PAGES_DIR/"
 cp build/*.zip "$PAGES_DIR/" 2>/dev/null || true
 cp build/*.exe "$PAGES_DIR/" 2>/dev/null || true
+cp assets/icon.png "$PAGES_DIR/" 2>/dev/null || true
 
 # Publish via a temporary worktree on gh-pages (orphan, no history churn).
 GIT_DIR="$(cd "$(git rev-parse --git-dir)" && pwd -P)"
@@ -33,44 +34,33 @@ git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
 # Replace the worktree's content with the fresh build output.
 find "$PAGES_DIR/wt" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp "$PAGES_DIR"/latest.json "$PAGES_DIR"/latest.json.sig "$PAGES_DIR/wt/"
+cp "$PAGES_DIR"/icon.png "$PAGES_DIR/wt/" 2>/dev/null || true
 for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe; do
   [[ -e "$f" ]] && cp "$f" "$PAGES_DIR/wt/"
 done
 
-# An index page: the site root is a human landing, the feed lives beside it.
-# The zip links are generated from the archives actually published, so a version
-# bump needs no edit here.
-VERSION="$(python3 -c "import json;print(json.load(open('build/latest.json'))['latest']['version'])" 2>/dev/null || echo dev)"
-: > "$PAGES_DIR/wt/zip-items.html"
-for f in "$PAGES_DIR/wt/"*.zip; do
-  [[ -e "$f" ]] || continue
-  b="$(basename "$f")"
-	echo "  <li><a href=\"$b\">Windows 便携版 zip</a>（<code>$b</code>）</li>" >> "$PAGES_DIR/wt/zip-items.html"
-done
-
-cat > "$PAGES_DIR/wt/index.html" <<HTML
-<!doctype html>
-<html lang="zh">
-<head>
-<meta charset="utf-8">
-<title>XClip</title>
-<style>
-  body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; color: #1a1a1a; }
-  a { color: #0969da; }
-  code { background: #f3f4f6; padding: .1rem .3rem; border-radius: 4px; }
-</style>
-</head>
-<body>
-<h1>XClip</h1>
-<p>剪贴板管理器（Go × Viva）· v$VERSION</p>
-<ul>
-  <li><a href="latest.json">更新 feed</a>（<code>latest.json</code> + <code>latest.json.sig</code>）</li>
-$(cat "$PAGES_DIR/wt/zip-items.html" 2>/dev/null)
-</ul>
-</body>
-</html>
-HTML
-
+# An index page: web/index.html is the template; python injects the version and
+# the zip link(s) from the build output, so a version bump needs no edit here.
+python3 - "$PAGES_DIR" <<'PYEOF'
+import glob, json, os, sys
+pages = sys.argv[1]
+version = "dev"
+try:
+    with open(os.path.join(pages, "latest.json"), encoding="utf-8") as f:
+        version = json.load(f)["latest"]["version"]
+except Exception:
+    pass
+zips = sorted(os.path.basename(p) for p in glob.glob(os.path.join(pages, "*.zip")))
+zip_href = zips[0] if zips else "latest.json"
+zip_name = zips[0] if zips else ""
+with open("web/index.html", encoding="utf-8") as f:
+    html = f.read()
+html = html.replace("@@VERSION@@", version)
+html = html.replace("@@ZIP_HREF@@", zip_href)
+html = html.replace("@@ZIP_NAME@@", zip_name)
+with open(os.path.join(pages, "wt", "index.html"), "w", encoding="utf-8") as f:
+    f.write(html)
+PYEOF
 cd "$PAGES_DIR/wt"
 git add -A
 if ! git diff --cached --quiet; then
