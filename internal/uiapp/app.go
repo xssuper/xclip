@@ -115,6 +115,8 @@ type App struct {
 	// testFeedHTTP is the HTTP client the update tests inject (a TLS-trusting
 	// client for the httptest feed server); nil uses the default.
 	testFeedHTTP *http.Client
+	// settingsWindow is the settings window while it is open (nil otherwise).
+	settingsWindow *app.Window
 	// testPublicKey overrides the feed's verification key in the update tests.
 	testPublicKey ed25519.PublicKey
 	// theme is the page theme every window paints with (P4): light, dark or
@@ -718,7 +720,7 @@ func (a *App) openSettings() {
 	a.settingsModel.OnKeyRecorded = func(e gfx.KeyEvent) bool {
 		return a.settingsModel.recordHotkey(e)
 	}
-	_, err := ui.OpenWindow(a.app, app.Config{
+	sw, err := ui.OpenWindow(a.app, app.Config{
 		Title: i18n.T("settings"), Icon: windowIcon(), Width: 640, Height: 720,
 		OnKey: func(e gfx.KeyEvent) gfx.EventResult {
 			if a.settingsModel != nil && a.settingsModel.recordingHotkey != "" {
@@ -729,10 +731,23 @@ func (a *App) openSettings() {
 			}
 			return gfx.EventResult{}
 		},
+		OnCloseRequest: func(allow func()) {
+			// Closing the settings window must not end the application: the main
+			// window (hidden to the tray, or open) stays. Reveal it first so the
+			// window count never drops to zero behind the settings window's back,
+			// then let the settings window close.
+			if a.window != nil {
+				a.window.Show()
+			}
+			allow()
+		},
+		OnClosed: func() { a.settingsWindow = nil },
 	}, ui.PageConfig{View: a.settingsModel.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: settings window: %v", err)
+		return
 	}
+	a.settingsWindow = sw
 }
 
 // openNoteFor opens the note editor for an entry (P2 grows it into the detail

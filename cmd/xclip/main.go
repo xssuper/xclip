@@ -4,6 +4,8 @@ package main
 import (
 	"log"
 
+	"github.com/vivaui/viva/app"
+
 	"xclip/internal/uiapp"
 )
 
@@ -13,6 +15,11 @@ import (
 var version string
 
 func main() {
+	// A panic in a window's event handler is recovered by viva and reported as a
+	// fault; print its stack so a crash names the declaration that came late.
+	app.SetFaultHandler(func(f app.Fault) {
+		log.Printf("fault in %s: %s\n%s", f.Where, f.Message, f.Stack)
+	})
 	if err := uiapp.Run(uiapp.Options{Version: version}); err != nil {
 		log.Fatal(err)
 	}
