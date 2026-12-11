@@ -41,6 +41,10 @@ type MainModel struct {
 	MenuOpen bool
 	MenuRow  int
 
+	// searchFocused says the search field has already been given the initial
+	// focus (AutoFocus fires once, not on every paint — see mainpage.go).
+	searchFocused bool
+
 	// typeDirty says the type filter changed and the list must re-query at the
 	// top of the next build (deferring it out of the click's declaration).
 	typeDirty bool

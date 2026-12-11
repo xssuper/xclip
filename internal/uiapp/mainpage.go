@@ -52,10 +52,17 @@ func (m *MainModel) Page(c ui.C) {
 
 	// Top bar: the search field with the history actions beside it.
 	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-		// AutoFocus puts the cursor in the search field when the window opens,
-		// so the first thing typed lands in it (the field needs an identity for
-		// AutoFocus to name; TextField provides one).
-		search := ui.TextField(c, &m.Search, "", typeSearchPlaceholder()).Grow(1).AutoFocus()
+		search := ui.TextField(c, &m.Search, "", typeSearchPlaceholder()).Grow(1)
+		// Put the cursor in the search field when the window opens, so the first
+		// thing typed lands in it. AutoFocus asks for the focus on every paint,
+		// and each request settles into a retry that re-declares the page after
+		// layout — the "declared after the page was laid out" panic. Ask once:
+		// the flag is set after the first paint, so the focus lands and stays
+		// without re-triggering the settle on later paints.
+		if !m.searchFocused {
+			m.searchFocused = true
+			search = search.AutoFocus()
+		}
 		if search.Changed() {
 			m.TouchSearch()
 		}
