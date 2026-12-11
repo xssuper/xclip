@@ -90,18 +90,23 @@ func (a *App) checkForUpdateAtBoot() {
 		return
 	}
 	a.updateBootDone = true
-	time.AfterFunc(updateCheckDelay, func() {
-		a.notifyIfUpdate()
-	})
+	time.AfterFunc(updateCheckDelay, a.autoUpdate)
 }
 
-// notifyIfUpdate is the automatic (notice-only) counterpart of checkForUpdate:
-// fetch the feed and, when a newer release exists, notify with its version
-// instead of downloading and installing.
-func (a *App) notifyIfUpdate() {
+// autoUpdate runs the whole hand-off unattended: fetch the feed, and when a
+// newer release exists, download its Windows NSIS archive, install it and let
+// the helper relaunch the app. The tray's 检查更新 stays the explicit path (it
+// reports "已是最新" when there is nothing to do); this one is silent until
+// there is something to install, because a background check that fails or finds
+// nothing should not interrupt.
+//
+// It runs on the app's goroutine, not the window thread: Download blocks for the
+// size of the installer and Install returns only after quit, exactly as the
+// manual path does.
+func (a *App) autoUpdate() {
 	// A checkout build reports "devel", which the client downgrades to v0.0.0 —
-	// every feed would then look newer and nag on every start. Only a released
-	// build notifies automatically (the tray's 检查更新 still works).
+	// every feed would then look newer and reinstall on every start. Only a
+	// released build updates itself.
 	if v := a.Version(); v == "" || v == "devel" {
 		return
 	}
@@ -111,11 +116,24 @@ func (a *App) notifyIfUpdate() {
 	}
 	feed, err := client.Check(context.Background())
 	if err != nil || feed == nil {
-		// Unreachable feed, bad signature or already current: say nothing at
-		// boot — a failed background check is not worth a toast.
+		// Unreachable feed, bad signature or already current: say nothing.
 		return
 	}
-	a.notify(i18n.T("app_name"), i18n.T("new_version_found")+": "+feed.Latest.Version)
+	asset, err := feed.Asset("windows", "amd64")
+	if err != nil {
+		log.Printf("xclip: auto-update asset: %v", err)
+		return
+	}
+	a.notify(i18n.T("app_name"), i18n.T("update_downloading")+": "+feed.Latest.Version)
+	if err := a.installUpdate(asset, feed.Latest.Version, a.quit); err != nil {
+		if errors.Is(err, update.ErrManagedExternally) || errors.Is(err, update.ErrNotWritable) {
+			// A portable install: nothing to run an installer on. Tell the user
+			// rather than silently doing nothing.
+			a.notify(i18n.T("app_name"), i18n.T("update_error_message"))
+			return
+		}
+		log.Printf("xclip: auto-update install: %v", err)
+	}
 }
 
 // checkForUpdate is the tray's 检查更新: fetch the feed, and when a newer

@@ -4,9 +4,9 @@ import (
 	"testing"
 )
 
-// TestZZBootUpdateGuard: the start-up check is scheduled once, and a
-// development build raises no update notice — the update client downgrades
-// "devel" to v0.0.0, so every feed would look newer and nag on every start.
+// TestZZBootUpdateGuard: the start-up update check is scheduled once, and a
+// development build does nothing from it — the update client downgrades "devel"
+// to v0.0.0, so every feed would look newer and reinstall on every start.
 func TestZZBootUpdateGuard(t *testing.T) {
 	dev := &App{}
 	dev.version = "devel"
@@ -19,8 +19,9 @@ func TestZZBootUpdateGuard(t *testing.T) {
 	}
 	dev.checkForUpdateAtBoot() // idempotent: a second call must not re-schedule
 
-	// The scheduled body, run directly: a devel build stays silent.
-	dev.notifyIfUpdate()
+	// The scheduled body, run directly: a devel build neither notifies nor
+	// downloads (the client would see v0.0.0 and every feed as newer).
+	dev.autoUpdate()
 	if notified != 0 {
 		t.Fatalf("devel build notified %d time(s)", notified)
 	}
