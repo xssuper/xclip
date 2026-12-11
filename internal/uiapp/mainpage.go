@@ -9,6 +9,7 @@ import (
 
 	"xclip/internal/i18n"
 	"xclip/internal/store"
+	"xclip/internal/thumbs"
 )
 
 // Page declares the main window: a search bar with a type filter and the
@@ -199,18 +200,25 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 					// container (which does) carries the identity and the tooltip.
 					thumbBox := ui.Row(c).Shrink(0).Hit(thumbID, preview)
 					thumbBox.Children(func() {
-						ui.Image(c, *lead).Size(rowThumbSide, rowThumbSide)
+						// Fit the thumbnail inside rowThumbSide square, keeping the
+						// picture's aspect ratio — a square Size would stretch a
+						// wide or tall capture out of shape.
+						tw, th := thumbs.FitWithin(lead.Width, lead.Height, rowThumbSide)
+						ui.Image(c, *lead).Size(float32(tw), float32(th))
 					})
 					hover = c.Canvas().Hovered() == thumbID
 					if hover {
 						open := true
+						popW, _ := thumbs.FitWithin(lead.Width, lead.Height, rowPreviewSide)
 						ui.Popover(c, thumbBox, &open, ui.PopoverSpec{
-							Width:     rowPreviewSide + 24,
+							Width:     float32(popW) + 24,
 							Side:      ui.PopoverTop,
 							NoDismiss: true,
 							Instant:   true,
 						}, func() {
-							ui.Image(c, *lead).Size(rowPreviewSide, rowPreviewSide)
+							// The large picture likewise keeps its aspect ratio.
+							pw, ph := thumbs.FitWithin(lead.Width, lead.Height, rowPreviewSide)
+							ui.Image(c, *lead).Size(float32(pw), float32(ph))
 						})
 					}
 					ui.Text(c, preview).Ellipsis().FontSize(13).Grow(1)
