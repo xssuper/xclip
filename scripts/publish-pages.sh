@@ -88,9 +88,10 @@ with open(os.path.join(pages, "wt", "index.html"), "w", encoding="utf-8") as f:
 # The README carries the same version/zip markers; render it into the worktree
 # too. With --readme the shell also copies the render over the repo's README.md
 # (the template lives in README.tpl.md once that flag is used).
-readme_src = "README.md"
-if not os.path.exists(readme_src) and os.path.exists("README.tpl.md"):
-    readme_src = "README.tpl.md"
+# The marker template wins when present; the rendered README.md has no markers.
+readme_src = "README.tpl.md"
+if not os.path.exists(readme_src):
+    readme_src = "README.md"
 if os.path.exists(readme_src):
     with open(readme_src, encoding="utf-8") as f:
         readme = f.read()
