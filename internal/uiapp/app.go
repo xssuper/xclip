@@ -731,6 +731,14 @@ func (a *App) openSettings() {
 	a.settingsModel.ExportData = a.exportData
 	a.settingsModel.PickImportFile = a.pickImportFile
 	a.settingsModel.TransferReport = func() *xfer.Report { return a.transferReport }
+	// Clearing the history lives in the settings data group now (the main
+	// window's toolbar dropped the button as too destructive to sit beside the
+	// search box). Clear the main list and refresh it.
+	a.settingsModel.ClearHistory = func() int {
+		removed := a.main.ClearHistory()
+		a.main.Refresh()
+		return removed
+	}
 	a.settingsModel.TransferWarn = func() string { return a.transferWarn }
 	a.settingsModel.OpenAbout = a.openAbout
 	a.settingsModel.OnKeyRecorded = func(e gfx.KeyEvent) bool {

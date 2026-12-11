@@ -283,22 +283,46 @@ func TestTimeLabel(t *testing.T) {
 	}
 }
 
+// TestClearConfirmDialog: clearing the history lives in the settings data
+// group now (the main window's toolbar dropped the button). The settings
+// page's clear button opens a confirmation; cancelling closes it.
 func TestClearConfirmDialog(t *testing.T) {
-	m, s := newMain(t)
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
 	seed(t, s, store.Entry{Content: "x", Preview: "x"})
-	m.Refresh()
-	driver := openMain(t, m)
-	clickLabel(t, driver, i18n.T("clear_history"))
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	cleared := 0
+	m.ClearHistory = func() int { cleared++; return 1 }
+
+	driver := openSettingsPage(t, m)
+	// The clear button sits at the end of the data group, below the fold of the
+	// default 2400px test viewport; widen it so the button is laid out.
+	if err := driver.Resize(640, 4000); err != nil {
+		t.Fatal(err)
+	}
+	driver.Paint()
+	if !clickHit(t, driver, i18n.T("clear_history")) {
+		t.Fatal("clear button missing on the settings page")
+	}
+	driver.Paint()
 	if !m.ConfirmClear {
 		t.Fatal("confirm dialog did not open")
 	}
 	if !shows(driver, i18n.T("clear_confirm_title")) {
 		t.Fatal("dialog title missing")
 	}
-	// Cancel closes it.
-	clickLabel(t, driver, i18n.T("cancel"))
+	// Cancel closes it without clearing.
+	clickHit(t, driver, i18n.T("cancel"))
+	driver.Paint()
 	if m.ConfirmClear {
 		t.Fatal("cancel did not close the dialog")
+	}
+	if cleared != 0 {
+		t.Fatalf("cancel should not clear: cleared=%d", cleared)
 	}
 }
 

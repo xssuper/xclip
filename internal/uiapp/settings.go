@@ -492,6 +492,14 @@ type SettingsModel struct {
 	TransferWarn          func() string
 	// OpenAbout opens the about window (P5); nil hides the button.
 	OpenAbout func()
+	// ClearHistory empties the history (the app wires App.main.ClearHistory);
+	// nil hides the button. ConfirmClear is the confirmation dialog's open
+	// state — clearing is destructive, so it asks first (the main window no
+	// longer carries the button; it lives here in the data group).
+	ClearHistory func() int
+	ConfirmClear bool
+	// ClearReport is the last clear's result line, shown under the button.
+	ClearReport string
 }
 
 // NewSettingsModel loads the settings for a page. The declared snapshots start
@@ -697,6 +705,16 @@ func (m *SettingsModel) Page(c ui.C) {
 					}
 				}
 			}
+			// Clear the history. Destructive, so it confirms; the count of what
+			// went is reported under the button.
+			if m.ClearHistory != nil {
+				if ui.Button(c, i18n.T("clear_history")).Outline().Destructive().Clicked() {
+					m.ConfirmClear = true
+				}
+				if m.ClearReport != "" {
+					ui.Text(c, m.ClearReport).Muted().FontSize(12)
+				}
+			}
 			// 关于 (about): version + links + reset defaults.
 			if m.OpenAbout != nil && ui.Button(c, i18n.T("settings_about")).Outline().Clicked() {
 				m.OpenAbout()
@@ -706,6 +724,26 @@ func (m *SettingsModel) Page(c ui.C) {
 				m.persist()
 			}
 		})
+	})
+
+	// Clear-history confirmation: clearing is destructive, so it asks first and
+	// reports how many entries went.
+	ui.Modal(c, &m.ConfirmClear, i18n.T("clear_confirm_title"), ui.ModalSpec{}, func() {
+		ui.Paragraph(c, i18n.T("clear_confirm_message"), 3)
+	}, func() {
+		if ui.Button(c, i18n.T("cancel")).Ghost().Clicked() {
+			m.ConfirmClear = false
+		}
+		if ui.Button(c, i18n.T("clear_confirm_action")).Destructive().Clicked() {
+			m.ConfirmClear = false
+			removed := 0
+			if m.ClearHistory != nil {
+				removed = m.ClearHistory()
+			}
+			if removed > 0 {
+				m.ClearReport = i18n.T("clear_history") + ": " + itoa(removed)
+			}
+		}
 	})
 }
 

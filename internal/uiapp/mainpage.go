@@ -58,9 +58,8 @@ func (m *MainModel) Page(c ui.C) {
 				m.ApplySearch()
 			}
 		}
-		if ui.Button(c, i18nT("clear_history")).Outline().Clicked() {
-			m.ConfirmClear = true
-		}
+		// Clear-history moved to the settings data group: a destructive action
+		// does not belong beside the search box.
 		if ui.Button(c, i18nT("settings")).Ghost().Clicked() && m.OpenSettings != nil {
 			m.OpenSettings()
 		}
@@ -136,24 +135,6 @@ func (m *MainModel) Page(c ui.C) {
 		})
 	}
 
-	// Clear-history confirmation.
-	ui.Modal(c, &m.ConfirmClear, i18nT("clear_confirm_title"), ui.ModalSpec{}, func() {
-		ui.Paragraph(c, i18nT("clear_confirm_message"), 3)
-	}, func() {
-		if ui.Button(c, i18nT("cancel")).Ghost().Clicked() {
-			m.ConfirmClear = false
-		}
-		if ui.Button(c, i18nT("clear_confirm_action")).Destructive().Clicked() {
-			m.ConfirmClear = false
-			removed := m.ClearHistory()
-			if m.Notify != nil && removed > 0 {
-				m.Notify(i18nT("clear_history"), itoa(removed))
-			}
-			if m.OnChange != nil {
-				m.OnChange()
-			}
-		}
-	})
 }
 
 // row is one entry as a card (the layout TieZ's list uses): a header line with
