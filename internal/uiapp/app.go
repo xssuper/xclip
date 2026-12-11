@@ -471,14 +471,6 @@ func (a *App) capturesRichText() bool {
 // on Windows); 0 when the platform has none, which disables sequence dedup.
 func (a *App) clipboardSequence() int64 { return platwin.ClipboardSequence() }
 
-// currentThemeMode is the stored theme mode, "auto" when settings are absent.
-func (a *App) currentThemeMode() string {
-	if a.settings == nil {
-		return "auto"
-	}
-	return normalizeTheme(a.settings.Theme)
-}
-
 // themePage returns the page theme for a mode: "light" and "dark" are the
 // two fixed looks, "auto" (and anything unknown) follows the system's
 // appearance. The result is never nil.
