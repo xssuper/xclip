@@ -792,3 +792,38 @@ func TestNotifyDedupWindow(t *testing.T) {
 		t.Fatal("lastNotifiedAt not refreshed")
 	}
 }
+
+func TestThemePage(t *testing.T) {
+	a := &App{}
+	light := a.themePage("light")
+	if light == nil {
+		t.Fatal("light theme nil")
+	}
+	if light.Background.Red < 0.9 || light.Background.Green < 0.9 || light.Background.Blue < 0.9 {
+		t.Fatalf("light background not white: %+v", light.Background)
+	}
+	dark := a.themePage("dark")
+	if dark == nil {
+		t.Fatal("dark theme nil")
+	}
+	if dark.Background.Red > 0.1 || dark.Background.Green > 0.1 || dark.Background.Blue > 0.1 {
+		t.Fatalf("dark background not black: %+v", dark.Background)
+	}
+	// auto follows the system: it must equal one of the two, never panic.
+	auto := a.themePage("auto")
+	if auto == nil {
+		t.Fatal("auto theme nil")
+	}
+	sysDark := app.SystemAppearance() == app.AppearanceDark
+	if sysDark {
+		if auto.Background.Red > 0.1 {
+			t.Fatal("auto did not follow a dark system")
+		}
+	} else if auto.Background.Red < 0.9 {
+		t.Fatal("auto did not follow a light system")
+	}
+	// A bad mode falls back to auto without panicking.
+	if a.themePage("xyz") == nil {
+		t.Fatal("bad mode theme nil")
+	}
+}

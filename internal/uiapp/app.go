@@ -113,6 +113,9 @@ type App struct {
 	testFeedHTTP *http.Client
 	// testPublicKey overrides the feed's verification key in the update tests.
 	testPublicKey ed25519.PublicKey
+	// theme is the page theme every window paints with (P4): light, dark or
+	// (in auto mode) whichever follows the system. refreshTheme recomputes it.
+	theme *gfx.Theme
 }
 
 // Version reports the running version: the injected release version, or
@@ -213,6 +216,14 @@ func (a *App) boot(opts Options) error {
 	// Settings first: the language and the hotkeys come from the store.
 	a.settings = LoadSettings(a.Store)
 	i18n.Set(i18n.Locale(a.settings.Language))
+	// The page theme (P4): every window paints with a.theme.
+	a.theme = a.themePage(a.settings.Theme)
+	// In auto mode, follow the system's light/dark switches.
+	app.WatchSystemAppearance(func() {
+		if a.settings != nil && normalizeTheme(a.settings.Theme) == "auto" {
+			a.refreshTheme()
+		}
+	})
 	a.settingsModel = NewSettingsModel(a.Store, a.settings)
 	a.settingsModel.OnSave = a.onSettingsSaved
 	a.settingsModel.SyncStatus = a.syncStatusView
@@ -460,6 +471,39 @@ func (a *App) capturesRichText() bool {
 // on Windows); 0 when the platform has none, which disables sequence dedup.
 func (a *App) clipboardSequence() int64 { return platwin.ClipboardSequence() }
 
+// themePage returns the page theme for a mode: "light" and "dark" are the
+// two fixed looks, "auto" (and anything unknown) follows the system's
+// appearance. The result is never nil.
+func (a *App) themePage(mode string) *gfx.Theme {
+	if mode == "light" {
+		t := gfx.LightTheme()
+		return &t
+	}
+	if mode == "dark" {
+		t := gfx.DarkTheme()
+		return &t
+	}
+	// auto (or a bad value): follow the system.
+	if app.SystemAppearance() == app.AppearanceDark {
+		t := gfx.DarkTheme()
+		return &t
+	}
+	t := gfx.LightTheme()
+	return &t
+}
+
+// refreshTheme recomputes a.theme from the current setting and asks every
+// open window to repaint with it. The system watcher calls it when the mode is
+// auto; the settings save path calls it on every theme change.
+func (a *App) refreshTheme() {
+	mode := "auto"
+	if a.settings != nil {
+		mode = normalizeTheme(a.settings.Theme)
+	}
+	a.theme = a.themePage(mode)
+	a.invalidate()
+}
+
 // trayConfig builds the status item: the tray.rs Labels, the open/pause/
 // settings/check-update/help/quit menu.
 func (a *App) trayConfig() app.StatusItemConfig {
@@ -695,6 +739,7 @@ func (a *App) onSettingsSaved() {
 	a.settings = LoadSettings(a.Store)
 	a.main.Settings = a.settings
 	a.main.SplitView = a.settings.SplitView
+	a.refreshTheme()
 	a.wireNetwork()
 	a.main.Refresh()
 	a.invalidate()
