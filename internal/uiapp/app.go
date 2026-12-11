@@ -207,7 +207,10 @@ func (a *App) boot(opts Options) error {
 			return nil
 		}
 		if a.settings != nil && a.settings.AutoPaste && a.Plat.Paste != nil {
-			return a.Plat.Paste.Paste(true)
+			if err := a.Plat.Paste.Paste(true); err != nil {
+				return err
+			}
+			a.playPasteSound()
 		}
 		return nil
 	}
@@ -357,6 +360,8 @@ func (a *App) notify(title, body string) {
 // onCaptured runs on the watcher's worker goroutine: hand the entry to the
 // window thread, then repaint.
 func (a *App) onCaptured(entry store.Entry, merged bool) {
+	// The copy feedback (TieZ's play_ui_sound on a captured copy).
+	a.playCopySound()
 	update := func() {
 		a.main.Refresh()
 		a.invalidate()
@@ -779,6 +784,7 @@ func (a *App) pasteNextSequential(plain bool) {
 	if !a.seqPaster.PasteNext(a.seqQueue) {
 		return
 	}
+	a.playPasteSound()
 	a.main.Refresh()
 	a.invalidate()
 	a.hideMain()

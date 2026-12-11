@@ -8,6 +8,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
+	"strconv"
 	"tiez/internal/i18n"
 	"tiez/internal/store"
 )
@@ -39,6 +40,9 @@ const (
 	keyCaptureFiles        = "app.capture_files"
 	keyCaptureRichText     = "app.capture_rich_text"
 	keyEmojiFavorites      = "app.emoji_favorites"
+	keySoundEnabled        = "app.sound_enabled"
+	keySoundPasteEnabled   = "app.sound_paste_enabled"
+	keySoundVolume         = "app.sound_volume"
 
 	// P3 sync keys, named as TieZ's settings table names them. Passwords and
 	// the E2E key live in the OS secret store, not here.
@@ -151,6 +155,11 @@ type Settings struct {
 	CaptureFiles        bool     // capture file copies
 	CaptureRichText     bool     // capture HTML alongside text
 	EmojiFavorites      []string // favourite image paths (settings JSON + emoji_favorites/)
+	// P5 sound: master switch, paste-specific switch, and 0-1 volume
+	// (app.sound_volume stores a raw number; >1 is an old 0-100 percentage).
+	SoundEnabled      bool
+	SoundPasteEnabled bool
+	SoundVolume       float64
 
 	// P3 sync surface. Passwords and the E2E key are secrets (see Secrets),
 	// never fields here.
@@ -191,6 +200,9 @@ func LoadSettings(s *store.Store) *Settings {
 		PlainPasteHotkey:    defaultPlainPasteHotkey,
 		QuickPasteModifier:  defaultQuickPasteModifier,
 		PrivacyKinds:        splitCSV(defaultPrivacyKinds),
+		SoundEnabled:        true,
+		SoundPasteEnabled:   true,
+		SoundVolume:         1.0,
 	}
 	if v, ok, err := s.SettingGet(keyLanguage); err == nil && ok && v != "" {
 		st.Language = v
@@ -231,6 +243,15 @@ func LoadSettings(s *store.Store) *Settings {
 		if n := parseIntSafe(v); n > 0 {
 			st.MaxHistory = n
 		}
+	}
+	if v, ok, err := s.SettingGet(keySoundEnabled); err == nil && ok {
+		st.SoundEnabled = v == "true" || v == "1"
+	}
+	if v, ok, err := s.SettingGet(keySoundPasteEnabled); err == nil && ok {
+		st.SoundPasteEnabled = v == "true" || v == "1"
+	}
+	if v, ok, err := s.SettingGet(keySoundVolume); err == nil && ok && v != "" {
+		st.SoundVolume = soundVolumeFromSetting(v)
 	}
 	if v, ok, err := s.SettingGet(keyAutoPaste); err == nil && ok {
 		st.AutoPaste = v == "true" || v == "1"
@@ -329,6 +350,9 @@ func (st *Settings) Save(s *store.Store) {
 	if data, err := json.Marshal(st.EmojiFavorites); err == nil {
 		_ = s.SettingSet(keyEmojiFavorites, string(data))
 	}
+	_ = s.SettingSet(keySoundEnabled, boolText(st.SoundEnabled))
+	_ = s.SettingSet(keySoundPasteEnabled, boolText(st.SoundPasteEnabled))
+	_ = s.SettingSet(keySoundVolume, strconv.FormatFloat(st.SoundVolume, 'f', -1, 64))
 	_ = s.SettingSet(keyCloudSyncEnabled, boolText(st.CloudSyncEnabled))
 	_ = s.SettingSet(keyCloudSyncURL, st.CloudSyncURL)
 	_ = s.SettingSet(keyCloudSyncUser, st.CloudSyncUser)
@@ -384,6 +408,11 @@ type SettingsModel struct {
 	rulesLoaded bool
 	// e2eDraft is the E2E key input's text (the key itself is a secret).
 	e2eDraft string
+	// soundVolumePct is the volume field's 0-100 text binding (the store
+	// keeps 0-1; the field is seeded from it once and written back on edit).
+	soundVolumePct int
+	volumeSeeded   bool
+	volumeDeclared int
 	// webdavPassDraft and mqttPassDraft are the password inputs' text; the
 	// passwords themselves live in the OS secret store (SaveSecrets).
 	webdavPassDraft string
@@ -421,6 +450,7 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 			"autoPaste": settings.AutoPaste,
 			"syncText":  settings.CloudSyncContent.Text, "syncImage": settings.CloudSyncContent.Image,
 			"syncFile": settings.CloudSyncContent.FilePath, "syncEmoji": settings.CloudSyncContent.Emoji,
+			"soundEnabled": settings.SoundEnabled, "soundPaste": settings.SoundPasteEnabled,
 		},
 	}
 	for _, k := range settings.PrivacyKinds {
@@ -499,6 +529,17 @@ func (m *SettingsModel) Page(c ui.C) {
 				changed = true
 			}
 			ui.Switch(c, &m.Store.AutoPaste, i18n.T("auto_paste"))
+			if m.toggle("soundEnabled", &m.Store.SoundEnabled, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.SoundEnabled, i18n.T("sound_effects"))
+			if m.toggle("soundPaste", &m.Store.SoundPasteEnabled, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.SoundPasteEnabled, i18n.T("paste_sound"))
+			if m.soundVolumeRow(c) {
+				changed = true
+			}
 
 			// ---- Paste policies ----
 			sectionHeader(c, i18n.T("settings_section_paste"))
@@ -556,6 +597,25 @@ func (m *SettingsModel) Page(c ui.C) {
 			}
 		})
 	})
+}
+
+// soundVolumeRow is the 音量 field: a 0-100 number bound to a model-resident
+// int (the store keeps 0-1). Seeded once from SoundVolume, written back on
+// change; the declared-snapshot pattern detects the edit exactly once.
+func (m *SettingsModel) soundVolumeRow(c ui.C) bool {
+	if !m.volumeSeeded {
+		m.soundVolumePct = int(m.Store.SoundVolume*100 + 0.5)
+		m.volumeDeclared = m.soundVolumePct
+		m.volumeSeeded = true
+	}
+	pct := &m.soundVolumePct
+	m.numberSetting(c, pct, i18n.T("sound_volume"), 0, 100)
+	if *pct != m.volumeDeclared {
+		m.volumeDeclared = *pct
+		m.Store.SoundVolume = float64(*pct) / 100.0
+		return true
+	}
+	return false
 }
 
 // sectionHeader is one settings section's heading: the title plus a hairline
