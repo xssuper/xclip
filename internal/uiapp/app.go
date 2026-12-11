@@ -13,7 +13,11 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"bytes"
 	"crypto/ed25519"
+	_ "embed"
+	"image"
+	"image/color"
 	"net/http"
 	"sync"
 	"xclip/internal/clipops"
@@ -954,28 +958,27 @@ func parseHotkey(s string) (app.GlobalShortcut, error) {
 	return gs, nil
 }
 
-// trayIcon is the tray/status icon: a simple mark until the real logo lands
-// in P5. StatusIcon wants straight RGBA.
+// trayIcon is the tray/status icon: the project logo at 32px (the platform
+// scales it to its bar). StatusIcon wants straight RGBA.
+//
+//go:embed tray-icon.png
+var trayIconPNG []byte
+
 func trayIcon() app.StatusIcon {
-	const size = 32
-	rgba := make([]byte, size*size*4)
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			// A rounded square with a lighter inner square: enough to see.
-			inOuter := x > 1 && x < size-2 && y > 1 && y < size-2
-			corner := (x <= 3 || x >= size-4) && (y <= 3 || y >= size-4)
-			i := (y*size + x) * 4
-			if inOuter && !corner {
-				inner := x > 7 && x < size-8 && y > 7 && y < size-8
-				if inner {
-					rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = 0x4C, 0xAF, 0x50, 0xFF
-				} else {
-					rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = 0x2E, 0x7D, 0x32, 0xFF
-				}
-			}
+	img, _, err := image.Decode(bytes.NewReader(trayIconPNG))
+	if err != nil {
+		return app.StatusIcon{}
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	rgba := make([]byte, 0, w*h*4)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			rgba = append(rgba, c.R, c.G, c.B, c.A)
 		}
 	}
-	return app.StatusIcon{Size: size, RGBA: rgba}
+	return app.StatusIcon{Size: w, RGBA: rgba}
 }
 
 // userDataDir is XClip's data directory: %APPDATA%/xclip on Windows,

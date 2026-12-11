@@ -21,7 +21,7 @@ mkdir -p "$PAGES_DIR"
 cp build/latest.json build/latest.json.sig "$PAGES_DIR/"
 cp build/*.zip "$PAGES_DIR/" 2>/dev/null || true
 cp build/*.exe "$PAGES_DIR/" 2>/dev/null || true
-cp assets/icon.png "$PAGES_DIR/" 2>/dev/null || true
+cp assets/icon.png assets/icon-256.png "$PAGES_DIR/" 2>/dev/null || true
 
 # Publish via a temporary worktree on gh-pages (orphan, no history churn).
 GIT_DIR="$(cd "$(git rev-parse --git-dir)" && pwd -P)"
@@ -34,7 +34,7 @@ git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
 # Replace the worktree's content with the fresh build output.
 find "$PAGES_DIR/wt" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp "$PAGES_DIR"/latest.json "$PAGES_DIR"/latest.json.sig "$PAGES_DIR/wt/"
-cp "$PAGES_DIR"/icon.png "$PAGES_DIR/wt/" 2>/dev/null || true
+cp "$PAGES_DIR"/icon.png "$PAGES_DIR"/icon-256.png "$PAGES_DIR/wt/" 2>/dev/null || true
 for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe; do
   [[ -e "$f" ]] && cp "$f" "$PAGES_DIR/wt/"
 done
