@@ -6,6 +6,7 @@ import (
 	"log"
 	"path/filepath"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -46,6 +47,8 @@ var (
 	getCurrentThreadID     func() uint32
 	attachThreadInput      func(idAttach, idAttachTo uint32, attach int32) int32
 	bringWindowToTop       func(hwnd uintptr) int32
+	isWindow               func(hwnd uintptr) int32
+	getWindowTextW         func(hwnd uintptr, buf *uint16, max int32) int32
 )
 
 const (
@@ -96,6 +99,8 @@ func init() {
 	bind(&getCurrentThreadID, kernel32, "GetCurrentThreadId")
 	bind(&attachThreadInput, user32, "AttachThreadInput")
 	bind(&bringWindowToTop, user32, "BringWindowToTop")
+	bind(&isWindow, user32, "IsWindow")
+	bind(&getWindowTextW, user32, "GetWindowTextW")
 }
 
 // errorAlreadyExists is what GetLastError reports when CreateMutexW finds the
@@ -126,15 +131,18 @@ func SingleInstance() bool {
 		// HIDDEN, not merely minimised: SW_RESTORE alone leaves a hidden window
 		// hidden (the "shortcut does nothing" symptom). Show it explicitly, and
 		// restore it too when it was minimised.
-		showWindow(hwnd, 5) // SW_SHOW
+		// Restore first (a minimised window needs SW_RESTORE), then show: the
+		// order matters — SW_SHOW on a minimised window leaves it minimised.
 		if isIconic(hwnd) != 0 {
 			showWindow(hwnd, 9) // SW_RESTORE
 		}
+		showWindow(hwnd, 5) // SW_SHOW
 		// SetForegroundWindow alone is refused by the foreground lock when this
 		// process is in the background (the second instance always is): the old
 		// window gets shown but never raised, so the shortcut still looks dead.
 		// Attach this thread's input queue to the window's thread, take the
-		// foreground, then detach — the standard force-raise.
+		// foreground, then detach — the standard force-raise. Ask twice: the lock
+		// sometimes accepts only the second call once the attach is in place.
 		myThread := getCurrentThreadID()
 		targetThread := getWindowThreadProcID(hwnd, 0)
 		attached := targetThread != 0 && targetThread != myThread
@@ -143,9 +151,24 @@ func SingleInstance() bool {
 		}
 		setForegroundWindow(hwnd)
 		bringWindowToTop(hwnd)
+		setForegroundWindow(hwnd)
 		if attached {
 			attachThreadInput(myThread, targetThread, 0)
 		}
+		// The foreground switch is asynchronous: exiting the instant the request
+		// is made can drop it. Give the window thread a beat to take the
+		// foreground before this process goes away.
+		time.Sleep(150 * time.Millisecond)
+		// Diagnose: is the window still alive, and did the wake make it visible?
+		// A zombie hwnd (its process gone) reports IsWindow=0 and the wake does
+		// nothing — that is the "shortcut does nothing with no process around"
+		// case. A live but still-hidden window means the show/raise was refused.
+		alive := isWindow(hwnd) != 0
+		visible := showWindow(hwnd, 5) // SW_SHOW again; its return is the prior state
+		title := make([]uint16, 64)
+		getWindowTextW(hwnd, &title[0], 64)
+		titleStr := syscall.UTF16ToString(title)
+		log.Printf("xclip: wake result: hwnd=%d alive=%v visibleBefore=%v title=%q", hwnd, alive, visible, titleStr)
 		return false
 	}
 	name, _ := syscall.UTF16PtrFromString(singleInstanceMutexName)
