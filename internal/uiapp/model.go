@@ -41,6 +41,13 @@ type MainModel struct {
 	MenuOpen bool
 	MenuRow  int
 
+	// WindowWide says the main window is wide enough for the two-column split
+	// (TieZ's WIDE_LAYOUT_MIN_WIDTH = 550). The app sets it from the window's
+	// frame; the split view shows only when it is wide, the setting is on and
+	// there is something to show — a narrow window or an empty list gets the
+	// full-width list instead of an empty detail pane beside it.
+	WindowWide bool
+
 	// ConfirmClear is the clear-history dialog's open state.
 	ConfirmClear bool
 

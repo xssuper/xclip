@@ -354,6 +354,11 @@ func (a *App) boot(opts Options) error {
 		}
 		a.window = window
 	}
+	// The main window opens at 760px — wide enough for the split view; the
+	// frame handler keeps it in step from here on.
+	if a.main != nil {
+		a.main.WindowWide = true
+	}
 	a.main.Refresh()
 
 	// Tray.

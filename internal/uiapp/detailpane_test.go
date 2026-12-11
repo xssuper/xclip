@@ -28,6 +28,7 @@ func seedDetail(t *testing.T) (*MainModel, *store.Store, store.Entry) {
 	seed(t, s, store.Entry{Content: "detail content", Preview: "detail content", Note: "my note", Tags: []string{"work"}})
 	m.Refresh()
 	m.SplitView = true
+	m.WindowWide = true // the split view also needs a wide window (TieZ's gate)
 	m.Detail.Store = s
 	e := m.Entries[0]
 	m.Detail.Selected = &e

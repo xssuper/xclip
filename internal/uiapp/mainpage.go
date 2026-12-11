@@ -47,11 +47,16 @@ func (m *MainModel) Page(c ui.C) {
 
 	// The list takes the room left over; an empty list shows the empty state.
 	// With the split view on, the detail pane sits beside it.
+	// The split view is conditional, as TieZ's is: the setting on, the window
+	// wide enough (>= 550), and something to show. Otherwise the list takes the
+	// whole window — no empty detail pane beside it.
+	splitActive := m.SplitView && m.WindowWide && len(m.Entries) > 0
+
 	ui.Row(c).Fill().Grow(1).Children(func() {
 		// Split view: the list column takes the splitter's chosen width
 		// (default 420 when unset); the detail column takes the rest.
 		listWidth := float32(0)
-		if m.SplitView {
+		if splitActive {
 			listWidth = m.Split.Pos
 			if listWidth <= 0 {
 				listWidth = 420
@@ -77,7 +82,7 @@ func (m *MainModel) Page(c ui.C) {
 				})
 			}
 		})
-		if m.SplitView {
+		if splitActive {
 			ui.Splitter(c, &m.Split).Mins(280, 240).Label(i18nT("detail_pane"))
 			ui.Column(c).Grow(1).Children(func() {
 				m.Detail.DetailPane(c)

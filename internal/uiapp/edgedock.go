@@ -71,7 +71,20 @@ func edgeTuck(frame gfx.Rect, mon app.Monitor, slack int) dockEdge {
 // shows it and clears the dock (expand_from_edge_dock's reveal). Without
 // *app.Window.MoveTo (viva gap #3, Ruling #27) the tuck is a hide-in-place:
 // the window stays where the user left it and Show reveals it there.
+// wideLayoutMinWidth is the window width at which the main window switches to
+// the two-column split (TieZ's WIDE_LAYOUT_MIN_WIDTH).
+const wideLayoutMinWidth = 550
+
 func (a *App) onFrameChanged(frame gfx.Rect) {
+	// The split view is conditional on the window being wide (TieZ's
+	// useSplitView): track it here so a narrow window gets the full-width list.
+	if a.main != nil {
+		wide := frame.Width >= wideLayoutMinWidth
+		if a.main.WindowWide != wide {
+			a.main.WindowWide = wide
+			a.invalidate()
+		}
+	}
 	if a.settings == nil || !a.settings.EdgeDocking {
 		return
 	}
