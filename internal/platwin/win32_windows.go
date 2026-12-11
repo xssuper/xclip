@@ -5,6 +5,7 @@ package platwin
 import (
 	"log"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -19,37 +20,55 @@ var (
 	user32   = syscall.NewLazyDLL("user32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 
-	getForegroundWindow    func() uintptr
-	getWindowThreadProcID  func(hwnd, pidOut uintptr) uint32
-	getClassNameW          func(hwnd, buf uintptr) int32
-	isWindowVisible        func(hwnd uintptr) int32
-	getCurrentProcessID    func() uint32
-	openProcess            func(access uint32, inherit int32, pid uint32) uintptr
-	closeHandle            func(handle uintptr) int32
-	queryFullProcessImage  func(handle uintptr, flags uint32, name uintptr, sizeOut *uint32) int32
-	sendInput              func(count int32, inputs uintptr, size int32) uint32
-	setWindowPos           func(hwnd, after uintptr, x, y, cx, cy uint32, flags uint32) int32
-	openClipboard          func() int32
-	closeClipboard         func() int32
-	isClipboardFormatAvail func(format uint32) int32
-	getClipboardData       func(format uint32) uintptr
-	getClipboardSequence   func() uint32
-	getClipboardOwner      func() uintptr
-	globalLock             func(handle uintptr) unsafe.Pointer
-	globalUnlock           func(handle uintptr) uintptr
-	globalSize             func(handle uintptr) uintptr
-	createMutexW           func(mutexAttrs uintptr, initiallyOwned int32, name *uint16, createdOut *uint32) uintptr
-	findWindowW            func(class, title *uint16) uintptr
-	showWindow             func(hwnd uintptr, cmd int32) int32
-	setForegroundWindow    func(hwnd uintptr) int32
-	isIconic               func(hwnd uintptr) int32
-	getLastError           func() uint32
-	getCurrentThreadID     func() uint32
-	attachThreadInput      func(idAttach, idAttachTo uint32, attach int32) int32
-	bringWindowToTop       func(hwnd uintptr) int32
-	isWindow               func(hwnd uintptr) int32
-	getWindowTextW         func(hwnd uintptr, buf *uint16, max int32) int32
+	getForegroundWindow      func() uintptr
+	getWindowThreadProcID    func(hwnd, pidOut uintptr) uint32
+	getClassNameW            func(hwnd, buf uintptr) int32
+	isWindowVisible          func(hwnd uintptr) int32
+	getCurrentProcessID      func() uint32
+	openProcess              func(access uint32, inherit int32, pid uint32) uintptr
+	closeHandle              func(handle uintptr) int32
+	queryFullProcessImage    func(handle uintptr, flags uint32, name uintptr, sizeOut *uint32) int32
+	sendInput                func(count int32, inputs uintptr, size int32) uint32
+	setWindowPos             func(hwnd, after uintptr, x, y, cx, cy uint32, flags uint32) int32
+	openClipboard            func() int32
+	closeClipboard           func() int32
+	isClipboardFormatAvail   func(format uint32) int32
+	getClipboardData         func(format uint32) uintptr
+	getClipboardSequence     func() uint32
+	getClipboardOwner        func() uintptr
+	globalLock               func(handle uintptr) unsafe.Pointer
+	globalUnlock             func(handle uintptr) uintptr
+	globalSize               func(handle uintptr) uintptr
+	createMutexW             func(mutexAttrs uintptr, initiallyOwned int32, name *uint16, createdOut *uint32) uintptr
+	findWindowW              func(class, title *uint16) uintptr
+	showWindow               func(hwnd uintptr, cmd int32) int32
+	setForegroundWindow      func(hwnd uintptr) int32
+	isIconic                 func(hwnd uintptr) int32
+	getLastError             func() uint32
+	getCurrentThreadID       func() uint32
+	attachThreadInput        func(idAttach, idAttachTo uint32, attach int32) int32
+	bringWindowToTop         func(hwnd uintptr) int32
+	isWindow                 func(hwnd uintptr) int32
+	getWindowTextW           func(hwnd uintptr, buf *uint16, max int32) int32
+	createToolhelp32Snapshot func(flags, pid uint32) uintptr
+	process32First           func(snapshot uintptr, entry *processEntry32) int32
+	process32Next            func(snapshot uintptr, entry *processEntry32) int32
 )
+
+// processEntry32 is PROCESSENTRY32W: the snapshot row Process32First/Next fill.
+// szExeFile is the image name (UTF-16); th32ProcessID is the process.
+type processEntry32 struct {
+	Size            uint32
+	Usage           uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	Threads         uint32
+	ParentProcessID uint32
+	PriorityBase    int32
+	Flags           uint32
+	ExeFile         [260]uint16
+}
 
 const (
 	// process access: query limited information (granted for elevated procs)
@@ -101,6 +120,9 @@ func init() {
 	bind(&bringWindowToTop, user32, "BringWindowToTop")
 	bind(&isWindow, user32, "IsWindow")
 	bind(&getWindowTextW, user32, "GetWindowTextW")
+	bind(&createToolhelp32Snapshot, kernel32, "CreateToolhelp32Snapshot")
+	bind(&process32First, kernel32, "Process32FirstW")
+	bind(&process32Next, kernel32, "Process32NextW")
 }
 
 // errorAlreadyExists is what GetLastError reports when CreateMutexW finds the
@@ -111,6 +133,10 @@ const errorAlreadyExists = 183
 // window under; FindWindowW uses it to locate the first instance's window.
 const singleInstanceClassName = "VivaNativeWindow"
 
+// appTitle is the main window's title; mainWindowOf matches it to find the
+// process's history window rather than a settings/sticker sub-window.
+const appTitle = "XClip"
+
 // singleInstanceMutexName is the named mutex that marks "an XClip is running".
 const singleInstanceMutexName = "Local\\XClipSingleInstance"
 
@@ -120,62 +146,88 @@ const singleInstanceMutexName = "Local\\XClipSingleInstance"
 // Run can exit without opening a second window: two clipboard managers sharing
 // one clipboard and one set of global hotkeys fight over both.
 func SingleInstance() bool {
-	// Probe for an existing window FIRST: the named mutex alone is unreliable
-	// here because purego's RegisterFunc thunk can reset the thread's last-error
-	// before GetLastError reads it (ERROR_ALREADY_EXISTS never surfaced). A live
-	// VivaNativeWindow from another process is the ground truth.
-	class, _ := syscall.UTF16PtrFromString(singleInstanceClassName)
-	if hwnd := findWindowW(class, nil); hwnd != 0 {
-		log.Printf("xclip: found an existing %s window (hwnd=%d); waking it", singleInstanceClassName, hwnd)
-		// The first instance hides to the tray on close, so its window is often
-		// HIDDEN, not merely minimised: SW_RESTORE alone leaves a hidden window
-		// hidden (the "shortcut does nothing" symptom). Show it explicitly, and
-		// restore it too when it was minimised.
-		// Restore first (a minimised window needs SW_RESTORE), then show: the
-		// order matters — SW_SHOW on a minimised window leaves it minimised.
-		if isIconic(hwnd) != 0 {
-			showWindow(hwnd, 9) // SW_RESTORE
-		}
-		showWindow(hwnd, 5) // SW_SHOW
-		// SetForegroundWindow alone is refused by the foreground lock when this
-		// process is in the background (the second instance always is): the old
-		// window gets shown but never raised, so the shortcut still looks dead.
-		// Attach this thread's input queue to the window's thread, take the
-		// foreground, then detach — the standard force-raise. Ask twice: the lock
-		// sometimes accepts only the second call once the attach is in place.
-		myThread := getCurrentThreadID()
-		targetThread := getWindowThreadProcID(hwnd, 0)
-		attached := targetThread != 0 && targetThread != myThread
-		if attached {
-			attachThreadInput(myThread, targetThread, 1)
-		}
-		setForegroundWindow(hwnd)
-		bringWindowToTop(hwnd)
-		setForegroundWindow(hwnd)
-		if attached {
-			attachThreadInput(myThread, targetThread, 0)
-		}
-		// The foreground switch is asynchronous: exiting the instant the request
-		// is made can drop it. Give the window thread a beat to take the
-		// foreground before this process goes away.
-		time.Sleep(150 * time.Millisecond)
-		// Diagnose: is the window still alive, and did the wake make it visible?
-		// A zombie hwnd (its process gone) reports IsWindow=0 and the wake does
-		// nothing — that is the "shortcut does nothing with no process around"
-		// case. A live but still-hidden window means the show/raise was refused.
-		alive := isWindow(hwnd) != 0
-		visible := showWindow(hwnd, 5) // SW_SHOW again; its return is the prior state
-		title := make([]uint16, 64)
-		getWindowTextW(hwnd, &title[0], 64)
-		titleStr := syscall.UTF16ToString(title)
-		log.Printf("xclip: wake result: hwnd=%d alive=%v visibleBefore=%v title=%q", hwnd, alive, visible, titleStr)
+	// Identity is the PROCESS, not a window: viva registers every app's windows
+	// under the one class "VivaNativeWindow", so FindWindow by class cannot tell
+	// xclip's window from motty's (or any other viva app's) — with motty running,
+	// xclip would find motty's window, decide an instance already exists, wake
+	// the wrong window and exit without ever opening its own. Enumerate the
+	// processes instead and look for another xclip.exe; that is unambiguous.
+	me := getCurrentProcessID()
+	if pid, hwnd := otherXClipProcess(me); hwnd != 0 {
+		log.Printf("xclip: another xclip process (pid=%d) owns window hwnd=%d; waking it", pid, hwnd)
+		wakeWindow(hwnd)
 		return false
 	}
-	name, _ := syscall.UTF16PtrFromString(singleInstanceMutexName)
-	// The handle is kept for the process's life (a collected mutex could be
-	// released and let a third instance in); storing it package-wide does that.
-	singleInstanceMutex = createMutexW(0, 0, name, nil)
 	return true
+}
+
+// otherXClipProcess returns the pid and main-window hwnd of another running
+// xclip.exe (pid != mine), or 0,0 when this is the only one. The window is the
+// process's VivaNativeWindow whose title is the app name — the main window, not
+// a settings/sticker sub-window — so waking it brings the history list back.
+func otherXClipProcess(me uint32) (uint32, uintptr) {
+	const th32csSnapshot = 2 // TH32CS_SNAPPROCESS
+	snapshot := createToolhelp32Snapshot(th32csSnapshot, 0)
+	if snapshot == ^uintptr(0) || snapshot == 0 {
+		return 0, 0
+	}
+	defer closeHandle(snapshot)
+	var entry processEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if process32First(snapshot, &entry) == 0 {
+		return 0, 0
+	}
+	for {
+		name := syscall.UTF16ToString(entry.ExeFile[:])
+		if entry.ProcessID != me && strings.EqualFold(name, "xclip.exe") {
+			if hwnd := mainWindowOf(entry.ProcessID); hwnd != 0 {
+				return entry.ProcessID, hwnd
+			}
+		}
+		if process32Next(snapshot, &entry) == 0 {
+			break
+		}
+	}
+	return 0, 0
+}
+
+// mainWindowOf finds the process's main window (a VivaNativeWindow titled with
+// the app name), preferring a visible one.
+func mainWindowOf(pid uint32) uintptr {
+	class, _ := syscall.UTF16PtrFromString(singleInstanceClassName)
+	title, _ := syscall.UTF16PtrFromString(appTitle)
+	// FindWindowW searches all processes, so filter by pid afterwards.
+	if hwnd := findWindowW(class, title); hwnd != 0 {
+		var hp uint32
+		getWindowThreadProcID(hwnd, uintptr(unsafe.Pointer(&hp)))
+		if hp == pid {
+			return hwnd
+		}
+	}
+	return 0
+}
+
+// wakeWindow shows and raises a hidden or minimised window of another process.
+func wakeWindow(hwnd uintptr) {
+	if isIconic(hwnd) != 0 {
+		showWindow(hwnd, 9) // SW_RESTORE
+	}
+	showWindow(hwnd, 5) // SW_SHOW
+	myThread := getCurrentThreadID()
+	targetThread := getWindowThreadProcID(hwnd, 0)
+	attached := targetThread != 0 && targetThread != myThread
+	if attached {
+		attachThreadInput(myThread, targetThread, 1)
+	}
+	setForegroundWindow(hwnd)
+	bringWindowToTop(hwnd)
+	setForegroundWindow(hwnd)
+	if attached {
+		attachThreadInput(myThread, targetThread, 0)
+	}
+	// The foreground switch is asynchronous: exiting the instant the request is
+	// made can drop it. Give the window thread a beat before this process goes.
+	time.Sleep(150 * time.Millisecond)
 }
 
 // singleInstanceMutex keeps the named mutex's handle alive for the process's
