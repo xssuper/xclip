@@ -72,9 +72,40 @@ func NewEngine(cfg Config) *Engine {
 	}
 	if cfg.URL != "" {
 		e.client = webdav.NewClient(cfg.URL, cfg.User, cfg.Password, cfg.BasePath)
+		// The blob cache survives restarts (TieZ persists it, capped at 5000):
+		// an in-memory-only cache forgets every upload on each settings save,
+		// so the next snapshot re-PUTs every blob, and a server-side blob loss
+		// is never noticed because the cache still says "uploaded". Loaded here
+		// and trimmed to the cap; cleared when the e2e key changes or the head
+		// goes missing (see e2eChanged / resolveHead).
+		e.blobCache = e.jsonMap(blobCacheSettingKey)
+		if len(e.blobCache) > blobCacheCap {
+			trimmed := make(map[string]int64, blobCacheCap)
+			// Keep the newest blobCacheCap entries by uploaded-at.
+			type kv struct {
+				path string
+				ts   int64
+			}
+			all := make([]kv, 0, len(e.blobCache))
+			for k, v := range e.blobCache {
+				all = append(all, kv{k, v})
+			}
+			sort.Slice(all, func(i, j int) bool { return all[i].ts > all[j].ts })
+			for _, pair := range all[:blobCacheCap] {
+				trimmed[pair.path] = pair.ts
+			}
+			e.blobCache = trimmed
+		}
 	}
 	return e
 }
+
+// blobCacheSettingKey persists the blob cache; blobCacheCap bounds it (TieZ's
+// 5000-entry limit) so a large history does not grow the settings row forever.
+const (
+	blobCacheSettingKey = "cloud_sync_webdav_blob_cache"
+	blobCacheCap        = 5000
+)
 
 // Status reports the last cycle's outcome.
 func (e *Engine) Status() Status {
@@ -240,6 +271,24 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 		return st, err
 	}
 	deltas, _ := CollectLocalIncremental(items, index)
+	// Push the deltas' blobs BEFORE chunking them into ops (TieZ runs
+	// process_items_blobs_before_push here): without it an image delta goes
+	// out carrying the SENDER's local path and a long text delta goes out
+	// fully inlined, so the peer's Insert leaves an image pointing at a file
+	// that does not exist there — and when the snapshot's blob version later
+	// arrives, the differing content inserts a SECOND entry. The broken-path entry
+	// then lives forever. pushBlobs rewrites the items in place to blob refs
+	// and reports the keys it could not upload; those fall through to the
+	// snapshot path (and the index exclusion) as before.
+	if len(deltas) > 0 {
+		blobSkipped, err := e.pushBlobs(&deltas)
+		if err != nil {
+			return st, err
+		}
+		for k := range blobSkipped {
+			delete(index, k)
+		}
+	}
 	headDirty := false
 	uploaded := 0
 	if len(deltas) > 0 {
@@ -377,7 +426,11 @@ func (e *Engine) resolveHead(paths struct{ head, devices, settings, ops, blobs s
 			return head, nil
 		}
 	}
-	// Missing or corrupt: rebuild from the server's device files.
+	// Missing or corrupt: rebuild from the server's device files. The server's
+	// blobs may have gone with them, so the cache's "uploaded" claims cannot be
+	// trusted either — drop it and let the next snapshot re-upload.
+	e.blobCache = map[string]int64{}
+	e.saveJSONMap(blobCacheSettingKey, e.blobCache)
 	rebuilt := e.rebuildHead()
 	_ = e.setSetting("cloud_sync_webdav_last_head_rebuild_at", fmt.Sprintf("%d", now))
 	return rebuilt, nil
@@ -423,7 +476,17 @@ func (e *Engine) rebuildHead() *webdav.SyncHead {
 }
 
 func (e *Engine) e2eChanged() bool {
-	return e.getSetting("cloud_sync_e2e_fingerprint") != e.fingerprint()
+	prev := e.getSetting("cloud_sync_e2e_fingerprint")
+	cur := e.fingerprint()
+	if prev != cur {
+		// The blobs on the server were sealed with the previous key: under the
+		// new key they are unreadable, so every cached "uploaded" is a lie. Drop
+		// the cache (and the stored fingerprint is updated by the caller's
+		// snapshot push) so the blobs re-upload under the new key.
+		e.blobCache = map[string]int64{}
+		e.saveJSONMap(blobCacheSettingKey, e.blobCache)
+	}
+	return prev != cur
 }
 
 func (e *Engine) fingerprint() string {
@@ -699,6 +762,7 @@ func (e *Engine) putBlobIfAbsent(rel, name string, data []byte) error {
 		return err
 	}
 	e.blobCache[rel] = e.cfg.NowFunc()
+	e.saveJSONMap(blobCacheSettingKey, e.blobCache)
 	return nil
 }
 
@@ -850,24 +914,32 @@ func (e *Engine) pullSnapshots(head *webdav.SyncHead, prefs ContentPrefs, now in
 		if snap.UpdatedAt <= lastPulled {
 			continue
 		}
-		// Prefilter and digest-dedup against the last pulled snapshot.
+		// Prefilter and digest-dedup against the last pulled snapshot. The
+		// digest set must remember EVERY prefiltered entry, not just the ones
+		// applied this round: when a later snapshot only bumps timestamps, the
+		// previously-deduped entries are absent from `entries`, so a set built
+		// from `entries` forgets them and the next pull re-applies and
+		// re-hydrates all of them (Received inflates, work multiplies). Collect
+		// the full prefiltered set; drop only the hydration failures so they
+		// retry on the owner's next snapshot (TieZ collects `current` from the
+		// prefiltered list and removes the failed ones).
 		var entries []Item
 		previous := digests[c.device]
+		current := map[string]bool{}
 		for _, item := range snap.Entries {
 			if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
 				continue
 			}
-			if previous[SyncDigestFor(item)] {
+			digest := SyncDigestFor(item)
+			current[digest] = true
+			if previous[digest] {
 				continue
 			}
 			if err := e.hydrateItemBlobs(&item); err != nil {
-				continue // retried via the owner's next snapshot
+				delete(current, digest) // retried via the owner's next snapshot
+				continue
 			}
 			entries = append(entries, item)
-		}
-		current := map[string]bool{}
-		for _, item := range entries {
-			current[SyncDigestFor(item)] = true
 		}
 		digests[c.device] = current
 		cursorMap[c.device] = snap.UpdatedAt
@@ -1113,6 +1185,15 @@ func (e *Engine) deleteMatching(contentType string, hash, tombstoneTS int64) int
 	return deleted
 }
 
+// entryTS is an entry's effective time: SortAt when set, else Timestamp. The
+// freshness guards compare against it the same way the cursor window does.
+func entryTS(e store.Entry) int64 {
+	if e.SortAt != 0 {
+		return e.SortAt
+	}
+	return e.Timestamp
+}
+
 // updateFromSync applies a remote item onto an existing local entry; true
 // when something changed.
 func (e *Engine) updateFromSync(id int64, item Item, effective int64) bool {
@@ -1140,18 +1221,42 @@ func (e *Engine) updateFromSync(id int64, item Item, effective int64) bool {
 		existing.SourceApp = item.SourceApp
 		changed = true
 	}
-	if item.IsPinned != existing.IsPinned {
+	// Pin and use-count carry the remote_state_is_current guard (TieZ): a
+	// STALE snapshot must not un-pin an entry the user pinned locally, nor
+	// shrink a use count the local device has since grown. Only apply them
+	// when the remote state is at least as fresh as the local one; use_count
+	// takes the max either way (TieZ's use_count semantics).
+	remoteCurrent := effective >= entryTS(existing)
+	if remoteCurrent && item.IsPinned != existing.IsPinned {
 		existing.IsPinned = item.IsPinned
 		existing.PinnedOrder = item.PinnedOrder
 		changed = true
 	}
-	if item.UseCount != existing.UseCount {
+	if item.UseCount > existing.UseCount {
 		existing.UseCount = item.UseCount
 		changed = true
 	}
 	if len(item.Tags) > 0 && !sameTags(item.Tags, existing.Tags) {
 		existing.Tags = item.Tags
 		existing.TagsUpdatedAt = max64(item.TagsUpdatedAt, effective)
+		changed = true
+	}
+	// Move the entry's time forward when the remote is newer (TieZ does this in
+	// update_existing_entry_from_sync_inner): the list orders by SortAt, so a
+	// remote recopy that stays behind its old timestamp never resurfaces.
+	if effective > entryTS(existing) {
+		existing.Timestamp = effective
+		existing.SortAt = effective
+		changed = true
+	}
+	// Merge the usage/creation stamps rather than dropping them: keep the
+	// newest LastUsedAt and the oldest CreatedAt (TieZ merges both).
+	if item.LastUsedAt > existing.LastUsedAt {
+		existing.LastUsedAt = item.LastUsedAt
+		changed = true
+	}
+	if item.CreatedAt > 0 && (existing.CreatedAt == 0 || item.CreatedAt < existing.CreatedAt) {
+		existing.CreatedAt = item.CreatedAt
 		changed = true
 	}
 	if changed {
@@ -1326,7 +1431,13 @@ func settingFingerprint(value string) string { return sha256Hex([]byte(value))[:
 // not uploaded yet is stamped by the refresh first). The adopted times are
 // kept so the values do not count as local changes at the next refresh.
 func (e *Engine) applySettingsSnapshot(snap SettingsSnapshot) int {
-	mtimes := e.loadSettingMtimes()
+	// Stamp the local settings first (TieZ's refresh_setting_mtimes on the pull
+	// path): a local edit that has not been pushed yet keeps its old change
+	// time, so a peer's newer value would overwrite it and the un-pushed edit
+	// is lost. Refreshing here marks the local edits as "now", which makes the
+	// comparison below keep them.
+	now := e.cfg.NowFunc()
+	mtimes := e.refreshSettingMtimes(now)
 	changedAt := func(key string) int64 {
 		if ts, ok := snap.KeyUpdatedAt[key]; ok {
 			return ts

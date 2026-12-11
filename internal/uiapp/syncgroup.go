@@ -187,10 +187,15 @@ func (m *SettingsModel) contentPrefsRow(c ui.C) bool {
 		changed = true
 	}
 	switchWithHint(c, &p.FilePath, i18nT("sync_content_file"), i18nT("sync_content_file_hint"))
-	if m.toggle("syncEmoji", &p.Emoji, nil) {
-		changed = true
-	}
-	switchWithHint(c, &p.Emoji, i18nT("sync_content_emoji"), i18nT("sync_content_emoji_hint"))
+	// The Emoji switch is gone: it gated the "emoji_sync" content type, but no
+	// producer ever emits one and applyRemoteChanges has no merge branch for
+	// it — the switch spun on nothing (the audit's dead-end finding). TieZ
+	// carries emoji favourites through a real op pipeline (check_and_create_
+	// emoji_sync_op + merge_remote_emojis); XClip's favourites are content-
+	// addressed FILES under emoji_favorites/, so syncing them means syncing the
+	// files too, which the settings path does not carry. Cut rather than build
+	// that pipeline for a non-core feature; the wire type and ContentPrefs.Emoji
+	// stay for compatibility, and re-enabling is a producer + merge branch away.
 	return changed
 }
 
