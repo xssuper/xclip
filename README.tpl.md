@@ -41,12 +41,14 @@ Ditto / Maccy 导入、XCLIPFR 导出 / 导入。
 ```bash
 go tool viva build                                        # → build/xclip.exe
 go tool viva package --target windows --format zip        # 便携版 zip
-bash scripts/make-feed.sh --zip --pages --readme          # 打包 + 签名 feed + 发布 + 渲染 README
+bash scripts/make-feed.sh --zip --pages --readme --release  # 打包 + feed + 发布 + README + tag/release
 ```
 
-`make-feed.sh --pages --readme` 一条命令完成：打包 → 用 `update.key` 签名
-`latest.json` → 把 feed、归档、icon 与官网页发布到 `gh-pages` 分支（即上面的官网）→
-按标记渲染本 README 并提交（标记模板在 `README.tpl.md`，版本与下载链接随 build 自动更新）。
+`make-feed.sh --pages --readme --release` 一条命令完成：打包 → 用 `update.key`
+签名 `latest.json` → 把 feed、归档、icon 与官网页发布到 `gh-pages` 分支（即上面的
+官网）→ 按标记渲染本 README 并提交（标记模板在 `README.tpl.md`）→ 按 `viva.toml`
+版本打 tag 并建/更新 GitHub release（传 `build/` 归档）。版本与下载链接随 build
+自动更新，发版无需手改任何文件。
 
 构建坑、质量门与 feed 部署细节见 [`docs/BUILD.md`](docs/BUILD.md)。
 
