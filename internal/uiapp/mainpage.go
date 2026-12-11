@@ -155,6 +155,11 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 	if preview == "" {
 		preview = typeName(e.ContentType)
 	}
+	// An image's stored preview is the placeholder "[Image Content]"; show the
+	// file's name (or a neutral label) instead so the row says what was copied.
+	if e.ContentType == "image" && (preview == "[Image Content]" || preview == "") {
+		preview = imageLabel(e)
+	}
 	source := e.SourceApp
 	if source == "" {
 		source = i18nT("source_unknown")
@@ -168,9 +173,6 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			// Header: source app + type tag on the left, time on the right.
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				if lead := m.RowLead(e); lead != nil {
-					ui.Image(c, *lead)
-				}
 				// The source name is capped so a long process name cannot push the
 				// type tag and time out of the row; the time keeps a fixed width
 				// (Grow(1) let the icon column clip it).
@@ -181,8 +183,17 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 					ui.Text(c, "📌").FontSize(11)
 				}
 			})
-			// Content: the preview, ellipsised to one line.
-			ui.Text(c, preview).Ellipsis().FontSize(13)
+			// Content: the preview, ellipsised to one line. A picture (or file /
+			// video) entry leads its content with a real thumbnail at a viewable
+			// size — the header's 16px lead was too small to tell anything apart.
+			if lead := m.RowLead(e); lead != nil && (e.ContentType == "image" || e.ContentType == "file" || e.ContentType == "video") {
+				ui.Row(c).Gap(10).Items(ui.Center).Children(func() {
+					ui.Image(c, *lead).Size(rowThumbSide, rowThumbSide)
+					ui.Text(c, preview).Ellipsis().FontSize(13).Grow(1)
+				})
+			} else {
+				ui.Text(c, preview).Ellipsis().FontSize(13)
+			}
 		})
 		// Per-row actions: copy, pin, delete — Lucide vector glyphs (not emoji,
 		// which render as clashing coloured blobs). Each icon is a Hit so it is
@@ -299,6 +310,27 @@ func iconAction(c ui.C, icon gfx.Icon, tooltip string, theme ui.Theme) bool {
 		ui.Icon(c, icon).Size(15, 15).Color(theme.MutedForeground)
 	})
 	return clicked
+}
+
+// rowThumbSide is the edge of a picture/file/video row's content thumbnail —
+// big enough to tell one capture from another at a glance.
+const rowThumbSide = 56
+
+// imageLabel names an image entry for its row's content line: the attachment's
+// file name when there is one, else a neutral "图片" so the row is not a bare
+// placeholder.
+func imageLabel(e store.Entry) string {
+	if e.Content == "" {
+		return i18nT("type_image")
+	}
+	base := e.Content
+	if i := strings.LastIndexAny(base, "/\\"); i >= 0 {
+		base = base[i+1:]
+	}
+	if base == "" {
+		return i18nT("type_image")
+	}
+	return base
 }
 
 func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }
