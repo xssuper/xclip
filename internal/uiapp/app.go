@@ -376,11 +376,16 @@ func (a *App) boot(opts Options) error {
 		// The window title carries the running version: with a released build it
 		// reads "XClip 0.1.6", and a development build "XClip devel" — the same
 		// string the about box shows, so the two never disagree.
-		Title:       "XClip " + a.Version(),
-		Icon:        windowIcon(),
-		Width:       760,
-		Height:      520,
-		MinWidth:    480,
+		Title: "XClip " + a.Version(),
+		Icon:  windowIcon(),
+		// Sized to the type-filter chip row: eight tabs span 518–556px depending
+		// on the locale, so 640 leaves the row its natural width plus the page
+		// padding, instead of the old 760 which left the chips swimming in space.
+		Width:  640,
+		Height: 520,
+		// The chips must fit at the minimum too (556px in English): below that
+		// the tab row wraps and the toolbar jumps.
+		MinWidth:    600,
 		MinHeight:   320,
 		Invalidator: a.invalid,
 		OnCloseRequest: func(allow func()) {
@@ -407,8 +412,8 @@ func (a *App) boot(opts Options) error {
 		}
 		a.window = window
 	}
-	// The main window opens at 760px — wide enough for the split view; the
-	// frame handler keeps it in step from here on.
+	// The split view is the user's to enable by dragging the window wider; the
+	// frame handler keeps WindowWide in step from here on.
 	if a.main != nil {
 		a.main.WindowWide = true
 	}

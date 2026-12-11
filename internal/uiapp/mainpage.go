@@ -275,46 +275,6 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 				ui.Text(c, preview).Ellipsis().FontSize(13)
 			}
 		})
-		// Per-row actions: copy, pin, delete — Lucide vector glyphs (not emoji,
-		// which render as clashing coloured blobs). Each icon is a Hit so it is
-		// clickable and carries the tooltip naming the action; the muted tint
-		// keeps them quiet until the pointer reaches for one.
-		//
-		// Shrink(0): a row whose preview is longer than the flexible text can
-		// squeeze hands its shortage to this row too, crushing the three 26px
-		// boxes into a few pixels apiece — the icons overlapped into one blob
-		// on exactly the rows with long content. The action group keeps its
-		// width; the preview text ellipsises instead.
-		ui.Row(c).Gap(2).Items(ui.Center).Shrink(0).Children(func() {
-			if iconAction(c, iconCopy, i18nT("copy"), theme.MutedForeground, theme.Foreground) {
-				_ = m.CopyEntry(e)
-				if m.Notify != nil {
-					m.Notify(i18nT("app_name"), i18nT("copied_to_clipboard"))
-				}
-				if m.OnChange != nil {
-					m.OnChange()
-				}
-			}
-			pinLabel, pinTint, pinHot := i18nT("pin"), theme.MutedForeground, theme.Foreground
-			if e.IsPinned {
-				// The pinned state lives on the icon itself (an amber pin),
-				// not in a second 📌 next to the time.
-				pinLabel = i18nT("unpin")
-				pinTint, pinHot = theme.Warning, theme.Warning
-			}
-			if iconAction(c, iconPin, pinLabel, pinTint, pinHot) {
-				m.TogglePin(e)
-				if m.OnChange != nil {
-					m.OnChange()
-				}
-			}
-			if iconAction(c, iconTrash, i18nT("delete"), theme.MutedForeground, theme.Danger) {
-				m.DeleteEntry(e)
-				if m.OnChange != nil {
-					m.OnChange()
-				}
-			}
-		})
 		if row.Index < len(m.Entries)-1 {
 			ui.Divider(c)
 		}
@@ -324,16 +284,38 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 	// pane, which only renders when the split view is on — with it off (the
 	// default) those actions were unreachable from the list. MenuOpen/MenuRow/
 	// OpenNote/TagMenu existed for exactly this menu and nothing declared it.
-	if m.TagMenu != nil || m.OpenNote != nil {
-		ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
-			if m.OpenNote != nil && menu.Item(i18nT("edit_note")).Clicked() {
-				m.OpenNote(e)
+	ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
+		// The row's own actions: copying the entry, then pin and delete. These
+		// used to be three trailing icons, which crowded the preview on long
+		// rows; the menu carries them without costing the row any width.
+		if menu.Item(i18nT("copy")).Clicked() {
+			_ = m.CopyEntry(e)
+			if m.Notify != nil {
+				m.Notify(i18nT("app_name"), i18nT("copied_to_clipboard"))
 			}
-			if m.TagMenu != nil {
-				m.TagMenu(menu, e)
+			if m.OnChange != nil {
+				m.OnChange()
 			}
-		})
-	}
+		}
+		if menu.Item(pinMenuLabel(e.IsPinned)).Clicked() {
+			m.TogglePin(e)
+			if m.OnChange != nil {
+				m.OnChange()
+			}
+		}
+		if menu.Item(i18nT("delete")).Clicked() {
+			m.DeleteEntry(e)
+			if m.OnChange != nil {
+				m.OnChange()
+			}
+		}
+		if m.OpenNote != nil && menu.Item(i18nT("edit_note")).Clicked() {
+			m.OpenNote(e)
+		}
+		if m.TagMenu != nil {
+			m.TagMenu(menu, e)
+		}
+	})
 }
 
 func (m *MainModel) handleSubmitted() {
@@ -463,4 +445,14 @@ func (m *MainModel) syncSelection() {
 		m.Detail.TagInput = ""
 		m.Detail.noteID = e.ID
 	}
+}
+
+// pinMenuLabel names the pin action for the row's context menu: the menu item
+// reads 取消固定 once an entry is pinned (the old icon carried that state as an
+// amber pin instead).
+func pinMenuLabel(pinned bool) string {
+	if pinned {
+		return i18nT("unpin")
+	}
+	return i18nT("pin")
 }
