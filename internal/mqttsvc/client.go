@@ -18,13 +18,13 @@ import (
 
 // Config is one broker connection (XClip's MqttConfig).
 type Config struct {
-	Host        string
-	Port        int
-	User        string
-	Pass        string
-	ClientID    string
-	Topic       string
-	SSL         bool
+	Host     string
+	Port     int
+	User     string
+	Pass     string
+	ClientID string
+	Topic    string
+	SSL      bool
 	// TLSInsecure skips broker certificate verification (the user's own broker
 	// with a self-signed cert). The ws:// transport it once reserved room for is
 	// still unwired, so only tcp/tls hosts are dialled.
@@ -36,7 +36,7 @@ const (
 	// keepAlive is the PINGREQ interval in seconds. TieZ's rumqttc uses 30; 60
 	// halves the keepalive traffic for hosts that are always reachable, and the
 	// half-open check below still catches a dead peer within two intervals.
-	keepAlive = 60
+	keepAlive      = 60
 	maxPacketBytes = 1024 * 1024
 	// stableConnection resets the reconnect counter after a connection of
 	// this length (XClip's STABLE_CONNECTION).
