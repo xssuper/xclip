@@ -46,7 +46,20 @@ func (a *App) wireNetwork() {
 			Notifier: func() { a.publishNotice(deviceID) },
 			// The tray tooltip follows the sync state (the review's
 			// minor #11: it was computed once at tray creation).
-			OnStatus: func(syncsvc.Status) { a.refreshTrayTooltip() },
+			OnStatus: func(st syncsvc.Status) {
+				a.refreshTrayTooltip()
+				// Keep the machine awake while a cycle runs (P5): the hold is
+				// reference-counted, so entering "syncing" twice or overlapping
+				// with another holder shares one PreventSleep call.
+				if st.State == "syncing" {
+					if a.awakeSync == nil {
+						a.awakeSync = a.holdAwake("sync")
+					}
+				} else if a.awakeSync != nil {
+					a.awakeSync()
+					a.awakeSync = nil
+				}
+			},
 		})
 		a.Sync = engine
 		engine.Start(a.settings.CloudSyncIntervalSec)

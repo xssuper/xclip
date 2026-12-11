@@ -1,0 +1,58 @@
+package uiapp
+
+import (
+	"github.com/vivaui/viva/app"
+)
+
+// preventSleep is the sleep-prevention entry point, a package variable so
+// tests inject a recorder (the real one is app.PreventSleep, which on Windows
+// calls SetThreadExecutionState; it errors on a platform without it).
+var preventSleep = app.PreventSleep
+
+// holdAwake keeps the machine awake while a long operation runs (a sync
+// cycle, an export/import), reference-counted so overlapping holders share
+// one PreventSleep call and the last release ends it (TieZ's iowatcher sleep
+// prevention). A platform without sleep prevention, or an error, degrades to
+// a no-op: the operation runs, the machine may sleep.
+//
+// The returned function releases this holder; it is safe to call once.
+func (a *App) holdAwake(reason string) func() {
+	a.awakeMu.Lock()
+	a.awakeCount++
+	first := a.awakeCount == 1
+	a.awakeMu.Unlock()
+	if !first {
+		return func() { a.releaseAwake() }
+	}
+	release, err := preventSleep(reason)
+	if err != nil || release == nil {
+		// Degrade to a no-op, but keep the count consistent so a later
+		// holder still tries once.
+		a.awakeMu.Lock()
+		a.awakeHold = nil
+		a.awakeMu.Unlock()
+		return func() { a.releaseAwake() }
+	}
+	a.awakeMu.Lock()
+	a.awakeHold = release
+	a.awakeMu.Unlock()
+	return func() { a.releaseAwake() }
+}
+
+// releaseAwake decrements the hold count and ends the sleep prevention when
+// the last holder lets go.
+func (a *App) releaseAwake() {
+	a.awakeMu.Lock()
+	if a.awakeCount > 0 {
+		a.awakeCount--
+	}
+	last := a.awakeCount == 0
+	release := a.awakeHold
+	if last {
+		a.awakeHold = nil
+	}
+	a.awakeMu.Unlock()
+	if last && release != nil {
+		release()
+	}
+}

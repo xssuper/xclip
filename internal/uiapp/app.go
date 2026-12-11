@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"sync"
 	"tiez/internal/clipops"
 	"tiez/internal/clipwatch"
 	"tiez/internal/i18n"
@@ -77,6 +78,14 @@ type App struct {
 	// version is the release version (Options.Version); empty = a development
 	// build, which Version() reports as "devel".
 	version string
+	// awakeMu/awakeCount/awakeHold drive holdAwake's reference-counted sleep
+	// prevention (P5: a sync cycle or an export/import keeps the machine up).
+	awakeMu    sync.Mutex
+	awakeCount int
+	awakeHold  func()
+	// awakeSync is the sync cycle's sleep-prevention release (held while a
+	// cycle runs, released when it ends); nil when no cycle is running.
+	awakeSync func()
 }
 
 // Version reports the running version: the injected release version, or
@@ -667,6 +676,10 @@ func (a *App) applyPipelineSettings() {
 }
 
 func (a *App) quit() {
+	if a.awakeSync != nil {
+		a.awakeSync()
+		a.awakeSync = nil
+	}
 	a.Watcher.Stop()
 	for _, stop := range a.hotkeys {
 		stop()
