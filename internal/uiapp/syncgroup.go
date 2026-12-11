@@ -35,10 +35,10 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	ui.Switch(c, &m.Store.CloudSyncEnabled, i18nT("cloud_sync_enable"))
-	if m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://", i18nT("cloud_sync_webdav_url_hint")) {
+	if m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://dav.example.com/remote.php/dav/files/用户名", i18nT("cloud_sync_webdav_url_hint")) {
 		changed = true
 	}
-	if m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), "", i18nT("cloud_sync_webdav_username_hint")) {
+	if m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), i18nT("cloud_sync_webdav_username_placeholder"), i18nT("cloud_sync_webdav_username_hint")) {
 		changed = true
 	}
 	// The WebDAV password: a secret field (the value never reaches the
@@ -78,10 +78,10 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 	if m.numberSetting(c, &m.Store.MqttPort, i18nT("mqtt_port"), 1, 65535, i18nT("mqtt_port_hint")) {
 		changed = true
 	}
-	if m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), "", i18nT("mqtt_username_hint")) {
+	if m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), i18nT("mqtt_username_placeholder"), i18nT("mqtt_username_hint")) {
 		changed = true
 	}
-	m.secretSetting(c, &m.mqttPassDraft, i18nT("mqtt_password"), "", func(v string) {
+	m.secretSetting(c, &m.mqttPassDraft, i18nT("mqtt_password"), i18nT("mqtt_password_placeholder"), func(v string) {
 		sec := LoadSecrets()
 		sec.MqttPassword = v
 		sec.SaveSecrets()
