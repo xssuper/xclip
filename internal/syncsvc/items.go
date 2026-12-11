@@ -214,8 +214,10 @@ func NormalizeItem(item Item) Item {
 		if err != nil {
 			return Item{} // unreadable path: drop
 		}
-		if info.Size() > MaxSyncImageBytes {
-			return Item{} // over the limit: drop
+		if info.Size() == 0 || info.Size() > MaxSyncImageBytes {
+			// Zero bytes would become "data:image/png;base64," (an empty payload)
+			// and upload as a blob nothing can render; TieZ drops size==0 as well.
+			return Item{}
 		}
 	}
 	return item
@@ -512,9 +514,6 @@ func rewriteImgSrcs(html string) string {
 }
 
 func rewriteImgSrc(tag string) string {
-	for _, q := range []string{`\"`, "'"} {
-		_ = q
-	}
 	srcIdx := strings.Index(strings.ToLower(tag), "src=")
 	if srcIdx < 0 {
 		return tag

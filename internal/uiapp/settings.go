@@ -473,6 +473,11 @@ type SettingsModel struct {
 	// so a click that flips one is detected exactly once (Switch writes the
 	// bound value; there is no Changed() on it).
 	declared map[string]bool
+	// numDrafts holds each numeric field's in-progress text, keyed by label, so
+	// a half-typed number survives the repaint (numberSetting).
+	numDrafts map[string]string
+	// e2eError is the last invalid-key message shown under the e2e key field.
+	e2eError string
 	// textDeclared snapshots the text fields' last-seen values, keyed by
 	// "text:<label>", so textSetting can report an edit the way the toggles
 	// report theirs (declared is a bool map and cannot hold strings).

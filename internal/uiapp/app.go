@@ -117,6 +117,9 @@ type App struct {
 	testFeedHTTP *http.Client
 	// settingsWindow is the settings window while it is open (nil otherwise).
 	settingsWindow *app.Window
+	// settingsInvalid repaints that window (invalidate calls it so a sync
+	// status change refreshes the settings page's counters).
+	settingsInvalid *app.Invalidator
 	// testPublicKey overrides the feed's verification key in the update tests.
 	testPublicKey ed25519.PublicKey
 	// theme is the page theme every window paints with (P4): light, dark or
@@ -428,6 +431,13 @@ func (a *App) mainWindow() *app.Window {
 func (a *App) invalidate() {
 	if a.invalid != nil {
 		a.invalid.Invalidate()
+	}
+	// The settings window shows the sync counters and status line: a status
+	// change must repaint it too, or its ↑↓ numbers and state freeze at
+	// whatever they were when the window opened (OnStatus only refreshed the
+	// tray tooltip before).
+	if a.settingsInvalid != nil {
+		a.settingsInvalid.Invalidate()
 	}
 }
 
@@ -769,8 +779,10 @@ func (a *App) openSettings() {
 	a.settingsModel.OnKeyRecorded = func(e gfx.KeyEvent) bool {
 		return a.settingsModel.recordHotkey(e)
 	}
+	settingsInv := &app.Invalidator{}
 	sw, err := ui.OpenWindow(a.app, app.Config{
 		Title: i18n.T("settings"), Icon: windowIcon(), Width: 640, Height: 720,
+		Invalidator: settingsInv,
 		OnKey: func(e gfx.KeyEvent) gfx.EventResult {
 			if a.settingsModel != nil && a.settingsModel.recordingHotkey != "" {
 				if a.settingsModel.recordHotkey(e) {
@@ -781,13 +793,17 @@ func (a *App) openSettings() {
 			return gfx.EventResult{}
 		},
 		OnCloseRequest: a.subWindowClose,
-		OnClosed:       func() { a.settingsWindow = nil },
+		OnClosed: func() {
+			a.settingsWindow = nil
+			a.settingsInvalid = nil
+		},
 	}, ui.PageConfig{View: a.settingsModel.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: settings window: %v", err)
 		return
 	}
 	a.settingsWindow = sw
+	a.settingsInvalid = settingsInv
 }
 
 // openNoteFor opens the note editor for an entry (P2 grows it into the detail

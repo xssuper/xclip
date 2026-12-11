@@ -148,20 +148,36 @@ func (m *SettingsModel) secretSetting(c ui.C, value *string, label, placeholder 
 // applied on write-back only when the parsed value differs from the store, so
 // a half-typed number (e.g. "3" on the way to "30") is not yanked mid-typing.
 func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi int, hint ...string) bool {
-	text := itoaP3(*value)
-	box := ui.TextField(c, &text, label, "")
+	// The field's buffer lives on the model, keyed by the label: rebuilding it
+	// from *value every paint (the old `text := itoaP3(*value)`) discarded what
+	// the user had typed, so a half-entered number was yanked back mid-word —
+	// typing "30" in an interval whose floor is 5 produced "5" then "50". Keep
+	// the draft, seed it from the store only the first time, and clamp on the
+	// way INTO the store (not into the buffer) so the user's keystrokes survive.
+	if m.numDrafts == nil {
+		m.numDrafts = map[string]string{}
+	}
+	draft, ok := m.numDrafts[label]
+	if !ok {
+		draft = itoaP3(*value)
+		m.numDrafts[label] = draft
+	}
+	box := ui.TextField(c, &draft, label, "")
 	applyHint(box, ui.ID(c), label, hint)
-	if n, err := atoiUI(text); err == nil {
-		if n < lo {
-			n = lo
-		}
-		if n > hi {
-			n = hi
-		}
-		if n != *value {
-			*value = n
-			return true
-		}
+	m.numDrafts[label] = draft
+	n, err := atoiUI(draft)
+	if err != nil {
+		return false
+	}
+	if n < lo {
+		n = lo
+	}
+	if n > hi {
+		n = hi
+	}
+	if n != *value {
+		*value = n
+		return true
 	}
 	return false
 }
@@ -215,7 +231,15 @@ func (m *SettingsModel) e2eKeyRow(c ui.C) {
 			// The key changed: persist so onSettingsSaved rebuilds the
 			// engine with it (the fingerprint alone would lie).
 			m.persist()
+			m.e2eError = ""
+		} else {
+			// An invalid key used to do nothing at all — the user could not tell
+			// a format error from a missed click. Say so next to the field.
+			m.e2eError = i18nT("e2e_invalid")
 		}
+	}
+	if m.e2eError != "" {
+		ui.Text(c, m.e2eError).Muted().FontSize(12)
 	}
 }
 

@@ -36,10 +36,19 @@ func (a *App) wireNetwork() {
 		if secrets.E2EKey != "" {
 			if parsed, ok := e2e.Parse(secrets.E2EKey); ok {
 				keys = parsed
+			} else {
+				// A corrupted secret used to downgrade the device to plaintext in
+				// silence: every peer then skipped it as keyless and nothing said
+				// why. Name it in the log (the settings page shows the fingerprint).
+				log.Printf("xclip: e2e key unparseable; syncing in plaintext")
 			}
 		}
 		deviceID := a.deviceID()
-		engine := syncsvc.NewEngine(syncsvc.Config{
+		// Declare before the Config literal: the OnStatus closure below compares
+		// a.Sync against this variable, and a := ... would not have it in scope
+		// inside its own initialiser.
+		var engine *syncsvc.Engine
+		engine = syncsvc.NewEngine(syncsvc.Config{
 			DeviceID: deviceID, Enabled: true,
 			URL: a.settings.CloudSyncURL, User: a.settings.CloudSyncUser,
 			Password: secrets.WebDAVPassword, BasePath: a.settings.CloudSyncBasePath,
@@ -51,7 +60,13 @@ func (a *App) wireNetwork() {
 				a.refreshTrayTooltip()
 				// Keep the machine awake while a cycle runs (P5): the hold is
 				// reference-counted, so entering "syncing" twice or overlapping
-				// with another holder shares one PreventSleep call.
+				// with another holder shares one PreventSleep call. A status from a
+				// SUPERSEDED engine is ignored: wireNetwork can rebuild the engine
+				// while an old cycle is in flight, and its late callback would
+				// release an awakeSync hold the new engine never took.
+				if a.Sync != engine {
+					return
+				}
 				if st.State == "syncing" {
 					if a.awakeSync == nil {
 						a.awakeSync = a.holdAwake("sync")
@@ -182,8 +197,11 @@ func (a *App) ingestMQTT(text string) {
 // notifyIncoming is the MQTT message notification with same-text dedup.
 func (a *App) notifyIncoming(text string) {
 	folded := strings.Join(strings.Fields(text), " ")
-	if len(folded) > 120 {
-		folded = folded[:120] + "…"
+	// Truncate on a rune boundary: cutting the byte slice at 120 can land in the
+	// middle of a multi-byte character and leave a broken glyph at the notice's
+	// end.
+	if runes := []rune(folded); len(runes) > 120 {
+		folded = string(runes[:120]) + "…"
 	}
 	// XClip's LAST_NOTIFIED: the same text within 10 seconds notifies
 	// once; after that it notifies again (a genuine repeat).

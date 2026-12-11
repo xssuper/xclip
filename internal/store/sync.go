@@ -122,6 +122,13 @@ func (s *Store) PurgeTombstone(contentType string, hash, at int64) error {
 
 // tombstonePurge deletes tombstones older than the cutoff (peers have all
 // seen them); XClip purges on snapshot push.
+// PurgeTombstones deletes tombstones older than the cutoff (peers have all
+// seen them by then). XClip's snapshot push calls it so cloud_sync_tombstones
+// does not grow without bound.
+func (s *Store) PurgeTombstones(before int64) (int64, error) {
+	return s.tombstonePurge(before)
+}
+
 func (s *Store) tombstonePurge(before int64) (int64, error) {
 	res, err := s.db.Exec(`DELETE FROM cloud_sync_tombstones WHERE deleted_at < ?`, before)
 	if err != nil {

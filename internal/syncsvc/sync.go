@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -56,6 +57,18 @@ type Engine struct {
 	running   bool
 	pending   bool
 	blobCache map[string]int64 // relative blob path → uploaded-at ms
+	// tombIndex caches (content_type, content_hash) → deleted_at for ONE
+	// applyRemoteChanges cycle: deleteMatching and tombstoneDeletedAt each used
+	// to full-scan the tombstone table (and deleteMatching full-Listed the
+	// history per tombstone), an O(n·m) blow-up on a large library. Built once
+	// per cycle, read by both.
+	tombIndex map[tombKey]int64
+}
+
+// tombKey identifies a tombstone the way the sync dedup does.
+type tombKey struct {
+	contentType string
+	hash        int64
 }
 
 // NewEngine builds the engine; a disabled or unconfigured engine still
@@ -197,7 +210,16 @@ func (e *Engine) SyncOnce(force bool) (Status, error) {
 	now := e.cfg.NowFunc()
 	st, err := e.syncOnce(force, now)
 	if err != nil {
-		bad := Status{State: "error", Running: true, LastError: fmt.Sprintf("webdav: %v", err)}
+		// Carry the previous cycle's counts and success time into the error
+		// status: replacing it wholesale left the settings page showing only
+		// LastError, with "last synced" and the ↑↓ counters blanked whenever a
+		// cycle failed. Running stays false — nothing is actually in flight.
+		e.mu.Lock()
+		bad := e.status
+		e.mu.Unlock()
+		bad.State = "error"
+		bad.Running = false
+		bad.LastError = fmt.Sprintf("webdav: %v", err)
 		e.setStatus(bad)
 		return bad, err
 	}
@@ -346,6 +368,11 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 			return st, err
 		}
 		uploaded += len(snapshotItems)
+		// The snapshot carries the full state, so tombstones at or before it are
+		// history: purge them (TieZ does) instead of letting the table grow.
+		if _, perr := e.cfg.Store.PurgeTombstones(now); perr != nil {
+			log.Printf("xclip: tombstone purge: %v", perr)
+		}
 		d := headDevice(head, e.cfg.DeviceID)
 		if d != nil {
 			if localSeq > d.LatestOpSeq {
@@ -421,6 +448,10 @@ func (e *Engine) resolveHead(paths struct{ head, devices, settings, ops, blobs s
 			if e.headRebuildDue(now) {
 				rebuilt := e.rebuildHead()
 				head.Merge(rebuilt)
+				// Stamp the periodic rebuild too (only the corrupt/missing branch
+				// used to): without it every cycle re-scanned devices/ and re-GETs
+				// every device snapshot, burning requests for nothing.
+				_ = e.setSetting("cloud_sync_webdav_last_head_rebuild_at", fmt.Sprintf("%d", now))
 				return head, nil
 			}
 			return head, nil
@@ -467,9 +498,15 @@ func (e *Engine) rebuildHead() *webdav.SyncHead {
 			SnapshotUpdatedAt: snap.UpdatedAt,
 			SnapshotOpSeq:     snap.LatestOpSeq,
 		}
-		// A device's settings snapshot counts as its settings head.
-		if _, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {
-			head.Devices[device].SettingsUpdatedAt = snap.UpdatedAt
+		// A device's settings head is the SETTINGS file's own UpdatedAt, not the
+		// snapshot's: the two diverge when the settings file is touched without a
+		// new snapshot (TieZ reads settings/<device>.json's updated_at), and
+		// using the snapshot's makes a settings pull fire late or not at all.
+		if data, ok, err := e.client.GetFound(webdav.SettingsPathFor(device)); err == nil && ok {
+			var setSnap SettingsSnapshot
+			if json.Unmarshal(data, &setSnap) == nil && setSnap.UpdatedAt > 0 {
+				head.Devices[device].SettingsUpdatedAt = setSnap.UpdatedAt
+			}
 		}
 	}
 	return head
@@ -527,7 +564,10 @@ func (e *Engine) uploadHead(rel string, head *webdav.SyncHead, now int64) error 
 		// A peer wrote between the PUT and the read: fold it in and retry.
 		head.Merge(remote)
 	}
-	return nil
+	// Three merges lost to peers: report it instead of returning nil, or a head
+	// under constant overwrite looks idle while never landing (TieZ returns the
+	// error here).
+	return fmt.Errorf("webdav: head merge lost %d times", 3)
 }
 
 // headCovers reports whether `actual` (what the server holds) carries every
@@ -1065,6 +1105,8 @@ func (e *Engine) pushOpsBatches(deltas []Item, localSeq int64, head **webdav.Syn
 // content items update an existing match or insert a new entry.
 func (e *Engine) applyRemoteChanges(items []Item, prefs ContentPrefs) int {
 	items = ValidateSyncItems(items)
+	// One tombstone lookup table for the whole cycle (see tombIndex).
+	e.tombIndex = e.loadTombIndex()
 	applied := 0
 	for _, item := range items {
 		if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
@@ -1572,7 +1614,23 @@ func (e *Engine) saveStringSetMap(key string, m map[string]map[string]bool) {
 	}
 }
 
+// loadTombIndex reads the whole tombstone table once into a map.
+func (e *Engine) loadTombIndex() map[tombKey]int64 {
+	rows, err := e.cfg.Store.TombstonesSince(0)
+	if err != nil {
+		return map[tombKey]int64{}
+	}
+	idx := make(map[tombKey]int64, len(rows))
+	for _, t := range rows {
+		idx[tombKey{t.ContentType, t.ContentHash}] = t.DeletedAt
+	}
+	return idx
+}
+
 func (e *Engine) tombstoneDeletedAt(contentType string, hash int64) int64 {
+	if e.tombIndex != nil {
+		return e.tombIndex[tombKey{contentType, hash}]
+	}
 	rows, err := e.cfg.Store.TombstonesSince(0)
 	if err != nil {
 		return 0
