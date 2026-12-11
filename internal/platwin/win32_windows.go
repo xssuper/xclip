@@ -53,7 +53,24 @@ var (
 	createToolhelp32Snapshot func(flags, pid uint32) uintptr
 	process32First           func(snapshot uintptr, entry *processEntry32) int32
 	process32Next            func(snapshot uintptr, entry *processEntry32) int32
+	enumWindowsRaw           func(proc uintptr, lParam uintptr) int32
 )
+
+// enumWindows walks every top-level window, calling fn for each; fn returning
+// false stops the enumeration. EnumWindows wants a raw function pointer, so the
+// Go func is registered through purego and its address passed across.
+func enumWindows(fn func(hwnd uintptr) bool) {
+	if enumWindowsRaw == nil {
+		return
+	}
+	proc := purego.NewCallback(func(hwnd, _ uintptr) uintptr {
+		if fn(hwnd) {
+			return 1
+		}
+		return 0
+	})
+	enumWindowsRaw(proc, 0)
+}
 
 // processEntry32 is PROCESSENTRY32W: the snapshot row Process32First/Next fill.
 // szExeFile is the image name (UTF-16); th32ProcessID is the process.
@@ -123,6 +140,7 @@ func init() {
 	bind(&createToolhelp32Snapshot, kernel32, "CreateToolhelp32Snapshot")
 	bind(&process32First, kernel32, "Process32FirstW")
 	bind(&process32Next, kernel32, "Process32NextW")
+	bind(&enumWindowsRaw, user32, "EnumWindows")
 }
 
 // errorAlreadyExists is what GetLastError reports when CreateMutexW finds the
@@ -191,20 +209,50 @@ func otherXClipProcess(me uint32) (uint32, uintptr) {
 	return 0, 0
 }
 
-// mainWindowOf finds the process's main window (a VivaNativeWindow titled with
-// the app name), preferring a visible one.
+// mainWindowOf finds the process's main window: a VivaNativeWindow whose title
+// starts with the app name. The title carries the running version ("XClip
+// 0.1.9"), so an exact match on "XClip" stopped hitting the moment the version
+// went into the title and single-instance wake-up silently died — match on the
+// prefix instead, and skip sub-windows (settings/sticker) by preferring a
+// visible one.
 func mainWindowOf(pid uint32) uintptr {
-	class, _ := syscall.UTF16PtrFromString(singleInstanceClassName)
-	title, _ := syscall.UTF16PtrFromString(appTitle)
-	// FindWindowW searches all processes, so filter by pid afterwards.
-	if hwnd := findWindowW(class, title); hwnd != 0 {
+	titleBuf := make([]uint16, 256)
+	var found, visible uintptr
+	enumWindows(func(hwnd uintptr) bool {
+		if isWindow(hwnd) == 0 {
+			return true
+		}
 		var hp uint32
 		getWindowThreadProcID(hwnd, uintptr(unsafe.Pointer(&hp)))
-		if hp == pid {
-			return hwnd
+		if hp != pid {
+			return true
 		}
+		var cls [256]uint16
+		getClassNameW(hwnd, uintptr(unsafe.Pointer(&cls[0])))
+		if strings.TrimRight(syscall.UTF16ToString(cls[:]), "\x00") != singleInstanceClassName {
+			return true
+		}
+		t := syscall.UTF16ToString(titleBuf)
+		if t == "" {
+			getWindowTextW(hwnd, &titleBuf[0], int32(len(titleBuf)))
+			t = syscall.UTF16ToString(titleBuf)
+		}
+		if !strings.HasPrefix(t, appTitle) {
+			return true
+		}
+		if found == 0 {
+			found = hwnd
+		}
+		if isWindowVisible(hwnd) != 0 {
+			visible = hwnd
+			return false
+		}
+		return true
+	})
+	if visible != 0 {
+		return visible
 	}
-	return 0
+	return found
 }
 
 // wakeWindow shows and raises a hidden or minimised window of another process.

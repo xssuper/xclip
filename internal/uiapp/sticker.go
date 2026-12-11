@@ -38,8 +38,13 @@ func (m *StickerModel) Page(c ui.C) {
 			ui.Text(c, i18n.T("emoji_favorites_empty")).Muted()
 		}
 		ui.Text(c, i18n.T("close_sticker")).Muted().FontSize(11)
-		// A double click closes the sticker (XClip's Esc / double-click).
-		if ui.Button(c, "").Ghost().DoubleClicked() && m.OnClose != nil {
+		// A double click ANYWHERE closes the sticker (XClip's Esc /
+		// double-click). The old zero-content button gave a few pixels of hit
+		// area, so double-clicking the image itself did nothing.
+		// An invisible full-size layer carries the double click: the old
+		// zero-content button gave a few pixels of hit area, so double-clicking
+		// the image itself did nothing.
+		if ui.Column(c).Fill().Hit(ui.ID(c), i18n.T("close_sticker")).DoubleClicked() && m.OnClose != nil {
 			m.OnClose()
 		}
 	})
@@ -162,26 +167,40 @@ func (a *App) openSticker(e store.Entry) {
 		return
 	}
 	model := NewStickerModel(a.Store, e)
-	_, err := ui.OpenWindow(a.app, app.Config{
-		Title:          "XClip Sticker",
-		Icon:           windowIcon(),
-		OnCloseRequest: a.subWindowClose,
-		Width:          420,
-		Height:         320,
-		MinWidth:       160,
-		MinHeight:      120,
-	}, ui.PageConfig{View: model.Page, Theme: a.theme})
-	if err != nil {
-		return
-	}
-	a.stickers = append(a.stickers, model)
-	model.OnClose = func() {
-		// Drop the model; the window closes itself through its Close.
+	// forget drops the model from the tracking list. Both exit paths need it:
+	// the double-click (through OnClose) and the window's X (subWindowClose,
+	// which never fires OnClose — the model used to linger forever).
+	forget := func() {
 		for i, sm := range a.stickers {
 			if sm == model {
 				a.stickers = append(a.stickers[:i], a.stickers[i+1:]...)
 				break
 			}
+		}
+	}
+	win, err := ui.OpenWindow(a.app, app.Config{
+		Title: "XClip Sticker",
+		Icon:  windowIcon(),
+		OnCloseRequest: func(allow func()) {
+			forget()
+			a.subWindowClose(allow)
+		},
+		Width:     420,
+		Height:    320,
+		MinWidth:  160,
+		MinHeight: 120,
+	}, ui.PageConfig{View: model.Page, Theme: a.theme})
+	if err != nil {
+		return
+	}
+	model.window = win
+	a.stickers = append(a.stickers, model)
+	model.OnClose = func() {
+		forget()
+		// The old comment claimed the window closed itself; nothing did, so a
+		// double click left the sticker on screen with no model behind it.
+		if model.window != nil {
+			(*model.window).Close()
 		}
 	}
 }

@@ -126,7 +126,9 @@ func TestE2EP5ImportReport(t *testing.T) {
 	m.ImportReport = func() *imps.Report {
 		return &imps.Report{Source: "Ditto.db", Scanned: 5, Imported: 3, Duplicates: 1, Unsupported: 1}
 	}
-	session := p5Session(t, m.Page, "设置", 640, 2400)
+	// 2400px stopped reaching the data group once the sync sections landed
+	// (the page grows with every setting); the other settings tests use 4000.
+	session := p5Session(t, m.Page, "设置", 640, 4000)
 	if !session.HasText("Ditto.db") {
 		t.Fatalf("import report missing; texts=%q", session.Texts())
 	}

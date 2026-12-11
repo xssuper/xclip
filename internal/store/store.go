@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 )
@@ -19,6 +21,8 @@ import (
 type Store struct {
 	db *sql.DB
 }
+
+var memorySerial atomic.Int64
 
 // Open opens (creating when needed) the database at path. An empty path opens
 // an in-memory database. The parent directory is created; migrations run to
@@ -36,7 +40,13 @@ func Open(path string) (*Store, error) {
 		// A bare ":memory:" gives EVERY pool connection its own empty database
 		// (measured: 394 of 400 concurrent Gets came back not-found). The
 		// shared-cache DSN keeps one in-memory database for the whole pool.
-		dsn = "file:xclip?mode=memory&cache=shared"
+		// A NAMED shared-cache database: a bare ":memory:" gives every pool
+		// connection its own empty DB (measured: 394 of 400 concurrent Gets came
+		// back not-found), but a FIXED name would make every Store in the process
+		// share one database and leak rows between tests. The counter keeps each
+		// Store's memory DB to itself; the last connection closing drops it.
+		memorySerial.Add(1)
+		dsn = "file:xclip-mem-" + strconv.FormatInt(memorySerial.Load(), 10) + "?mode=memory&cache=shared"
 	} else {
 		dsn = path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
 	}

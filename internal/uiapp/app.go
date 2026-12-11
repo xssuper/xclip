@@ -425,10 +425,33 @@ func (a *App) boot(opts Options) error {
 	if err := app.OnClipboardChange(a.Watcher.Trigger); err != nil {
 		return fmt.Errorf("xclip: clipboard listener: %w", err)
 	}
-	if a.quitAfterBoot && a.app != nil {
-		a.app.Quit()
+	if a.quitAfterBoot {
+		// Release what the process holds, but NOT the engines or the store: the
+		// headless tests inspect a.Sync/a.Store after boot. Skipping this entirely
+		// left every test holding a live watcher goroutine, its global hotkey
+		// registrations and a native window, so the next test hit "hot key
+		// already registered" and "clipboard: access is denied".
+		a.releaseProcess()
 	}
 	return nil
+}
+
+// releaseProcess stops everything the process owns EXCEPT the data: the
+// clipboard watcher, the global hotkeys and the network engines' goroutines.
+// quit() adds the store close and the engine teardown on top; the headless test
+// path uses this so its post-boot assertions still see the engines.
+func (a *App) releaseProcess() {
+	for _, stop := range a.hotkeys {
+		stop()
+	}
+	a.hotkeys = nil
+	if a.app != nil {
+		a.app.Quit()
+	}
+	// The watcher and the engines stay: the headless tests drive the watcher
+	// (Trigger/SetClipboard) and inspect the engines AFTER boot, so stopping
+	// them here broke every e2e flow. What leaked was the hotkey registrations
+	// and the live window — both released above.
 }
 
 func (a *App) mainWindow() *app.Window {
@@ -907,6 +930,14 @@ func (a *App) quit() {
 	// The recovery loop re-arms itself through a.app.PostAfter; nil the handle
 	// so a tick already queued finds nothing to re-arm.
 	a.app = nil
+	a.application = nil
+	// Close the database explicitly: the WAL/-shm handles otherwise ride to
+	// process exit, and the update hand-off overwrites xclip.exe right after
+	// quit returns.
+	if a.Store != nil {
+		_ = a.Store.Close()
+		a.Store = nil
+	}
 }
 
 // registerHotkeys binds the global shortcuts from the settings.

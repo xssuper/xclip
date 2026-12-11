@@ -913,7 +913,9 @@ func (m *SettingsModel) kindsRow(c ui.C) bool {
 			bound = &on
 			m.kindOn[kind.key] = bound
 		}
-		switchWithHint(c, bound, kind.label, i18n.T(kind.key+"_hint"))
+		// The keys are privacy_kind_<key>_hint; building "<key>_hint" looked the
+		// key up missing and rendered the literal "url_hint" as the tooltip.
+		switchWithHint(c, bound, kind.label, i18n.T("privacy_kind_"+kind.key+"_hint"))
 		declaredKey := "kind:" + kind.key
 		if prev, seen := m.declared[declaredKey]; seen && prev != *bound {
 			m.setKind(kind.key, *bound)

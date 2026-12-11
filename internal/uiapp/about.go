@@ -55,7 +55,9 @@ func (a *App) openAbout() {
 	cfg.Icon = windowIcon()
 	cfg.OnCloseRequest = a.subWindowClose
 	m := &AboutModel{Version: a.Version(), OnReset: func() { a.resetSettings() }}
-	_, err := ui.OpenWindow(a.app, cfg, ui.PageConfig{View: m.Page})
+	// Every other window passes the app theme; without it viva falls back to
+	// the SYSTEM appearance, so a manually dark app showed a light about box.
+	_, err := ui.OpenWindow(a.app, cfg, ui.PageConfig{View: m.Page, Theme: a.theme})
 	if err != nil {
 		return
 	}
@@ -69,9 +71,19 @@ func (a *App) resetSettings() {
 	st := LoadSettings(a.Store)
 	resetDefaults(st)
 	st.Save(a.Store)
+	a.settings = st
+	// The same finishing moves onSettingsSaved makes: without them App and the
+	// main model keep reading the SUPERSEDED settings (capture/paste policies,
+	// theme), the settings model replays every changed switch as a phantom
+	// edit, and the hotkeys/theme/pipeline/network keep the old configuration.
 	if a.settingsModel != nil {
 		a.settingsModel.Store = st
+		a.settingsModel.Rebase()
 	}
+	if a.main != nil {
+		a.main.Settings = st
+	}
+	a.onSettingsSaved()
 	a.invalidate()
 }
 
@@ -90,15 +102,17 @@ func resetDefaults(st *Settings) {
 	st.DeleteAfterPaste = false
 	st.MoveToTopAfterPaste = false
 	st.ClickCopyOnly = false
-	st.PrivacyProtection = true
+	// These three must match LoadSettings' fresh-install fallbacks, or
+	// "restore defaults" produces something a NEW install never has.
+	st.PrivacyProtection = false
 	st.PrivacyKinds = []string{"phone", "idcard", "email", "secret"}
 	st.PrivacyCustomRules = nil
-	st.SequentialMode = true
+	st.SequentialMode = false
 	st.SequentialHotkey = defaultSequentialHotkey
 	st.PlainPasteHotkey = defaultPlainPasteHotkey
 	st.QuickPasteModifier = defaultQuickPasteModifier
 	st.ArrowKeySelection = true
 	st.CaptureFiles = true
-	st.CaptureRichText = true
+	st.CaptureRichText = false
 	st.EmojiFavorites = nil
 }

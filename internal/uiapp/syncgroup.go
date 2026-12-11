@@ -64,7 +64,7 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	m.configQRPanel(c, "webdav", webdavQR(m.Store, m.webdavPassDraft),
-		"mqtt_share_qr_title", "mqtt_share_qr_hint", "mqtt_share_qr_empty")
+		"webdav_share_qr_title", "webdav_share_qr_hint", "webdav_share_qr_empty")
 
 	// ---- MQTT ----
 	sectionHeader(c, i18nT("mqtt_settings"))
