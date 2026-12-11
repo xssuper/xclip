@@ -78,9 +78,13 @@ func (m *MainModel) Page(c ui.C) {
 			listCol.Grow(1)
 		}
 		listCol.Children(func() {
+			// AlwaysScrollbars keeps the list's scrollbar drawn at rest (a gutter
+			// while the content overflows) instead of the hover-only overlay that
+			// fades away — the list is the window's main content and should show
+			// that it scrolls.
 			ui.List(c, &m.List, len(m.Entries), func(row ui.ListRow) {
 				m.row(row, theme)
-			}).Label(i18nT("search")).Grow(1)
+			}).Label(i18nT("search")).Grow(1).AlwaysScrollbars()
 			if len(m.Entries) == 0 {
 				ui.Column(c).Fill().Items(ui.Center).Children(func() {
 					ui.Text(c, i18nT("no_items")).FontSize(15).Muted()
