@@ -2,7 +2,6 @@
 package main
 
 import (
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -25,7 +24,11 @@ func main() {
 	if path := startupLogPath(); path != "" {
 		if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
 			defer f.Close()
-			log.SetOutput(io.MultiWriter(os.Stderr, f))
+			// Write to the file ALONE, not MultiWriter(os.Stderr, f): a GUI exe's
+			// stderr is often an invalid handle, and MultiWriter fails the whole
+			// Write (and so the file too) when any writer errors. The console path
+			// keeps whatever the fault handler prints when a terminal is attached.
+			log.SetOutput(f)
 			log.Printf("=== xclip %s starting, log at %s ===", versionOrDevel(), path)
 		}
 	}
