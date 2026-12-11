@@ -1,6 +1,6 @@
 # XClip
 
-**让复制与粘贴，保持有序。**
+**复制更多，粘贴更快。**
 
 剪贴板管理器：采集、管理、同步剪贴板历史。用 [Viva](https://github.com/vivaui/viva)
 （Go-first GPU 原生桌面框架，无 WebView）构建的单一 Go 代码库——小二进制、低空闲占用、
@@ -30,8 +30,8 @@ Ditto / Maccy 导入、XCLIPFR 导出 / 导入。
 
 | 平台 | 文件 |
 |---|---|
-| Windows（安装版，NSIS） | [xclip-0.1.1-windows-amd64-setup.exe](https://xssuper.github.io/xclip/xclip-0.1.1-windows-amd64-setup.exe) |
-| Windows（便携版，zip） | [xclip-0.1.1-windows-amd64.zip](https://xssuper.github.io/xclip/xclip-0.1.1-windows-amd64.zip) |
+| Windows（安装版，NSIS） | [xclip-0.1.2-windows-amd64-setup.exe](https://xssuper.github.io/xclip/xclip-0.1.2-windows-amd64-setup.exe) |
+| Windows（便携版，zip） | [xclip-0.1.2-windows-amd64.zip](https://xssuper.github.io/xclip/xclip-0.1.2-windows-amd64.zip) |
 
 自动更新走签名 feed，无需手动换包。
 
