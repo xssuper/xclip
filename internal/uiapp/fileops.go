@@ -88,7 +88,15 @@ func (a *App) WatchEntryFile(id int64, path string, wake func()) {
 		a.watches = map[int64]*app.DirectoryWatch{}
 	}
 	if old, ok := a.watches[id]; ok {
+		// The selection callback runs on EVERY paint, not only on a selection
+		// change: close+reopen here registered and destroyed a Win32 directory
+		// watch per frame. Keep the existing one when it already follows this
+		// path.
+		if a.watchPaths[id] == path {
+			return
+		}
 		old.Close()
+		delete(a.watchPaths, id)
 	}
 	dir := filepath.Dir(path)
 	w, err := app.WatchDirectory(dir, wake)
@@ -96,6 +104,11 @@ func (a *App) WatchEntryFile(id int64, path string, wake func()) {
 		return
 	}
 	a.watches[id] = w
+	if a.watchPaths == nil {
+		a.watchPaths = map[int64]string{}
+	}
+	a.watchPaths[id] = path
+	a.watchedID = id
 }
 
 // UnwatchEntryFile stops following an entry's file.
@@ -103,5 +116,9 @@ func (a *App) UnwatchEntryFile(id int64) {
 	if w, ok := a.watches[id]; ok {
 		w.Close()
 		delete(a.watches, id)
+	}
+	delete(a.watchPaths, id)
+	if a.watchedID == id {
+		a.watchedID = 0
 	}
 }

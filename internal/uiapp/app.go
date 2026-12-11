@@ -64,7 +64,9 @@ type App struct {
 	// OpenEntryWith overrides how entries open (tests inject a recorder).
 	OpenEntryWith func(e store.Entry) error
 	// watches follows entry files for external-editor sync-back.
-	watches map[int64]*app.DirectoryWatch
+	watches    map[int64]*app.DirectoryWatch
+	watchedID  int64 // the entry whose file is currently watched
+	watchPaths map[int64]string
 	// Sync/MQTT: the P3 network stack (nil when unconfigured).
 	Sync  *syncsvc.Engine
 	MQTT  *mqttsvc.Client
@@ -311,14 +313,26 @@ func (a *App) boot(opts Options) error {
 			if path != "" {
 				a.WatchEntryFile(e.ID, path, func() {
 					thumbs.RemoveCached(path)
+					// RowLead memoises its bitmap per entry id: without dropping
+					// it here the list row keeps showing the PRE-edit picture even
+					// though the thumbnail cache was cleared.
+					a.main.InvalidateLead(e.ID)
 					a.main.Refresh()
 					a.invalidate()
 				})
 				return
 			}
 		}
+		// Release the entry watched LAST, not just this one: switching from a
+		// file entry to a text one used to leave the file's watch registered,
+		// and a.watches grew with every file entry ever selected.
+		if a.watchedID != 0 && a.watchedID != e.ID {
+			a.UnwatchEntryFile(a.watchedID)
+		}
 		a.UnwatchEntryFile(e.ID)
+		a.watchedID = 0
 	}
+	a.main.Unwatch = a.UnwatchEntryFile
 	a.main.SessionEntries = func() []*store.Entry {
 		if a.Pipeline == nil {
 			return nil

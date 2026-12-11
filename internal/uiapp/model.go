@@ -95,6 +95,9 @@ type MainModel struct {
 	// watches a file entry's source for external-editor edits).
 	OnSelectionChanged func(e store.Entry)
 
+	// Unwatch releases a deleted entry's directory watch (the app wires it).
+	Unwatch func(int64)
+
 	// SessionEntries returns the in-memory session history (persistence off);
 	// the app wires it to the pipeline. Nil in persistent mode.
 	SessionEntries func() []*store.Entry
@@ -246,6 +249,10 @@ func (m *MainModel) ClearHistory() int {
 		}
 		if err := m.Store.Delete(e.ID); err == nil {
 			invalidateEntryThumbs(e)
+			m.InvalidateLead(e.ID)
+			if m.Unwatch != nil {
+				m.Unwatch(e.ID)
+			}
 			removed++
 		}
 	}
@@ -284,8 +291,13 @@ func (m *MainModel) TogglePin(e store.Entry) {
 func (m *MainModel) DeleteEntry(e store.Entry) {
 	_ = m.Store.Delete(e.ID)
 	// The review's important #9: the thumbnail cache outlived its
-	// source (RemoveCached had no production caller).
+	// source (RemoveCached had no production caller). The memoised row bitmap
+	// and the directory watch outlive it too.
 	invalidateEntryThumbs(e)
+	m.InvalidateLead(e.ID)
+	if m.Unwatch != nil {
+		m.Unwatch(e.ID)
+	}
 	m.Refresh()
 }
 
@@ -362,6 +374,16 @@ func TypeChoices() []string { return append([]string{}, typeFilters...) }
 
 // millisNow is time.Now().UnixMilli, split out so tests can freeze it.
 var millisNow = func() int64 { return time.Now().UnixMilli() }
+
+// InvalidateLead drops one entry's memoised row bitmap, so the next paint
+// re-decodes it. An external editor's save must call this: RowLead caches per
+// entry id and would otherwise keep returning the pre-edit picture even after
+// the thumbnail cache was cleared.
+func (m *MainModel) InvalidateLead(id int64) {
+	if m.leadCache != nil {
+		delete(m.leadCache, id)
+	}
+}
 
 // RowLead returns the row's leading picture: an image thumbnail for image
 // entries, the file icon for file/video entries, nil otherwise (or on failure

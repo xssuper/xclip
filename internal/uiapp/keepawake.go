@@ -20,22 +20,32 @@ func (a *App) holdAwake(reason string) func() {
 	a.awakeMu.Lock()
 	a.awakeCount++
 	first := a.awakeCount == 1
+	if first {
+		a.awakeHold = nil
+	}
 	a.awakeMu.Unlock()
 	if !first {
 		return func() { a.releaseAwake() }
 	}
 	release, err := preventSleep(reason)
-	if err != nil || release == nil {
+	// Publish the handle AND check the count under one lock: a release that
+	// lands while preventSleep is in flight used to be lost — the count hit 0
+	// with awakeHold still nil, so releaseAwake had nothing to release and the
+	// handle written a moment later kept the machine awake until exit.
+	a.awakeMu.Lock()
+	if err == nil && release != nil {
+		a.awakeHold = release
+	} else {
 		// Degrade to a no-op, but keep the count consistent so a later
 		// holder still tries once.
-		a.awakeMu.Lock()
 		a.awakeHold = nil
-		a.awakeMu.Unlock()
-		return func() { a.releaseAwake() }
 	}
-	a.awakeMu.Lock()
-	a.awakeHold = release
+	stale := a.awakeCount == 0
 	a.awakeMu.Unlock()
+	if stale {
+		// Everyone let go while we were acquiring: drop it at once.
+		a.releaseAwake()
+	}
 	return func() { a.releaseAwake() }
 }
 
