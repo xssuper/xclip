@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tiez/internal/stablehash"
-	"tiez/internal/store"
+	"xclip/internal/stablehash"
+	"xclip/internal/store"
 )
 
 func newPipeline(t *testing.T) (*Pipeline, *store.Store, string) {
@@ -97,7 +97,7 @@ func TestCaptureDedupMerges(t *testing.T) {
 		t.Fatalf("merged use_count = %d, want 1", back.UseCount)
 	}
 	if back.SourceApp != "b" {
-		t.Fatalf("merged source_app = %q, want b (TieZ's UPDATE writes the new source)", back.SourceApp)
+		t.Fatalf("merged source_app = %q, want b (XClip's UPDATE writes the new source)", back.SourceApp)
 	}
 }
 
@@ -244,7 +244,7 @@ func TestCaptureSessionMode(t *testing.T) {
 	if _, err := os.Stat(want); err != nil {
 		t.Fatalf("session attachment missing: %v", err)
 	}
-	// Session entries do not go into the DB (TieZ keeps them in memory);
+	// Session entries do not go into the DB (XClip keeps them in memory);
 	// the store count stays zero and SweepSession finds nothing referenced.
 	_, total, _ := s.List(store.ListFilter{Limit: 10})
 	if total != 0 {

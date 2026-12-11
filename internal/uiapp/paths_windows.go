@@ -21,7 +21,7 @@ func appDataDir() (string, error) {
 }
 
 // machineGUID reads the Windows MachineGuid registry value (the stable
-// per-install identity TieZ's anon_id derives from).
+// per-install identity XClip's anon_id derives from).
 func machineGUID() (string, bool, error) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE,
 		`SOFTWARE\Microsoft\Cryptography`, registry.QUERY_VALUE)

@@ -1,10 +1,10 @@
-// Command tiez is the TieZ clipboard manager, rewritten on Viva.
+// Command xclip is the XClip clipboard manager, rewritten on Viva.
 package main
 
 import (
 	"log"
 
-	"tiez/internal/uiapp"
+	"xclip/internal/uiapp"
 )
 
 // version is set by release builds with -ldflags "-X main.version=v0.1.0";

@@ -92,7 +92,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 
 func TestAuthHeader(t *testing.T) {
 	f := newFakeServer(t)
-	c := NewClient(f.srv.URL, "alice", "s3cret", "tiez-sync")
+	c := NewClient(f.srv.URL, "alice", "s3cret", "xclip-sync")
 	if _, err := c.Get("head.json"); err == nil {
 		t.Fatal("GET on a missing file should error")
 	}

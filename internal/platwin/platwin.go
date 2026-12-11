@@ -8,8 +8,8 @@
 package platwin
 
 // ForegroundApp reports the application whose window is in the foreground,
-// the way TieZ's window_tracker.rs does: the foreground window's process
-// image name and path, or not-ok when it is TieZ itself, a system surface
+// the way XClip's window_tracker.rs does: the foreground window's process
+// image name and path, or not-ok when it is XClip itself, a system surface
 // (taskbar, shell, switcher) or unresolvable.
 type ForegroundApp interface {
 	// Source returns (appName, appPath, ok). appName is the process image
@@ -19,7 +19,7 @@ type ForegroundApp interface {
 }
 
 // PasteInput sends synthetic keystrokes to the focused application
-// (TieZ's windows_ext SendInput path): ctrlKey chooses Ctrl+V (paste with
+// (XClip's windows_ext SendInput path): ctrlKey chooses Ctrl+V (paste with
 // format) or bare V (plain paste).
 type PasteInput interface {
 	Paste(ctrlKey bool) error

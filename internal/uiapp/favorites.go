@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"tiez/internal/stablehash"
+	"xclip/internal/stablehash"
 )
 
 // favoritesDir is where favourite images live: <data>/emoji_favorites.
@@ -17,7 +17,7 @@ func favoritesDir(dataDir string) string {
 }
 
 // saveFavoriteBytes stores an image content-addressed as fav_<hash>.<ext>,
-// deduplicated by name (TieZ's save_emoji_favorite_bytes_to_dir; its
+// deduplicated by name (XClip's save_emoji_favorite_bytes_to_dir; its
 // DefaultHasher is the same SipHash-1-3 as stablehash).
 func saveFavoriteBytes(dataDir string, data []byte, ext string) (string, error) {
 	dir := favoritesDir(dataDir)
@@ -39,7 +39,7 @@ func saveFavoriteBytes(dataDir string, data []byte, ext string) (string, error) 
 	return path, nil
 }
 
-// normaliseFavExt is TieZ's normalize_image_ext: png/jpg/webp/gif/
+// normaliseFavExt is XClip's normalize_image_ext: png/jpg/webp/gif/
 // avif, and an unknown extension is REJECTED ("" — the caller
 // treats it as unsupported), not defaulted to png.
 func normaliseFavExt(ext string) string {
@@ -61,7 +61,7 @@ func normaliseFavExt(ext string) string {
 
 // hexOf is Rust's format!("{:x}", hash): variable-length lowercase
 // hex, no zero padding (the review's minor #15 — the padded form
-// never matched a TieZ favourites directory).
+// never matched a XClip favourites directory).
 func hexOf(v uint64) string {
 	return strconv.FormatUint(v, 16)
 }

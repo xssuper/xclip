@@ -7,12 +7,12 @@ import (
 	"github.com/vivaui/viva/base"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/store"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
 )
 
 // TagManagerModel is the tag manager window: every tag with its entry count,
-// rename, delete-from-all, create, and colours. Ported from TieZ's
+// rename, delete-from-all, create, and colours. Ported from XClip's
 // TagManager.tsx (create/rename/delete/sort-by-count/colours).
 type TagManagerModel struct {
 	Store    *store.Store
@@ -39,7 +39,7 @@ func (m *TagManagerModel) reload() {
 	if err != nil {
 		return
 	}
-	// Count order first (TieZ sorts by count desc), then name.
+	// Count order first (XClip sorts by count desc), then name.
 	sort.Slice(info, func(i, j int) bool {
 		if info[i].Count != info[j].Count {
 			return info[i].Count > info[j].Count

@@ -1,4 +1,4 @@
-module tiez
+module xclip
 
 go 1.27.5
 

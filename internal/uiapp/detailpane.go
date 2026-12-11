@@ -6,17 +6,17 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"github.com/vivaui/viva/app"
-	"tiez/internal/clipops"
-	"tiez/internal/i18n"
-	"tiez/internal/store"
+	"xclip/internal/clipops"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
 
-	"tiez/internal/thumbs"
+	"xclip/internal/thumbs"
 )
 
 // DetailModel is the main window's right-hand detail pane: the selected
 // entry's full content (text, image thumbnail, text-file preview, rich-text
 // decision), its note and tags, and the action row (copy/pin/delete/open/
-// reveal). Ported from TieZ's ClipboardDetailPane.tsx minus the AI actions
+// reveal). Ported from XClip's ClipboardDetailPane.tsx minus the AI actions
 // (cut from scope).
 type DetailModel struct {
 	// Selected is the entry the pane shows; nil when none.

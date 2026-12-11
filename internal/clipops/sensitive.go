@@ -6,7 +6,7 @@ import (
 )
 
 // SensitiveInfo is the privacy-protection configuration the pipeline reads
-// (TieZ's app.privacy_protection* settings).
+// (XClip's app.privacy_protection* settings).
 type SensitiveInfo struct {
 	Enabled     bool
 	Kinds       []string // url/phone/idcard/email/secret/password
@@ -66,7 +66,7 @@ func ContainsSensitiveInfo(text string, cfg SensitiveInfo) bool {
 	return false
 }
 
-// looksLikePassword is the TieZ password heuristic: 8–64 characters, no
+// looksLikePassword is the XClip password heuristic: 8–64 characters, no
 // spaces or newlines, upper + lower + digit + special all present.
 func looksLikePassword(text string) bool {
 	if len(text) < 8 || len(text) > 64 {

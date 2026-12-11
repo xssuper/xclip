@@ -9,12 +9,12 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/store"
-	"tiez/internal/thumbs"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
+	"xclip/internal/thumbs"
 )
 
-// PageSize is how many entries one page loads (TieZ paginates the history).
+// PageSize is how many entries one page loads (XClip paginates the history).
 const PageSize = 100
 
 // typeFilter values, in UI order; "" is "all types".
@@ -72,7 +72,7 @@ type MainModel struct {
 	CopyToClipboard func(text string) error
 
 	// HideAfterCopy hides the main window after an activation copy, so the
-	// simulated Ctrl+V reaches the user's app instead of TieZ (TieZ's
+	// simulated Ctrl+V reaches the user's app instead of XClip (XClip's
 	// copy-and-close flow). The app wires it to the window's Hide.
 	HideAfterCopy func()
 
@@ -195,9 +195,9 @@ func (m *MainModel) ApplySearch() {
 }
 
 // ClearHistory empties the history (pinned and tagged entries survive, as
-// TieZ's clear does) and reports how many went.
+// XClip's clear does) and reports how many went.
 // ClearHistory empties the whole history (every page, not just the loaded
-// one): pinned and tagged entries survive, as TieZ's clear does. It returns
+// one): pinned and tagged entries survive, as XClip's clear does. It returns
 // how many went.
 func (m *MainModel) ClearHistory() int {
 	all, _, err := m.Store.List(store.ListFilter{Limit: 1 << 20})
@@ -218,7 +218,7 @@ func (m *MainModel) ClearHistory() int {
 	return removed
 }
 
-// CopyEntry puts an entry on the clipboard and records the use (TieZ's
+// CopyEntry puts an entry on the clipboard and records the use (XClip's
 // paste-and-bump: the write-back happens first, then use_count/sort_at move).
 func (m *MainModel) CopyEntry(e store.Entry) error {
 	if m.Paste != nil {
@@ -227,7 +227,7 @@ func (m *MainModel) CopyEntry(e store.Entry) error {
 		}
 	}
 	// The use is recorded WITHOUT re-sorting: moving the entry up the list
-	// is MoveToTopAfterPaste's job (TieZ's increment_use_count leaves
+	// is MoveToTopAfterPaste's job (XClip's increment_use_count leaves
 	// sort_at alone; the review's important #3).
 	if err := m.Store.TouchUse(e.ID, time.Now().UnixMilli()); err != nil {
 		return err
@@ -281,7 +281,7 @@ func (m *MainModel) EntryAt(row int) (store.Entry, bool) {
 	return m.Entries[row], true
 }
 
-// TimeLabel renders an entry's timestamp the way TieZ does: today as
+// TimeLabel renders an entry's timestamp the way XClip does: today as
 // HH:MM, yesterday as i18n "yesterday", older as a date.
 func (m *MainModel) TimeLabel(e store.Entry) string {
 	ts := time.UnixMilli(e.SortAt)
@@ -367,7 +367,7 @@ func (m *MainModel) RowLead(e store.Entry) *ui.Bitmap {
 }
 
 // AfterPaste applies the post-paste policies to an entry the user just
-// pasted (TieZ's delete_after_paste / move_to_top_after_paste):
+// pasted (XClip's delete_after_paste / move_to_top_after_paste):
 //   - ClickCopyOnly is handled by the caller (no simulated keystroke);
 //   - DeleteAfterPaste removes plain (unpinned, untagged) entries;
 //   - MoveToTopAfterPaste moves the entry above the rest (sort_at = now).

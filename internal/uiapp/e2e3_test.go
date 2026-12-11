@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"tiez/internal/clipops"
-	"tiez/internal/clipwatch"
-	"tiez/internal/e2e"
-	"tiez/internal/mqttsvc"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
-	"tiez/internal/syncsvc"
+	"xclip/internal/clipops"
+	"xclip/internal/clipwatch"
+	"xclip/internal/e2e"
+	"xclip/internal/mqttsvc"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
+	"xclip/internal/syncsvc"
 )
 
 // e2e3 is the P3 acceptance: the whole network stack over one in-memory
@@ -89,7 +89,7 @@ func newTestEngine(t *testing.T, f *davFake, deviceID string, keys *e2e.Keys) *s
 	clock := &e2eClock{now: 1_700_000_000_000}
 	return syncsvc.NewEngine(syncsvc.Config{
 		DeviceID: deviceID, Enabled: true,
-		URL: f.srv.URL, BasePath: "tiez-sync",
+		URL: f.srv.URL, BasePath: "xclip-sync",
 		E2E: keys, Store: s, DataDir: t.TempDir(), Secrets: s,
 		NowFunc: clock.Now,
 	})
@@ -129,13 +129,13 @@ func TestE2ESyncTwoDevices(t *testing.T) {
 		t.Fatalf("device A cycle = %+v", st)
 	}
 	// The server holds the head, the ops batch and the collections.
-	if _, ok := f.files["tiez-sync/head.json"]; !ok {
+	if _, ok := f.files["xclip-sync/head.json"]; !ok {
 		t.Fatal("head.json missing")
 	}
 	// The ops batches were pushed and then compacted into the snapshot
-	// (TieZ's cleanup_local_webdav_ops ordering): the snapshot carries
+	// (XClip's cleanup_local_webdav_ops ordering): the snapshot carries
 	// the items.
-	snapData, ok := f.files["tiez-sync/devices/dev-a.json"]
+	snapData, ok := f.files["xclip-sync/devices/dev-a.json"]
 	if !ok {
 		t.Fatalf("snapshot missing: %v", fileKeys(f.files))
 	}
@@ -200,15 +200,15 @@ func TestE2EMqttInstantSync(t *testing.T) {
 	eb := newTestEngine(t, f, "dev-b", nil)
 	var woke int
 	handler := mqttsvc.NewHandler(mqttsvc.HandlerConfig{
-		OwnDevice: "dev-b", OwnTopic: "tiez/tiez_x",
+		OwnDevice: "dev-b", OwnTopic: "xclip/tiez_x",
 		NoticeSink: func() { woke++; eb.RequestSync() },
 	})
-	handler.SetScope(mustScope(t, f.srv.URL, "", "tiez-sync"))
-	notice, err := mqttsvc.EncodeNotice(mustScope(t, f.srv.URL, "", "tiez-sync"), "dev-a")
+	handler.SetScope(mustScope(t, f.srv.URL, "", "xclip-sync"))
+	notice, err := mqttsvc.EncodeNotice(mustScope(t, f.srv.URL, "", "xclip-sync"), "dev-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler.Message(mqttsvc.NotificationTopic("tiez/tiez_x"), notice, false)
+	handler.Message(mqttsvc.NotificationTopic("xclip/tiez_x"), notice, false)
 	if woke != 1 {
 		t.Fatalf("wake = %d", woke)
 	}
@@ -221,8 +221,8 @@ func TestE2EMqttInstantSync(t *testing.T) {
 		t.Fatalf("received = %d, want 1", st.Received)
 	}
 	// An echo (B's own device id) does not wake again.
-	own, _ := mqttsvc.EncodeNotice(mustScope(t, f.srv.URL, "", "tiez-sync"), "dev-b")
-	handler.Message(mqttsvc.NotificationTopic("tiez/tiez_x"), own, false)
+	own, _ := mqttsvc.EncodeNotice(mustScope(t, f.srv.URL, "", "xclip-sync"), "dev-b")
+	handler.Message(mqttsvc.NotificationTopic("xclip/tiez_x"), own, false)
 	if woke != 1 {
 		t.Fatalf("echo woke = %d", woke)
 	}
@@ -250,7 +250,7 @@ func TestE2EEncryptedSync(t *testing.T) {
 	}
 	// Every file except head.json is a TZE1 box.
 	for name, data := range f.files {
-		if name == "tiez-sync/head.json" {
+		if name == "xclip-sync/head.json" {
 			continue
 		}
 		if !strings.HasPrefix(string(data), "TZE1") {
@@ -327,7 +327,7 @@ func fileKeys(m map[string][]byte) []string {
 func TestE2ECaptureThenSync(t *testing.T) {
 	f := newDAV(t)
 	dir := t.TempDir()
-	s, err := store.Open(dir + "/tiez.db")
+	s, err := store.Open(dir + "/xclip.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestE2ECaptureThenSync(t *testing.T) {
 	// Point the app's engine at the fake and sync.
 	clock := &e2eClock{now: 1_700_000_000_000}
 	a.Sync = syncsvc.NewEngine(syncsvc.Config{
-		DeviceID: "dev-app", Enabled: true, URL: f.srv.URL, BasePath: "tiez-sync",
+		DeviceID: "dev-app", Enabled: true, URL: f.srv.URL, BasePath: "xclip-sync",
 		Store: s, DataDir: dir, Secrets: s, NowFunc: clock.Now,
 	})
 	st, err := a.Sync.SyncOnce(false)
@@ -367,9 +367,9 @@ func TestE2ECaptureThenSync(t *testing.T) {
 		t.Fatalf("upload = %+v", st)
 	}
 	// The captured entry reached the server (the ops batch, then
-	// compacted into the snapshot by the same cycle — TieZ's
+	// compacted into the snapshot by the same cycle — XClip's
 	// cleanup ordering).
-	if _, ok := f.files["tiez-sync/devices/dev-app.json"]; !ok {
+	if _, ok := f.files["xclip-sync/devices/dev-app.json"]; !ok {
 		t.Fatalf("captured entry never reached the server: %v", fileKeys(f.files))
 	}
 }

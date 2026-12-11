@@ -9,8 +9,8 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/store"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
 )
 
 func openEmojiPanel(t *testing.T, m *EmojiPanelModel) *app.Driver {
@@ -186,7 +186,7 @@ func TestFavoritesTabRenders(t *testing.T) {
 
 func TestFavoritesRemoveAndImagePaste(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestEmojiGroupLabelsLocalised(t *testing.T) {
 	}
 }
 
-func TestFavoriteNameMatchesTieZ(t *testing.T) {
+func TestFavoriteNameMatchesXClip(t *testing.T) {
 	dir := t.TempDir()
 	data := []byte("\x89PNG\r\n\x1a\n0000")
 	path, err := saveFavoriteBytes(dir, data, "png")
@@ -280,12 +280,12 @@ func TestFavoriteNameMatchesTieZ(t *testing.T) {
 	if strings.HasPrefix(hashPart, "0") && len(hashPart) > 1 {
 		t.Fatalf("hash is zero-padded: %q", hashPart)
 	}
-	// The extension set is TieZ's: avif in, bmp out.
+	// The extension set is XClip's: avif in, bmp out.
 	if _, err := saveFavoriteBytes(dir, data, "avif"); err != nil {
 		t.Fatalf("avif rejected: %v", err)
 	}
 	if _, err := saveFavoriteBytes(dir, data, "bmp"); err == nil {
-		t.Fatal("bmp should be rejected (TieZ's normalize_image_ext)")
+		t.Fatal("bmp should be rejected (XClip's normalize_image_ext)")
 	}
 	if _, err := saveFavoriteBytes(dir, data, "tiff"); err == nil {
 		t.Fatal("unknown ext should be rejected")

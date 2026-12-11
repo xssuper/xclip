@@ -96,7 +96,7 @@ func (b *fakeBroker) serveConn(bc *brokerConn) {
 			ack := []byte{0x00, 0x00} // session present 0, accepted
 			b.send(bc, pktConnAck, ack)
 			// Deliver retained messages after connecting (the broker's
-			// behaviour TieZ relies on for first_delivery_of_retained).
+			// behaviour XClip relies on for first_delivery_of_retained).
 			b.mu.Lock()
 			for topic, payload := range b.retained {
 				b.deliver(bc, topic, payload, true)
@@ -184,7 +184,7 @@ func (b *fakeBroker) lastConnect(t *testing.T) []byte {
 func testClient(t *testing.T, b *fakeBroker) *Client {
 	t.Helper()
 	host, port := b.addr(t)
-	c, err := New(Config{Host: host, Port: port, ClientID: "tiez_test", Topic: "tiez/tiez_x"})
+	c, err := New(Config{Host: host, Port: port, ClientID: "tiez_test", Topic: "xclip/tiez_x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,9 +203,9 @@ func TestPacketRoundTrip(t *testing.T) {
 		t.Fatalf("varlen(16384) = %v", got)
 	}
 	// String round trip.
-	b := appendString(nil, "tiez/tiez_x")
+	b := appendString(nil, "xclip/tiez_x")
 	topic, rest, ok := readString(b)
-	if !ok || topic != "tiez/tiez_x" || len(rest) != 0 {
+	if !ok || topic != "xclip/tiez_x" || len(rest) != 0 {
 		t.Fatalf("string round trip = %q %v %v", topic, rest, ok)
 	}
 	// Packet round trip through a pipe.
@@ -273,7 +273,7 @@ func TestPublishSubscribeQoS1(t *testing.T) {
 	sub.OnMessage(func(topic string, payload []byte, retain bool) {
 		got <- topic + "|" + string(payload)
 	})
-	if err := sub.Subscribe("tiez/tiez_x"); err != nil {
+	if err := sub.Subscribe("xclip/tiez_x"); err != nil {
 		t.Fatal(err)
 	}
 	// Let the broker register the subscription.
@@ -287,12 +287,12 @@ func TestPublishSubscribeQoS1(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := pub.Publish("tiez/tiez_x", []byte("hello mqtt"), 1, false); err != nil {
+	if err := pub.Publish("xclip/tiez_x", []byte("hello mqtt"), 1, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case msg := <-got:
-		if msg != "tiez/tiez_x|hello mqtt" {
+		if msg != "xclip/tiez_x|hello mqtt" {
 			t.Fatalf("message = %q", msg)
 		}
 	case <-time.After(2 * time.Second):
@@ -478,14 +478,14 @@ func TestRestartReDialsAndReSubscribes(t *testing.T) {
 	// re-subscribes through OnConnect.
 	b := newBroker(t)
 	_, port := b.addr(t)
-	c, err := New(Config{Host: "127.0.0.1", Port: port, ClientID: "restart-test", Topic: "tiez/x"})
+	c, err := New(Config{Host: "127.0.0.1", Port: port, ClientID: "restart-test", Topic: "xclip/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	subs := 0
 	c.OnConnect(func() {
 		subs++
-		_ = c.Subscribe("tiez/x")
+		_ = c.Subscribe("xclip/x")
 	})
 	go c.Run()
 	deadline0 := time.Now().Add(3 * time.Second)

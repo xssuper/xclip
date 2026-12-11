@@ -3,7 +3,7 @@ package store
 // Sync storage: tombstones (deletions that travel to peers) and the local
 // sync index (the digest of everything this device last pushed, so the next
 // push only sends deltas). Both tables pre-exist in the schema (migrations
-// 7 and 8, byte-compatible with TieZ's); this file is their API.
+// 7 and 8, byte-compatible with XClip's); this file is their API.
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ type Tombstone struct {
 	DeletedAt   int64
 }
 
-// RecordTombstone marks a deletion, keeping the newest deleted_at (TieZ's
+// RecordTombstone marks a deletion, keeping the newest deleted_at (XClip's
 // INSERT ... DO UPDATE SET deleted_at = MAX(...) semantics).
 func (s *Store) RecordTombstone(contentType string, hash, at int64) error {
 	_, err := s.db.Exec(`
@@ -92,7 +92,7 @@ func (s *Store) ReplaceLocalSyncIndex(m map[string]string) error {
 
 // recordTombstoneForEntry is Delete's hook: a hashed entry's deletion travels
 // to peers as a tombstone. Entries without a hash (image paths, session
-// entries) leave none, as TieZ's does.
+// entries) leave none, as XClip's does.
 func (s *Store) recordTombstoneForEntry(e Entry, at int64) error {
 	if e.ContentHash == 0 || e.ContentType == "" {
 		return nil
@@ -121,7 +121,7 @@ func (s *Store) PurgeTombstone(contentType string, hash, at int64) error {
 }
 
 // tombstonePurge deletes tombstones older than the cutoff (peers have all
-// seen them); TieZ purges on snapshot push.
+// seen them); XClip purges on snapshot push.
 func (s *Store) tombstonePurge(before int64) (int64, error) {
 	res, err := s.db.Exec(`DELETE FROM cloud_sync_tombstones WHERE deleted_at < ?`, before)
 	if err != nil {

@@ -18,7 +18,7 @@ func openMem(t *testing.T) *Store {
 
 func openFile(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "tiez.db"))
+	s, err := Open(filepath.Join(t.TempDir(), "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 }
 
 func TestMigrationsIdempotent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "tiez.db")
+	path := filepath.Join(t.TempDir(), "xclip.db")
 	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -68,11 +68,11 @@ func TestMigrationsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 20 {
-		t.Fatalf("schema_migrations rows = %d, want 20 (TieZ migration count)", n)
+		t.Fatalf("schema_migrations rows = %d, want 20 (XClip migration count)", n)
 	}
 }
 
-func TestColumnsMatchTieZ(t *testing.T) {
+func TestColumnsMatchXClip(t *testing.T) {
 	s := openMem(t)
 	rows, err := s.db.Query("PRAGMA table_info(clipboard_history)")
 	if err != nil {

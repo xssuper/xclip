@@ -8,13 +8,13 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
 func openStickerWindow(t *testing.T, m *StickerModel) *app.Driver {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "TieZ Sticker", Width: 420, Height: 320}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip Sticker", Width: 420, Height: 320}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestStickerRendersImage(t *testing.T) {
 	if err := os.WriteFile(path, png, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

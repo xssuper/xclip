@@ -84,16 +84,16 @@ func TestKeySetsIdentical(t *testing.T) {
 	_ = mzh
 	sort.Strings(zh)
 	if len(zh) < 900 {
-		t.Fatalf("only %d keys; TieZ has 907 per locale", len(zh))
+		t.Fatalf("only %d keys; XClip has 907 per locale", len(zh))
 	}
 }
 
-func TestTrayLabelsMatchTieZ(t *testing.T) {
+func TestTrayLabelsMatchXClip(t *testing.T) {
 	// tray.rs Labels, verbatim.
 	cases := map[Locale]map[string]string{
-		ZH: {"tray_open": "打开 TieZ", "tray_quit": "退出 TieZ", "tray_settings": "设置…", "tray_help": "使用帮助"},
-		EN: {"tray_open": "Open TieZ", "tray_quit": "Quit TieZ", "tray_settings": "Settings…", "tray_help": "Help"},
-		TW: {"tray_open": "打開 TieZ", "tray_quit": "結束 TieZ", "tray_settings": "設定…", "tray_help": "使用說明"},
+		ZH: {"tray_open": "打开 XClip", "tray_quit": "退出 XClip", "tray_settings": "设置…", "tray_help": "使用帮助"},
+		EN: {"tray_open": "Open XClip", "tray_quit": "Quit XClip", "tray_settings": "Settings…", "tray_help": "Help"},
+		TW: {"tray_open": "打開 XClip", "tray_quit": "結束 XClip", "tray_settings": "設定…", "tray_help": "使用說明"},
 	}
 	for lang, want := range cases {
 		Set(lang)

@@ -5,12 +5,12 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
+	"xclip/internal/i18n"
 )
 
 // AboutModel is the 关于 window (P5): the running version, the project links
 // (opened in the browser), and reset-defaults (clearing settings while keeping
-// the copy records — TieZ's SettingsAbout).
+// the copy records — XClip's SettingsAbout).
 type AboutModel struct {
 	// Version is the running version string.
 	Version string
@@ -29,13 +29,13 @@ func (m *AboutModel) Page(c ui.C) {
 	// Links (opened in the browser).
 	ui.Text(c, i18n.T("about_links")).Muted().FontSize(12)
 	if ui.Button(c, i18n.T("official_website")).Ghost().Clicked() {
-		_ = app.OpenURL("https://tiez.name666.top/")
+		_ = app.OpenURL("https://xclip.name666.top/")
 	}
 	if ui.Button(c, "GitHub").Ghost().Clicked() {
 		_ = app.OpenURL("https://github.com/jimuzhe/tiez-clipboard")
 	}
 	if ui.Button(c, i18n.T("feedback")).Ghost().Clicked() {
-		_ = app.OpenURL("mailto:tiez@name666.top")
+		_ = app.OpenURL("mailto:xclip@name666.top")
 	}
 	ui.Text(c, " ").Muted().FontSize(10)
 
@@ -63,8 +63,8 @@ func (a *App) openAbout() {
 	a.invalidate()
 }
 
-// resetSettings clears the settings back to TieZ's defaults and persists them,
-// keeping the copy records (the entries are untouched — TieZ's
+// resetSettings clears the settings back to XClip's defaults and persists them,
+// keeping the copy records (the entries are untouched — XClip's
 // about_reset_desc: 恢复默认设置，保留复制记录).
 func (a *App) resetSettings() {
 	st := LoadSettings(a.Store)

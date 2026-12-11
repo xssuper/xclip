@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
 func TestReadTextFilePreview(t *testing.T) {

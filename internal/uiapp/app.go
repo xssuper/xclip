@@ -16,16 +16,16 @@ import (
 	"crypto/ed25519"
 	"net/http"
 	"sync"
-	"tiez/internal/clipops"
-	"tiez/internal/clipwatch"
-	"tiez/internal/i18n"
-	"tiez/internal/imps"
-	"tiez/internal/mqttsvc"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
-	"tiez/internal/syncsvc"
-	"tiez/internal/thumbs"
-	"tiez/internal/xfer"
+	"xclip/internal/clipops"
+	"xclip/internal/clipwatch"
+	"xclip/internal/i18n"
+	"xclip/internal/imps"
+	"xclip/internal/mqttsvc"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
+	"xclip/internal/syncsvc"
+	"xclip/internal/thumbs"
+	"xclip/internal/xfer"
 )
 
 // App wires the whole application: the store, the capture pipeline, the
@@ -67,7 +67,7 @@ type App struct {
 	mqttH *mqttsvc.Handler
 	// recovery watches the network for wake/change events.
 	recovery *RecoveryDetector
-	// lastNotified is the MQTT notification's same-text dedup (TieZ's
+	// lastNotified is the MQTT notification's same-text dedup (XClip's
 	// LAST_NOTIFIED: a 10-second window, not "forever").
 	lastNotified   string
 	lastNotifiedAt time.Time
@@ -77,7 +77,7 @@ type App struct {
 	// seqQueue/seqPaster drive sequential paste.
 	seqQueue  *clipops.SeqQueue
 	seqPaster *clipops.SeqPaster
-	// paused is the tray's 暂停记录 state (TieZ's USER_RECORDING_PAUSED).
+	// paused is the tray's 暂停记录 state (XClip's USER_RECORDING_PAUSED).
 	paused bool
 	// version is the release version (Options.Version); empty = a development
 	// build, which Version() reports as "devel".
@@ -159,7 +159,7 @@ type Options struct {
 	// NoStartupCapture skips capturing the clipboard at boot (tests: the
 	// process clipboard carries the previous test's content).
 	NoStartupCapture bool
-	// Version is the release version (cmd/tiez's -ldflags -X main.version);
+	// Version is the release version (cmd/xclip's -ldflags -X main.version);
 	// empty means a development build, which App.Version reports as "devel".
 	Version string
 }
@@ -174,9 +174,9 @@ func Run(opts Options) error {
 		}
 		dataDir = home
 	}
-	s, err := store.Open(filepath.Join(dataDir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dataDir, "xclip.db"))
 	if err != nil {
-		return fmt.Errorf("tiez: open store: %w", err)
+		return fmt.Errorf("xclip: open store: %w", err)
 	}
 	plat := platwin.Current()
 	if opts.Platform != nil {
@@ -228,11 +228,11 @@ func (a *App) boot(opts Options) error {
 	a.settingsModel.OnSave = a.onSettingsSaved
 	a.settingsModel.SyncStatus = a.syncStatusView
 	a.settingsModel.OnAutostart = func(enabled bool) {
-		_ = app.SetAutostart(app.Autostart{ID: "name.tiez", Name: "TieZ"}, enabled)
+		_ = app.SetAutostart(app.Autostart{ID: "name.xclip", Name: "XClip"}, enabled)
 	}
 	// Calibrate the autostart setting from the OS: the registry/startup list
 	// is the truth, the settings row can drift.
-	if enabled, err := app.AutostartEnabled("name.tiez"); err == nil && enabled != a.settings.Autostart {
+	if enabled, err := app.AutostartEnabled("name.xclip"); err == nil && enabled != a.settings.Autostart {
 		a.settings.Autostart = enabled
 		a.settings.Save(a.Store)
 	}
@@ -249,7 +249,7 @@ func (a *App) boot(opts Options) error {
 			return err
 		}
 		// Click-copy-only: the content stays on the clipboard for the
-		// user's own keys (TieZ's paste:false).
+		// user's own keys (XClip's paste:false).
 		if a.settings != nil && a.settings.ClickCopyOnly {
 			return nil
 		}
@@ -296,9 +296,9 @@ func (a *App) boot(opts Options) error {
 		}
 		return a.Pipeline.SessionEntries()
 	}
-	// TieZ's startup sweep: the previous run's session images are unreachable.
+	// XClip's startup sweep: the previous run's session images are unreachable.
 	_ = store.ClearSessionRoot(a.DataDir)
-	// The clipboard writers: Viva's APIs, marked as TieZ's own write so the
+	// The clipboard writers: Viva's APIs, marked as XClip's own write so the
 	// watcher does not capture the paste echo.
 	clipops.WireClipboard(
 		func(text string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardText(text) },
@@ -317,14 +317,14 @@ func (a *App) boot(opts Options) error {
 	a.main.OnChange = a.invalidate
 	page := ui.NewPage(ui.PageConfig{View: a.main.Page, Theme: a.theme})
 	config := app.Config{
-		Title:       "TieZ",
+		Title:       "XClip",
 		Width:       760,
 		Height:      520,
 		MinWidth:    480,
 		MinHeight:   320,
 		Invalidator: a.invalid,
 		OnCloseRequest: func(allow func()) {
-			// TieZ semantics: closing hides to the tray; Quit is the tray's.
+			// XClip semantics: closing hides to the tray; Quit is the tray's.
 			a.toggleMain()
 		},
 		OnClosed:      func() { a.window = nil },
@@ -336,14 +336,14 @@ func (a *App) boot(opts Options) error {
 		// through it (the test host records and drives it) so the count holds.
 		w, err := a.application.OpenWindow(declared, nil)
 		if err != nil {
-			return fmt.Errorf("tiez: open main window: %w", err)
+			return fmt.Errorf("xclip: open main window: %w", err)
 		}
 		a.window = w
 		a.testWindow = w
 	} else {
 		window, err := a.application.OpenWindow(declared, nil)
 		if err != nil {
-			return fmt.Errorf("tiez: open main window: %w", err)
+			return fmt.Errorf("xclip: open main window: %w", err)
 		}
 		a.window = window
 	}
@@ -354,13 +354,13 @@ func (a *App) boot(opts Options) error {
 		if a.testHost != nil {
 			item, err := a.testHost.AddStatusItem(a.trayConfig())
 			if err != nil {
-				return fmt.Errorf("tiez: tray: %w", err)
+				return fmt.Errorf("xclip: tray: %w", err)
 			}
 			a.testStatus = item
 		} else {
 			item, err := a.application.AddStatusItem(a.trayConfig())
 			if err != nil {
-				return fmt.Errorf("tiez: tray: %w", err)
+				return fmt.Errorf("xclip: tray: %w", err)
 			}
 			a.status = item
 		}
@@ -374,13 +374,13 @@ func (a *App) boot(opts Options) error {
 		a.Watcher.SkipInitial()
 	}
 	if err := a.Watcher.Start(); err != nil {
-		return fmt.Errorf("tiez: clipboard watch: %w", err)
+		return fmt.Errorf("xclip: clipboard watch: %w", err)
 	}
 	// The platform listener: every clipboard change triggers a capture.
 	// Trigger is non-blocking (a pending flag + a capacity-1 channel), so
 	// calling it from the event-loop thread is safe.
 	if err := app.OnClipboardChange(a.Watcher.Trigger); err != nil {
-		return fmt.Errorf("tiez: clipboard listener: %w", err)
+		return fmt.Errorf("xclip: clipboard listener: %w", err)
 	}
 	if a.quitAfterBoot && a.app != nil {
 		a.app.Quit()
@@ -412,7 +412,7 @@ func (a *App) notify(title, body string) {
 // onCaptured runs on the watcher's worker goroutine: hand the entry to the
 // window thread, then repaint.
 func (a *App) onCaptured(entry store.Entry, merged bool) {
-	// The copy feedback (TieZ's play_ui_sound on a captured copy).
+	// The copy feedback (XClip's play_ui_sound on a captured copy).
 	a.playCopySound()
 	update := func() {
 		a.main.Refresh()
@@ -429,7 +429,7 @@ func (a *App) onCaptured(entry store.Entry, merged bool) {
 	}
 }
 
-// readClipboard snapshots the clipboard for the watcher, TieZ's priority:
+// readClipboard snapshots the clipboard for the watcher, XClip's priority:
 // files > image > rich text > text.
 func (a *App) readClipboard() clipwatch.ClipState {
 	// The capture switches gate the two optional reads (the review's
@@ -529,7 +529,7 @@ func (a *App) trayConfig() app.StatusItemConfig {
 				{Title: i18n.T("clear_history"), ID: "clear", OnSelect: func() { a.clearFromTray() }},
 				{Separator: true},
 				{Title: i18n.T("tray_check_update"), ID: "update", OnSelect: func() { a.checkForUpdate() }},
-				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://tiez.name666.top/") }},
+				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://xclip.name666.top/") }},
 				{Title: i18n.T("settings_about"), ID: "about", OnSelect: func() { a.openAbout() }},
 				{Separator: true},
 				{Title: i18n.T("tray_quit"), ID: "quit", OnSelect: func() { a.quit() }},
@@ -586,7 +586,7 @@ func (a *App) wireDetail() {
 	d.Sticker = func(e store.Entry) { a.openSticker(e) }
 	d.SaveNote = func(e store.Entry, note string) {
 		_ = a.Store.SetNote(e.ID, note)
-		// TieZ wakes the sync on a note save (update_entry_note →
+		// XClip wakes the sync on a note save (update_entry_note →
 		// request_cloud_sync); an edit is worth pushing at once.
 		a.syncNow()
 		a.main.Refresh()
@@ -648,7 +648,7 @@ func (a *App) openEmojiPanel() {
 		a.Watcher.MarkOwnWrite()
 		return app.SetClipboardText(content)
 	}
-	// Favourite images paste as IMAGES (TieZ's paste_content_transiently),
+	// Favourite images paste as IMAGES (XClip's paste_content_transiently),
 	// not as path text.
 	model.PasteImage = func(path string) error {
 		a.Watcher.MarkOwnWrite()
@@ -663,7 +663,7 @@ func (a *App) openEmojiPanel() {
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
-		log.Printf("tiez: emoji panel: %v", err)
+		log.Printf("xclip: emoji panel: %v", err)
 	}
 }
 
@@ -678,7 +678,7 @@ func (a *App) openTagManager() {
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
-		log.Printf("tiez: tag manager: %v", err)
+		log.Printf("xclip: tag manager: %v", err)
 	}
 }
 
@@ -723,7 +723,7 @@ func (a *App) openSettings() {
 		},
 	}, ui.PageConfig{View: a.settingsModel.Page, Theme: a.theme})
 	if err != nil {
-		log.Printf("tiez: settings window: %v", err)
+		log.Printf("xclip: settings window: %v", err)
 	}
 }
 
@@ -741,7 +741,7 @@ func (a *App) openNoteFor(e store.Entry) {
 	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
-		log.Printf("tiez: note window: %v", err)
+		log.Printf("xclip: note window: %v", err)
 		return
 	}
 	model.Close = window.Close
@@ -800,14 +800,14 @@ func (a *App) registerHotkeys() {
 	bind := func(shortcut, action string, fn func()) {
 		gs, err := parseHotkey(shortcut)
 		if err != nil {
-			log.Printf("tiez: hotkey %q: %v", shortcut, err)
+			log.Printf("xclip: hotkey %q: %v", shortcut, err)
 			return
 		}
 		stop, err := app.RegisterGlobalShortcut(gs, fn)
 		if err != nil {
 			// A second App in one process (tests) hits Win32's
 			// "hot key already registered"; the first registration stays.
-			log.Printf("tiez: register %s: %v", action, err)
+			log.Printf("xclip: register %s: %v", action, err)
 			return
 		}
 		a.hotkeys = append(a.hotkeys, stop)
@@ -866,7 +866,7 @@ func (a *App) SettingsClickCopyOnly() bool {
 }
 
 // sequentialPaste queues the visible entries and pastes them in order
-// (TieZ's sequential mode: one Alt+V press pastes the next item).
+// (XClip's sequential mode: one Alt+V press pastes the next item).
 func (a *App) sequentialPaste() {
 	// Sequential mode off: Alt+V pastes the newest entry once (the
 	// queue is the mode's deliverable, the review's important #8).
@@ -887,7 +887,7 @@ func (a *App) sequentialPaste() {
 }
 
 func (a *App) sequentialPastePlain() {
-	// TieZ's plain hotkey pastes the LATEST entry as plain text; the queue
+	// XClip's plain hotkey pastes the LATEST entry as plain text; the queue
 	// path stays on Alt+V (sequential mode).
 	a.pasteLatestPlain()
 }
@@ -909,7 +909,7 @@ func (a *App) pasteNextSequential(plain bool) {
 	a.hideMain()
 }
 
-// pasteLatestPlain is TieZ's paste_latest (the plain hotkey's real meaning):
+// pasteLatestPlain is XClip's paste_latest (the plain hotkey's real meaning):
 // the newest entry goes to the clipboard as plain text, with the post-paste
 // policies. It does not touch the sequential queue.
 func (a *App) pasteLatestPlain() {
@@ -978,13 +978,13 @@ func trayIcon() app.StatusIcon {
 	return app.StatusIcon{Size: size, RGBA: rgba}
 }
 
-// userDataDir is TieZ's data directory: %APPDATA%/tiez on Windows,
-// ~/Library/Application Support/tiez on macOS, ~/.local/share/tiez elsewhere.
+// userDataDir is XClip's data directory: %APPDATA%/xclip on Windows,
+// ~/Library/Application Support/xclip on macOS, ~/.local/share/xclip elsewhere.
 func userDataDir() (string, error) {
 	base, err := appDataDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "tiez")
+	dir := filepath.Join(base, "xclip")
 	return dir, nil
 }

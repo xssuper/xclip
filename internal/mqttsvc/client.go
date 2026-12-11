@@ -1,4 +1,4 @@
-// Package mqttsvc is a minimal MQTT 3.1.1 client for TieZ's sync channel:
+// Package mqttsvc is a minimal MQTT 3.1.1 client for XClip's sync channel:
 // the wire protocol (CONNECT/SUBSCRIBE/PUBLISH/PUBACK/PINGREQ/DISCONNECT),
 // QoS 1 delivery, retained-message handling, exponential-backoff reconnect,
 // and the two message routes — clipboard text in, WebDAV-changed notices
@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Config is one broker connection (TieZ's MqttConfig).
+// Config is one broker connection (XClip's MqttConfig).
 type Config struct {
 	Host        string
 	Port        int
@@ -34,7 +34,7 @@ const (
 	keepAlive      = 60
 	maxPacketBytes = 1024 * 1024
 	// stableConnection resets the reconnect counter after a connection of
-	// this length (TieZ's STABLE_CONNECTION).
+	// this length (XClip's STABLE_CONNECTION).
 	stableConnection = 60 * time.Second
 )
 
@@ -534,7 +534,7 @@ func (c *Client) Close() error {
 }
 
 // Run connects and keeps the connection up with exponential backoff until
-// Close (TieZ's reconnect loop: 5s<<min(attempt-1,4), capped at 60s; a
+// Close (XClip's reconnect loop: 5s<<min(attempt-1,4), capped at 60s; a
 // connection lasting stableConnection resets the counter).
 func (c *Client) Run() {
 	attempt := uint32(0)
@@ -599,7 +599,7 @@ func (c *Client) Stop() {
 	}
 }
 
-// reconnectDelay is TieZ's: 5,10,20,40,60,60,... seconds.
+// reconnectDelay is XClip's: 5,10,20,40,60,60,... seconds.
 func reconnectDelay(attempt uint32) time.Duration {
 	if attempt == 0 {
 		attempt = 1

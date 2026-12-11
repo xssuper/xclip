@@ -8,15 +8,15 @@ import (
 
 	"github.com/vivaui/viva/app"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
-// TextPreviewMaxBytes is the preview cap (TieZ shows the first 100 KB).
+// TextPreviewMaxBytes is the preview cap (XClip shows the first 100 KB).
 const TextPreviewMaxBytes = 100 * 1024
 
 // ReadTextFilePreview reads a text file for the detail pane: the first
 // TextPreviewMaxBytes bytes when larger (truncated=true), an error when the
-// file is missing or not valid UTF-8. Ported from TieZ's
+// file is missing or not valid UTF-8. Ported from XClip's
 // read_text_file_preview.
 func ReadTextFilePreview(path string) (string, bool, error) {
 	data, err := os.ReadFile(path)
@@ -82,7 +82,7 @@ func (a *App) RevealEntry(e store.Entry) error {
 
 // WatchEntryFile follows an entry's file for external-editor sync-back: when
 // the file changes on disk (an editor saved it), wake fires so the list and
-// detail refresh. TieZ's content_handler watches the same way (#117).
+// detail refresh. XClip's content_handler watches the same way (#117).
 func (a *App) WatchEntryFile(id int64, path string, wake func()) {
 	if a.watches == nil {
 		a.watches = map[int64]*app.DirectoryWatch{}

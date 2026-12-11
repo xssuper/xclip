@@ -3,8 +3,8 @@ package clipops
 import (
 	"testing"
 
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 func TestSeqQueueOrder(t *testing.T) {

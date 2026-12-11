@@ -9,11 +9,11 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/imps"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
-	"tiez/internal/xfer"
+	"xclip/internal/i18n"
+	"xclip/internal/imps"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
+	"xclip/internal/xfer"
 )
 
 func openSettingsPage(t *testing.T, m *SettingsModel) *app.Driver {
@@ -211,7 +211,7 @@ func TestSettingsP2Defaults(t *testing.T) {
 		want any
 	}{
 		{"DeleteAfterPaste", st.DeleteAfterPaste, false},
-		// TieZ's CHANGED_DEFAULTS: a fresh store gets false (the reviewer
+		// XClip's CHANGED_DEFAULTS: a fresh store gets false (the reviewer
 		// caught the old default recording it backwards).
 		{"MoveToTopAfterPaste", st.MoveToTopAfterPaste, false},
 		{"ClickCopyOnly", st.ClickCopyOnly, false},
@@ -416,7 +416,7 @@ func TestSettingsP3Defaults(t *testing.T) {
 	if st.MqttPort != 443 {
 		t.Fatalf("mqtt port = %d, want 443", st.MqttPort)
 	}
-	if st.CloudSyncBasePath != "tiez-sync" {
+	if st.CloudSyncBasePath != "xclip-sync" {
 		t.Fatalf("base path = %q", st.CloudSyncBasePath)
 	}
 	if st.CloudSyncContent != (ContentPrefs{Text: true, Image: true, FilePath: true, Emoji: true}) {
@@ -440,7 +440,7 @@ func TestSettingsP3RoundTrip(t *testing.T) {
 		CloudSyncBasePath: "my-sync", CloudSyncIntervalSec: 300, CloudSyncSnapshotInterval: 60,
 		CloudSyncContent: ContentPrefs{Text: true, Image: false, FilePath: true, Emoji: false},
 		MqttEnabled:      true, MqttServer: "broker.example", MqttPort: 8883,
-		MqttUser: "mu", MqttTopic: "tiez/tiez_x", MqttNotification: false,
+		MqttUser: "mu", MqttTopic: "xclip/tiez_x", MqttNotification: false,
 		E2EFingerprint: "ABCD-1234",
 	}
 	st.Save(s)
@@ -453,7 +453,7 @@ func TestSettingsP3RoundTrip(t *testing.T) {
 		t.Fatalf("prefs round trip: %+v", back.CloudSyncContent)
 	}
 	if !back.MqttEnabled || back.MqttServer != "broker.example" || back.MqttPort != 8883 ||
-		back.MqttUser != "mu" || back.MqttTopic != "tiez/tiez_x" || back.MqttNotification ||
+		back.MqttUser != "mu" || back.MqttTopic != "xclip/tiez_x" || back.MqttNotification ||
 		back.E2EFingerprint != "ABCD-1234" {
 		t.Fatalf("mqtt round trip: %+v", back)
 	}
@@ -502,7 +502,7 @@ func TestSplitViewSettingRoundTrip(t *testing.T) {
 
 func TestBootWiresSplitView(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"tiez/internal/stablehash"
+	"xclip/internal/stablehash"
 )
 
 // Preview and content limits, from clipboard/utils.rs.
@@ -33,7 +33,7 @@ func IsTextType(contentType string) bool {
 	return false
 }
 
-// NormalizeLineEndings folds CRLF and CR to LF, everywhere TieZ does.
+// NormalizeLineEndings folds CRLF and CR to LF, everywhere XClip does.
 func NormalizeLineEndings(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	return strings.ReplaceAll(text, "\r", "\n")
@@ -261,7 +261,7 @@ func SanitizeRichTextPlainText(content string) string {
 	return strings.TrimSpace(NormalizeLineEndings(content))
 }
 
-// CalcTextHash is TieZ's calc_text_hash: normalise line endings, then the
+// CalcTextHash is XClip's calc_text_hash: normalise line endings, then the
 // stable str hash. Content hashes stored in the DB depend on it.
 func CalcTextHash(content string) int64 {
 	normalized := NormalizeLineEndings(content)

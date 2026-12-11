@@ -20,7 +20,7 @@ func (m *model) page(c ui.C) {
 
 func main() {
 	m := &model{}
-	if err := ui.Run(app.Config{Title: "tiez-rewrite spike", Width: 480, Height: 280}, ui.PageConfig{View: m.page}); err != nil {
+	if err := ui.Run(app.Config{Title: "xclip-rewrite spike", Width: 480, Height: 280}, ui.PageConfig{View: m.page}); err != nil {
 		fmt.Println("err:", err)
 	}
 }

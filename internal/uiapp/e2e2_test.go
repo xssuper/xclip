@@ -8,11 +8,11 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/clipops"
-	"tiez/internal/clipwatch"
-	"tiez/internal/i18n"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/clipops"
+	"xclip/internal/clipwatch"
+	"xclip/internal/i18n"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 func TestE2ETagFlow(t *testing.T) {
@@ -75,7 +75,7 @@ func TestE2EEmojiFlow(t *testing.T) {
 
 func TestE2EPrivacyFlow(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(dir + "/tiez.db")
+	s, err := store.Open(dir + "/xclip.db")
 	if err != nil {
 		t.Fatal(err)
 	}

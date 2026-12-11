@@ -1,6 +1,6 @@
-// Package e2e is TieZ's end-to-end encryption for MQTT messages and WebDAV
+// Package e2e is XClip's end-to-end encryption for MQTT messages and WebDAV
 // sync files. The format is specified in docs/E2E-ENCRYPTION.md and shared
-// byte for byte with the mobile app (tiez-mobile/src/lib/e2e.ts) and the
+// byte for byte with the mobile app (xclip-mobile/src/lib/e2e.ts) and the
 // Rust original (src-tauri/src/services/e2e.rs); keep all three in step.
 package e2e
 
@@ -42,7 +42,7 @@ const (
 	KindBlob
 )
 
-// AAD is the associated-data string of the kind (TieZ's Kind::aad).
+// AAD is the associated-data string of the kind (XClip's Kind::aad).
 func (k Kind) AAD() string {
 	switch k {
 	case KindMqtt:

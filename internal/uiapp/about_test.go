@@ -7,7 +7,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
+	"xclip/internal/i18n"
 )
 
 func openAboutPage(t *testing.T, m *AboutModel) *app.Driver {

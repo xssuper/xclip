@@ -5,15 +5,15 @@ import (
 
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/emojidata"
-	"tiez/internal/i18n"
-	"tiez/internal/store"
-	"tiez/internal/thumbs"
+	"xclip/internal/emojidata"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
+	"xclip/internal/thumbs"
 )
 
 // EmojiPanelModel is the emoji window: grouped browsing, click to copy
 // (optionally with a simulated paste), and image favourites stored under
-// <data>/emoji_favorites. Ported from TieZ's EmojiPanel.tsx.
+// <data>/emoji_favorites. Ported from XClip's EmojiPanel.tsx.
 type EmojiPanelModel struct {
 	Store     *store.Store
 	DataDir   string
@@ -39,7 +39,7 @@ func NewEmojiPanelModel(s *store.Store, dataDir string) *EmojiPanelModel {
 	m := &EmojiPanelModel{Store: s, DataDir: dataDir, Tab: "emoji"}
 	st := LoadSettings(s)
 	m.Favorites = st.EmojiFavorites
-	// Merge favourites found on disk that settings lost (TieZ does the same).
+	// Merge favourites found on disk that settings lost (XClip does the same).
 	if disk := listFavoritePaths(dataDir); len(disk) > 0 {
 		merged := append([]string{}, m.Favorites...)
 		seen := map[string]bool{}
@@ -184,7 +184,7 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 }
 
 // groupLabel maps an emoji-data group name to its locale key (the packs
-// carry emoji_group_* for all ten; TieZ does the same through
+// carry emoji_group_* for all ten; XClip does the same through
 // EMOJI_GROUP_LABEL_KEYS). An unmapped name renders as-is.
 var groupNameKeys = map[string]string{
 	"常用": "emoji_group_frequent",
@@ -207,7 +207,7 @@ func groupLabel(name string) string {
 }
 
 func (m *EmojiPanelModel) insertFileFavorite(path string) {
-	// TieZ pastes the favourite's CONTENT (the image), not its path.
+	// XClip pastes the favourite's CONTENT (the image), not its path.
 	if m.PasteImage != nil {
 		if err := m.PasteImage(path); err == nil {
 			if m.OnChange != nil {

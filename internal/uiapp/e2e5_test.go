@@ -10,9 +10,9 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/imps"
-	"tiez/internal/store"
+	"xclip/internal/i18n"
+	"xclip/internal/imps"
+	"xclip/internal/store"
 )
 
 // p5Session opens a headless session around a model's page.

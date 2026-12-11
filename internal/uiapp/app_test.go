@@ -9,11 +9,11 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 
-	"tiez/internal/clipops"
-	"tiez/internal/i18n"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
-	"tiez/internal/syncsvc"
+	"xclip/internal/clipops"
+	"xclip/internal/i18n"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
+	"xclip/internal/syncsvc"
 )
 
 func withFake(f *platwin.Fake) Options {
@@ -309,7 +309,7 @@ func TestQuickPasteIndexWiring(t *testing.T) {
 
 func TestBootWiresSync(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestBootWiresSync(t *testing.T) {
 
 func TestBootWiresMQTT(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestBootWiresMQTT(t *testing.T) {
 	if err := s.SettingSet("mqtt_server", "broker.example"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SettingSet("mqtt_topic", "tiez/tiez_test"); err != nil {
+	if err := s.SettingSet("mqtt_topic", "xclip/tiez_test"); err != nil {
 		t.Fatal(err)
 	}
 	fake := platwin.NewFake()
@@ -381,7 +381,7 @@ func TestBootWiresMQTT(t *testing.T) {
 
 func TestMqttIngestEntersPipeline(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestSyncStatusInTray(t *testing.T) {
 
 func TestSettingsSavedRestartsSync(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +547,7 @@ func TestRecoveryDetectsDefaultAddrChange(t *testing.T) {
 // event handler.)
 func TestOpenNoteWithoutMainWindow(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestActivateWithoutHooks(t *testing.T) {
 
 func TestMqttNotificationOnIngest(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +672,7 @@ func TestPlainPasteNilQueue(t *testing.T) {
 	// The review's critical #2: the plain hotkey on a fresh install (nil
 	// queue) panicked the whole process. It now pastes the latest entry.
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -705,7 +705,7 @@ func TestPlainPasteNilQueue(t *testing.T) {
 
 func TestCaptureSwitchesGateReads(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ func TestCaptureSwitchesGateReads(t *testing.T) {
 
 func TestSequentialModeOffPastesLatest(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -778,7 +778,7 @@ func TestSequentialModeOffPastesLatest(t *testing.T) {
 }
 
 func TestNotifyDedupWindow(t *testing.T) {
-	// TieZ's LAST_NOTIFIED: the same text within 10 seconds notifies once;
+	// XClip's LAST_NOTIFIED: the same text within 10 seconds notifies once;
 	// after the window it notifies again (a genuine repeat).
 	a := &App{}
 	a.notifyIncoming("same text")

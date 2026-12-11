@@ -79,7 +79,7 @@ func init() {
 	bind(&getClipboardOwner, user32, "GetClipboardOwner")
 }
 
-// ClipboardSequence reports the platform's clipboard change counter (TieZ's
+// ClipboardSequence reports the platform's clipboard change counter (XClip's
 // GetClipboardSequenceNumber dedup). 0 when unavailable.
 func ClipboardSequence() int64 { return int64(getClipboardSequence()) }
 
@@ -95,7 +95,7 @@ func currentPlatform() Platform {
 	}
 }
 
-// systemFocusClasses are the shell surfaces TieZ's window_tracker filters
+// systemFocusClasses are the shell surfaces XClip's window_tracker filters
 // out (window_tracker.rs is_system_focus_window).
 var systemFocusClasses = map[string]bool{
 	"Shell_TrayWnd":            true,
@@ -114,7 +114,7 @@ var systemFocusClasses = map[string]bool{
 type winForeground struct{}
 
 func (winForeground) Source() (string, string, bool) {
-	// TieZ's priority: the clipboard's owner (the app that wrote it) first —
+	// XClip's priority: the clipboard's owner (the app that wrote it) first —
 	// the user may have switched windows since the copy — then the
 	// foreground window.
 	if name, path, ok := sourceFromHWND(getClipboardOwner()); ok {

@@ -1,9 +1,9 @@
 // Package clipwatch turns clipboard-change events into captured entries:
-// it reads the clipboard (files > image > rich text > text, TieZ's priority),
+// it reads the clipboard (files > image > rich text > text, XClip's priority),
 // asks the platform for the source application, runs the capture pipeline on
 // a single worker goroutine, and hands results to the UI callback.
 //
-// The worker model is TieZ's spawn_capture_worker: a change seen while the
+// The worker model is XClip's spawn_capture_worker: a change seen while the
 // worker is busy collapses into one capture of the latest value — no thread
 // per message, no dropped events.
 package clipwatch
@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"tiez/internal/clipops"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/clipops"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 // ClipState is what the clipboard held at one instant, as the platform
@@ -101,8 +101,8 @@ func (w *Watcher) SetSequence(s Sequence) {
 	w.seq = s
 }
 
-// MarkOwnWrite records that TieZ itself wrote the clipboard (a paste), so the
-// next event is not captured (TieZ's is_own_write).
+// MarkOwnWrite records that XClip itself wrote the clipboard (a paste), so the
+// next event is not captured (XClip's is_own_write).
 func (w *Watcher) MarkOwnWrite() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -120,7 +120,7 @@ func (w *Watcher) Start() error {
 	w.mu.Unlock()
 	w.wg.Add(1)
 	go w.loop()
-	// Capture whatever is already on the clipboard at startup (TieZ does),
+	// Capture whatever is already on the clipboard at startup (XClip does),
 	// unless the caller skipped it (tests: the process clipboard carries the
 	// previous test's content).
 	if !skip {
@@ -149,7 +149,7 @@ func (w *Watcher) Stop() {
 	w.wg.Wait()
 }
 
-// SetPaused flips the recording pause (TieZ's CLIPBOARD_MONITOR_PAUSED):
+// SetPaused flips the recording pause (XClip's CLIPBOARD_MONITOR_PAUSED):
 // while paused, triggers capture nothing.
 func (w *Watcher) SetPaused(paused bool) {
 	w.mu.Lock()
@@ -223,7 +223,7 @@ func (w *Watcher) capture() {
 			w.mu.Unlock()
 			// The sequence alone is not enough: a programmatic reader can
 			// change the payload without the platform counter moving, so a
-			// changed payload always captures (TieZ drops genuine duplicates
+			// changed payload always captures (XClip drops genuine duplicates
 			// by payload hash in the pipeline's dedup stage).
 			if same && w.lastPayload == payloadOf(read()) {
 				// The review's minor #17: keep lastPayload fresh on this
@@ -233,7 +233,7 @@ func (w *Watcher) capture() {
 			}
 		}
 	}
-	// TieZ wrote the clipboard for a paste: not a user capture.
+	// XClip wrote the clipboard for a paste: not a user capture.
 	if own {
 		return
 	}

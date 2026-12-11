@@ -111,9 +111,9 @@ func TestBuildEntryPreviewRichText(t *testing.T) {
 	}
 }
 
-func TestCalcTextHashMatchesTieZ(t *testing.T) {
+func TestCalcTextHashMatchesXClip(t *testing.T) {
 	// normalize_text: \r\n and \r become \n, then str-hash. CRLF and LF forms
-	// of the same text must hash alike (TieZ's normalize_text).
+	// of the same text must hash alike (XClip's normalize_text).
 	a := CalcTextHash("line1\r\nline2")
 	b := CalcTextHash("line1\nline2")
 	if a != b {

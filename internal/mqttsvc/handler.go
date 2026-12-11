@@ -17,9 +17,9 @@ func readRandom(b []byte) {
 	}
 }
 
-// noticeNamespace prefixes the sync-notification topics (TieZ's
+// noticeNamespace prefixes the sync-notification topics (XClip's
 // sync_notifications.rs NOTICE_NAMESPACE).
-const noticeNamespace = "tiez-sync/"
+const noticeNamespace = "xclip-sync/"
 
 const (
 	maxNoticeBytes = 1024
@@ -28,7 +28,7 @@ const (
 	noticeKind     = "webdav_changed"
 )
 
-// NotificationTopic is the WebDAV-changed topic of an MQTT topic (TieZ's
+// NotificationTopic is the WebDAV-changed topic of an MQTT topic (XClip's
 // notification_topic): the topic trimmed of whitespace and trailing slashes,
 // hashed, under the notice namespace.
 func NotificationTopic(mqttTopic string) string {
@@ -37,7 +37,7 @@ func NotificationTopic(mqttTopic string) string {
 	return fmt.Sprintf("%sv1/%s/changed", noticeNamespace, hex.EncodeToString(sum[:]))
 }
 
-// WebDAVScope is the sync location's digest (TieZ's webdav_scope): the URL
+// WebDAVScope is the sync location's digest (XClip's webdav_scope): the URL
 // without fragment or credentials, the username and the base path, joined by
 // newlines and hashed. An unparseable or non-http URL has no scope.
 func WebDAVScope(url, username, basePath string) (string, bool) {
@@ -82,8 +82,8 @@ const (
 	RouteIgnore
 )
 
-// RoutePublish classifies an incoming topic (TieZ's route_publish): the own
-// notice topic is a notice; any other tiez-sync/ topic is a future or
+// RoutePublish classifies an incoming topic (XClip's route_publish): the own
+// notice topic is a notice; any other xclip-sync/ topic is a future or
 // malformed notice (never clipboard text); everything else is clipboard.
 func RoutePublish(topic, ownNoticeTopic string) Route {
 	if topic == ownNoticeTopic {
@@ -112,7 +112,7 @@ func EncodeNotice(scope, deviceID string) ([]byte, error) {
 	})
 }
 
-// NoticeReceiver accepts notices with TieZ's filters: not retained, within
+// NoticeReceiver accepts notices with XClip's filters: not retained, within
 // the size ceiling, version and kind exact, the scope matching, another
 // device's id (1-128 bytes), a UUID event id, and not seen before (256 FIFO).
 type NoticeReceiver struct {
@@ -275,7 +275,7 @@ func (a openMqttAdapter) OpenMqttText(payload string, nowMS int64) (string, Reje
 
 // SetRetainedDigest remembers (or reads) the last applied retained payload
 // digest, so a stale retained message cannot re-apply after a restart
-// (TieZ's mqtt_last_retained_sha256).
+// (XClip's mqtt_last_retained_sha256).
 func (h *Handler) SetRetainedDigest(digest string) {
 	h.mu.Lock()
 	h.lastRetained = digest
@@ -321,7 +321,7 @@ func (h *Handler) clipboard(payload []byte, retain bool) {
 		}
 		text = opened
 	} else if strings.HasPrefix(strings.TrimSpace(text), "tze1:") {
-		return // sealed while keyless: ignored (TieZ's compatibility rule)
+		return // sealed while keyless: ignored (XClip's compatibility rule)
 	}
 	// JSON messages carry the text in one of several fields; anything else
 	// is the message itself.
@@ -347,7 +347,7 @@ func (h *Handler) clipboard(payload []byte, retain bool) {
 	}
 }
 
-// extractMessageText pulls the content field out of a JSON message (TieZ's
+// extractMessageText pulls the content field out of a JSON message (XClip's
 // field order: msg, content, body, text, message; numbers and booleans are
 // stringified).
 func extractMessageText(payload string) string {

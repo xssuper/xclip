@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"tiez/internal/uiapp"
+	"xclip/internal/uiapp"
 )
 
 func TestVersionDefaultsToDevel(t *testing.T) {

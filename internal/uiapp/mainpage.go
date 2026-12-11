@@ -6,8 +6,8 @@ import (
 
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/store"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
 )
 
 // Page declares the main window: a search bar with a type filter and the
@@ -205,7 +205,7 @@ func (m *MainModel) handleSubmitted() {
 }
 
 // activate copies an entry to the clipboard, records the use, applies the
-// post-paste policies (delete / move-to-top — TieZ's handle_post_paste_actions
+// post-paste policies (delete / move-to-top — XClip's handle_post_paste_actions
 // runs on EVERY click paste, the review's important #3), then hides the
 // window so a simulated paste reaches the user's app.
 func (m *MainModel) activate(index int) {

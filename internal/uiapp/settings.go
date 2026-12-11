@@ -10,13 +10,13 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"strconv"
-	"tiez/internal/i18n"
-	"tiez/internal/imps"
-	"tiez/internal/store"
-	"tiez/internal/xfer"
+	"xclip/internal/i18n"
+	"xclip/internal/imps"
+	"xclip/internal/store"
+	"xclip/internal/xfer"
 )
 
-// Settings keys, named as TieZ's settings table names them.
+// Settings keys, named as XClip's settings table names them.
 const (
 	keyLanguage     = "app.language"
 	keyOpenHotkey   = "app.hotkey"
@@ -28,7 +28,7 @@ const (
 	keyAutoPaste    = "app.auto_paste"
 	keySplitView    = "app.split_view"
 
-	// P2 keys, named as TieZ's settings table names them.
+	// P2 keys, named as XClip's settings table names them.
 	keyDeleteAfterPaste    = "app.delete_after_paste"
 	keyMoveToTopAfterPaste = "app.move_to_top_after_paste"
 	keyClickCopyOnly       = "app.click_copy_only"
@@ -49,7 +49,7 @@ const (
 	keyEdgeDocking         = "app.edge_docking"
 	keyTheme               = "app.theme"
 
-	// P3 sync keys, named as TieZ's settings table names them. Passwords and
+	// P3 sync keys, named as XClip's settings table names them. Passwords and
 	// the E2E key live in the OS secret store, not here.
 	keyCloudSyncEnabled          = "cloud_sync_enabled"
 	keyCloudSyncURL              = "cloud_sync_webdav_url"
@@ -67,7 +67,7 @@ const (
 	keyE2EFingerprint            = "e2e_key_fingerprint"
 )
 
-// P3 defaults (TieZ cloud_sync.rs constants; the HTTP provider is off in
+// P3 defaults (XClip cloud_sync.rs constants; the HTTP provider is off in
 // upstream too, so WebDAV is the only target).
 const (
 	defaultCloudSyncIntervalSec      = 120
@@ -76,12 +76,12 @@ const (
 	defaultSnapshotIntervalMin       = 720
 	minSnapshotIntervalMin           = 5
 	maxSnapshotIntervalMin           = 1440
-	defaultCloudSyncBasePath         = "tiez-sync"
+	defaultCloudSyncBasePath         = "xclip-sync"
 	defaultMqttPort                  = 443
 	defaultCloudSyncContentPrefsJSON = `{"text":true,"image":true,"file_path":true,"emoji":true}`
 )
 
-// ContentPrefs is TieZ's CloudSyncContentPrefs: which content types sync.
+// ContentPrefs is XClip's CloudSyncContentPrefs: which content types sync.
 type ContentPrefs struct {
 	Text     bool `json:"text"`
 	Image    bool `json:"image"`
@@ -115,7 +115,7 @@ func (p ContentPrefs) Widens(before ContentPrefs) bool {
 		(p.FilePath && !before.FilePath) || (p.Emoji && !before.Emoji)
 }
 
-// Defaults match TieZ's Windows defaults (setup.rs / settings_cmd.rs).
+// Defaults match XClip's Windows defaults (setup.rs / settings_cmd.rs).
 const (
 	defaultOpenHotkey   = "Alt+C"
 	defaultSearchHotkey = "Alt+F"
@@ -138,14 +138,14 @@ type Settings struct {
 	Dedup        bool
 	Persistence  bool
 	MaxHistory   int
-	// AutoPaste sends Ctrl+V after the write-back (TieZ's paste-method chain);
+	// AutoPaste sends Ctrl+V after the write-back (XClip's paste-method chain);
 	// off keeps the content on the clipboard for the user's own keys.
 	AutoPaste bool
 	// SplitView shows the detail pane beside the list (the review's critical
 	// #1: the pane existed but nothing turned it on).
 	SplitView bool
 
-	// P2 behaviour flags and values (TieZ key names in the const block).
+	// P2 behaviour flags and values (XClip key names in the const block).
 	DeleteAfterPaste    bool     // delete a plain entry after pasting it
 	MoveToTopAfterPaste bool     // pasted entry moves to the top
 	ClickCopyOnly       bool     // a click only copies; no simulated paste
@@ -201,7 +201,7 @@ func normalizeTheme(v string) string {
 	}
 }
 
-// LoadSettings reads the settings row by row, falling back to TieZ's defaults.
+// LoadSettings reads the settings row by row, falling back to XClip's defaults.
 func LoadSettings(s *store.Store) *Settings {
 	st := &Settings{
 		Language:     "zh",
@@ -211,7 +211,7 @@ func LoadSettings(s *store.Store) *Settings {
 		Dedup:        true,
 		Persistence:  true,
 		MaxHistory:   defaultMaxHistory,
-		// TieZ's CHANGED_DEFAULTS: move_to_top is OFF for fresh installs and
+		// XClip's CHANGED_DEFAULTS: move_to_top is OFF for fresh installs and
 		// ON for libraries that predate the setting (database.rs:272). The
 		// store's row presence is the discriminator: a library WITH the key
 		// keeps its value; one without gets the fresh-install default.
@@ -290,7 +290,7 @@ func LoadSettings(s *store.Store) *Settings {
 	if v, ok, err := s.SettingGet(keyMoveToTopAfterPaste); err == nil && ok {
 		st.MoveToTopAfterPaste = v == "true" || v == "1"
 	} else {
-		st.MoveToTopAfterPaste = false // fresh install (TieZ's CHANGED_DEFAULTS)
+		st.MoveToTopAfterPaste = false // fresh install (XClip's CHANGED_DEFAULTS)
 	}
 	st.ClickCopyOnly = boolSetting(s, keyClickCopyOnly, false)
 	st.PrivacyProtection = boolSetting(s, keyPrivacyProtection, false)
@@ -726,7 +726,7 @@ func (m *SettingsModel) soundVolumeRow(c ui.C) bool {
 	return false
 }
 
-// importReportLine renders the Ditto import's outcome (TieZ's
+// importReportLine renders the Ditto import's outcome (XClip's
 // third_party_import_result, the {source}/{scanned}/{imported}/{duplicates}/
 // {unsupported}/{failed} placeholders filled).
 func importReportLine(rep *imps.Report) string {
@@ -757,7 +757,7 @@ func sectionHeader(c ui.C, title string) {
 }
 
 // kindsRow declares the privacy kinds as a row of switches (the six kinds
-// TieZ knows; custom rules cover the rest).
+// XClip knows; custom rules cover the rest).
 func (m *SettingsModel) kindsRow(c ui.C) bool {
 	kinds := []struct{ key, label string }{
 		{"url", i18n.T("privacy_kind_url")},
@@ -808,7 +808,7 @@ func (m *SettingsModel) setKind(key string, on bool) {
 // customRulesRow declares the custom regex rules as a text area (one per
 // line). The buffer lives on the model (the review's important #5: a
 // paint-local string died with the paint and never persisted); the store
-// keeps the newline-joined text, as TieZ does (rules.lines()).
+// keeps the newline-joined text, as XClip does (rules.lines()).
 func (m *SettingsModel) customRulesRow(c ui.C) bool {
 	if !m.rulesLoaded {
 		m.rulesDraft = strings.Join(m.Store.PrivacyCustomRules, "\n")
@@ -1115,7 +1115,7 @@ type Secrets struct {
 	E2EKey         string
 }
 
-const secretService = "tiez"
+const secretService = "xclip"
 
 // LoadSecrets reads the three secrets; ErrSecretNotFound reads as empty.
 func LoadSecrets() Secrets {

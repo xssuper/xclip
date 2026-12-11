@@ -1,4 +1,4 @@
-// Package syncsvc is TieZ's cloud sync engine, WebDAV provider: the device
+// Package syncsvc is XClip's cloud sync engine, WebDAV provider: the device
 // snapshot / op batch / head.json wire protocol of cloud_sync.rs, the delta
 // index and tombstones, the snapshot scheduling rules, and the pull-merge
 // that lands remote items into the local store.
@@ -12,21 +12,21 @@ import (
 	"sort"
 	"strings"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
-// OpBatchSize is how many items travel in one ops file (TieZ's
+// OpBatchSize is how many items travel in one ops file (XClip's
 // WEBDAV_OP_BATCH_SIZE).
 const OpBatchSize = 400
 
-// MaxSyncImageBytes is the image size ceiling for sync (TieZ's constant).
+// MaxSyncImageBytes is the image size ceiling for sync (XClip's constant).
 const MaxSyncImageBytes = 20 * 1024 * 1024
 
-// RemoteSnapshotLimit caps how many peer snapshots one cycle applies (TieZ's
+// RemoteSnapshotLimit caps how many peer snapshots one cycle applies (XClip's
 // MAX_REMOTE_SNAPSHOTS).
 const RemoteSnapshotLimit = 24
 
-// Blob thresholds and kinds (TieZ's constants).
+// Blob thresholds and kinds (XClip's constants).
 const (
 	BlobThresholdContent = 12 * 1024
 	BlobThresholdHTML    = 24 * 1024
@@ -35,14 +35,14 @@ const (
 	BlobKindHTML         = "html"
 )
 
-// OpSeqFloor / head rebuild interval (TieZ's WEBDAV_HEAD_REBUILD_INTERVAL_SECS
+// OpSeqFloor / head rebuild interval (XClip's WEBDAV_HEAD_REBUILD_INTERVAL_SECS
 // is 12 hours; the head is small and the rebuild is cheap).
-// HeadRebuildIntervalSecs is TieZ's WEBDAV_HEAD_REBUILD_INTERVAL_SECS
+// HeadRebuildIntervalSecs is XClip's WEBDAV_HEAD_REBUILD_INTERVAL_SECS
 // (cloud_sync.rs:64): 5 minutes — the staleness check for a
 // head that may have been corrupted or replaced.
 const HeadRebuildIntervalSecs = 5 * 60
 
-// SensitiveTags never sync (TieZ's SENSITIVE_TAGS).
+// SensitiveTags never sync (XClip's SENSITIVE_TAGS).
 var sensitiveTags = []string{"sensitive", "密码", "password"}
 
 func hasSensitiveTag(tags []string) bool {
@@ -56,8 +56,8 @@ func hasSensitiveTag(tags []string) bool {
 	return false
 }
 
-// Item is one sync wire item (TieZ's CloudSyncItem; the JSON field names are
-// the wire contract with tiez-mobile).
+// Item is one sync wire item (XClip's CloudSyncItem; the JSON field names are
+// the wire contract with xclip-mobile).
 type Item struct {
 	ContentType     string   `json:"content_type"`
 	Content         string   `json:"content"`
@@ -79,7 +79,7 @@ type Item struct {
 	TagsUpdatedAt   int64    `json:"tags_updated_at,omitempty"`
 }
 
-// OpsBatch is one ops file's body (TieZ's WebDavOpsBatch).
+// OpsBatch is one ops file's body (XClip's WebDavOpsBatch).
 type OpsBatch struct {
 	DeviceID  string `json:"device_id"`
 	Seq       int64  `json:"seq"`
@@ -87,7 +87,7 @@ type OpsBatch struct {
 	Entries   []Item `json:"entries"`
 }
 
-// DeviceSnapshot is one devices/<device>.json body (TieZ's
+// DeviceSnapshot is one devices/<device>.json body (XClip's
 // WebDavDeviceSnapshot).
 type DeviceSnapshot struct {
 	DeviceID    string `json:"device_id"`
@@ -99,7 +99,7 @@ type DeviceSnapshot struct {
 // EntriesToItems converts local entries to wire items: the content-type
 // whitelist, the prefs filter and the sensitive-tag filter, with the
 // normalisation (created_at/sort_at backfill, image size ceiling) and the
-// sync content hash (TieZ's entries_to_sync_items + normalize_item_for_sync).
+// sync content hash (XClip's entries_to_sync_items + normalize_item_for_sync).
 func EntriesToItems(entries []store.Entry, prefs ContentPrefs) []Item {
 	var out []Item
 	for _, e := range entries {
@@ -146,7 +146,7 @@ type ContentPrefs struct {
 	Emoji    bool `json:"emoji"`
 }
 
-// Includes reports whether a content type syncs under these prefs (TieZ's
+// Includes reports whether a content type syncs under these prefs (XClip's
 // CloudSyncContentPrefs::includes_content_type).
 func (p ContentPrefs) Includes(contentType string) bool {
 	switch contentType {
@@ -162,7 +162,7 @@ func (p ContentPrefs) Includes(contentType string) bool {
 	return false
 }
 
-// hashableType is TieZ's compute_sync_content_hash type match.
+// hashableType is XClip's compute_sync_content_hash type match.
 func hashableType(t string) bool {
 	switch t {
 	case "image", "text", "code", "url", "rich_text", "file", "video":
@@ -178,7 +178,7 @@ func (p ContentPrefs) Widens(before ContentPrefs) bool {
 		(p.FilePath && !before.FilePath) || (p.Emoji && !before.Emoji)
 }
 
-// cloudContentType is TieZ's is_cloud_clipboard_content_type.
+// cloudContentType is XClip's is_cloud_clipboard_content_type.
 func cloudContentType(t string) bool {
 	switch t {
 	case "text", "code", "url", "rich_text", "image", "file", "video", "emoji_sync":
@@ -188,7 +188,7 @@ func cloudContentType(t string) bool {
 }
 
 // NormalizeItem backfills created_at/sort_at and applies the image size
-// ceiling; a nil return drops the item (TieZ's normalize_item_for_sync).
+// ceiling; a nil return drops the item (XClip's normalize_item_for_sync).
 func NormalizeItem(item Item) Item {
 	if item.CreatedAt <= 0 {
 		item.CreatedAt = item.Timestamp
@@ -200,14 +200,14 @@ func NormalizeItem(item Item) Item {
 		return item
 	}
 	// Rich HTML inlines its local image sources as data URLs, so a peer
-	// without the local files still renders (TieZ's
+	// without the local files still renders (XClip's
 	// rewrite_rich_html_resources_for_sync).
 	if item.ContentType == "rich_text" && item.HTMLContent != nil {
 		rewritten := RewriteRichHTMLResources(*item.HTMLContent)
 		item.HTMLContent = &rewritten
 	}
 	// Images stay paths until uploaded; a missing or oversized file drops the
-	// item (TieZ logs and skips). File/video entries carry paths by design and
+	// item (XClip logs and skips). File/video entries carry paths by design and
 	// are not size-checked.
 	if item.ContentType == "image" && !strings.HasPrefix(item.Content, "data:image/") {
 		info, err := statFile(item.Content)
@@ -221,7 +221,7 @@ func NormalizeItem(item Item) Item {
 	return item
 }
 
-// ComputeSyncContentHash is TieZ's calc_sync_content_hash: the FNV-1a
+// ComputeSyncContentHash is XClip's calc_sync_content_hash: the FNV-1a
 // fingerprint (offset 2166136261, prime 16777619) over the image bytes or the
 // normalised text, as a signed 64-bit value; 0 for types that do not hash.
 func ComputeSyncContentHash(contentType, content string) int64 {
@@ -274,7 +274,7 @@ func SyncKeyFor(item Item) string {
 	return fmt.Sprintf("%s:%d", item.ContentType, hash)
 }
 
-// resolvedContentHash is TieZ's: a local image path keeps its export-time
+// resolvedContentHash is XClip's: a local image path keeps its export-time
 // hash (reading the file would be too costly), everything else hashes fresh.
 func resolvedContentHash(item Item) int64 {
 	isLocalImage := item.ContentType == "image" && item.Content != "" && !strings.HasPrefix(item.Content, "data:")
@@ -291,7 +291,7 @@ func resolvedContentHash(item Item) int64 {
 }
 
 // SyncDigestFor is the delta fingerprint: the 13-field meta string hashed
-// like TieZ's calc_text_hash (the store's stable str hash).
+// like XClip's calc_text_hash (the store's stable str hash).
 func SyncDigestFor(item Item) string {
 	tagsJSON := "[]"
 	if len(item.Tags) > 0 {
@@ -324,7 +324,7 @@ func SyncDigestFor(item Item) string {
 }
 
 // CollapseBySyncKey keeps, per sync key, the item with the newest timestamp
-// (TieZ's collapse_items_by_sync_key).
+// (XClip's collapse_items_by_sync_key).
 func CollapseBySyncKey(items []Item) map[string]Item {
 	out := map[string]Item{}
 	for _, item := range items {
@@ -341,7 +341,7 @@ func CollapseBySyncKey(items []Item) map[string]Item {
 }
 
 // CollectLocalIncremental diffs the local items against the pushed index:
-// only digests that changed (or are new) travel (TieZ's
+// only digests that changed (or are new) travel (XClip's
 // collect_local_incremental_items). Deltas come back sorted by timestamp.
 func CollectLocalIncremental(items []Item, index map[string]string) (deltas []Item, collapsed map[string]Item) {
 	collapsed = CollapseBySyncKey(items)
@@ -361,10 +361,10 @@ func CollectLocalIncremental(items []Item, index map[string]string) (deltas []It
 	return deltas, collapsed
 }
 
-// ShouldPushSnapshot is TieZ's should_push_webdav_snapshot plus the
+// ShouldPushSnapshot is XClip's should_push_webdav_snapshot plus the
 // has-deltas guard: periodic snapshots fire on the interval (a first push
 // when lastTS is 0); the delta-driven early push needs a PREVIOUS push
-// (lastTS > 0, TieZ's guard) and the 5-minute floor.
+// (lastTS > 0, XClip's guard) and the 5-minute floor.
 func ShouldPushSnapshot(lastTS, now int64, intervalSecs int, hasDeltas bool) bool {
 	if intervalSecs <= 0 {
 		return false
@@ -375,7 +375,7 @@ func ShouldPushSnapshot(lastTS, now int64, intervalSecs int, hasDeltas bool) boo
 	if now-lastTS >= int64(intervalSecs)*1000 {
 		return true
 	}
-	// TieZ pushes sooner when there are deltas to carry (the snapshot is the
+	// XClip pushes sooner when there are deltas to carry (the snapshot is the
 	// only way peers see a full picture), bounded by the 5-minute floor.
 	return hasDeltas && lastTS > 0 && now-lastTS >= 5*60*1000
 }
@@ -396,7 +396,7 @@ func WithoutSyncKeys(items []Item, skipped map[string]bool) []Item {
 }
 
 // BlobRelPath is a blob's relative path: "<blobs>/<2-char prefix>/<kind>_<hash>.blob"
-// (TieZ's get_blob_path — the prefix shards the directory).
+// (XClip's get_blob_path — the prefix shards the directory).
 func BlobRelPath(blobsPath, kind, hash string) string {
 	prefix := "xx"
 	if len(hash) >= 2 {
@@ -422,7 +422,7 @@ func decodeBase64Any(s string) ([]byte, error) {
 	return base64.URLEncoding.DecodeString(s)
 }
 
-// Status is the sync state the UI shows (TieZ's CloudSyncStatus).
+// Status is the sync state the UI shows (XClip's CloudSyncStatus).
 type Status struct {
 	State      string // disabled | idle | syncing | error
 	Running    bool
@@ -436,7 +436,7 @@ type Status struct {
 // Disabled is the status of a device without sync configured.
 func Disabled() Status { return Status{State: "disabled"} }
 
-// ValidateSyncItems drops wire items the store cannot hold (TieZ's
+// ValidateSyncItems drops wire items the store cannot hold (XClip's
 // validate_sync_items: unknown content type).
 func ValidateSyncItems(items []Item) []Item {
 	var out []Item
@@ -448,7 +448,7 @@ func ValidateSyncItems(items []Item) []Item {
 	return out
 }
 
-// ---- rich HTML resource rewrite (TieZ cloud_sync.rs 621-810) ----
+// ---- rich HTML resource rewrite (XClip cloud_sync.rs 621-810) ----
 
 const (
 	richImageFallbackPrefix = "<!--TIEZ_RICH_IMAGE:"
@@ -600,7 +600,7 @@ func hexVal(c byte) (byte, bool) {
 }
 
 // ToDataURLFromPath reads a file into a data URL, honouring the byte ceiling
-// (TieZ's to_data_url_from_path_limited; the mime comes from the magic bytes).
+// (XClip's to_data_url_from_path_limited; the mime comes from the magic bytes).
 func ToDataURLFromPath(path string, maxBytes int) string {
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) == 0 || len(data) > maxBytes {

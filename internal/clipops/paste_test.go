@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 func pasteStore(t *testing.T) (*store.Store, string) {

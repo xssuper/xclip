@@ -16,7 +16,7 @@ import (
 //     the <!--StartFragment--> markers;
 //   - a last-resort header-line strip covers malformed blocks.
 //
-// Fragment-only results go through repairHTMLFragment (TieZ repairs a missing
+// Fragment-only results go through repairHTMLFragment (XClip repairs a missing
 // opening bracket).
 func ParseCFHTML(block []byte) (string, bool) {
 	if len(block) == 0 {
@@ -145,7 +145,7 @@ func sliceOffset(block []byte, utf16LE bool, s, e int) string {
 	return string(span)
 }
 
-// repairHTMLFragment fixes the broken HTML TieZ sees from some producers: a
+// repairHTMLFragment fixes the broken HTML XClip sees from some producers: a
 // fragment whose first tag lost its opening bracket ("table border=0 ..."
 // instead of "<table border=0 ...").
 func repairHTMLFragment(fragment string) string {

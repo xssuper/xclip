@@ -9,12 +9,12 @@ import (
 
 	"github.com/vivaui/viva/update"
 
-	"tiez/internal/i18n"
+	"xclip/internal/i18n"
 )
 
 // feedURL is the signed update feed (spec ruling #6: name666.top serves an
 // Ed25519-signed latest.json + .sig, produced by `viva feed`).
-const feedURL = "https://tiez.name666.top/api/v1/latest.json"
+const feedURL = "https://xclip.name666.top/api/v1/latest.json"
 
 // feedPublicKey is the feed's Ed25519 public key (base64 or hex). update.New
 // requires at least one key, so a development build (Task 11 has not deployed
@@ -24,7 +24,7 @@ const feedURL = "https://tiez.name666.top/api/v1/latest.json"
 const feedPublicKey = "s1nTRmfe3DS7QhVHGEfKmGtQuVe4xkN/Gehe9GQL8oY="
 
 // appID is the feed's application identifier (viva.toml [app] id).
-const appID = "name.tiez.tiez"
+const appID = "name.xclip.xclip"
 
 // updateChannel is the release channel the app follows.
 const updateChannel = "stable"
@@ -54,12 +54,12 @@ func (a *App) updateClientWith(url string) *update.Client {
 		if key, err := update.ParsePublicKey(feedPublicKey); err == nil {
 			cfg.PublicKeys = []ed25519.PublicKey{key}
 		} else {
-			log.Printf("tiez: update key: %v", err)
+			log.Printf("xclip: update key: %v", err)
 		}
 	}
 	client, err := update.New(cfg)
 	if err != nil {
-		log.Printf("tiez: update client: %v", err)
+		log.Printf("xclip: update client: %v", err)
 		return nil
 	}
 	return client
@@ -77,7 +77,7 @@ func (a *App) checkForUpdate() {
 	feed, err := client.Check(context.Background())
 	if err != nil {
 		// Unreachable feed / bad signature / wrong app: log, stay quiet.
-		log.Printf("tiez: check update: %v", err)
+		log.Printf("xclip: check update: %v", err)
 		return
 	}
 	if feed == nil {
@@ -86,7 +86,7 @@ func (a *App) checkForUpdate() {
 	}
 	asset, err := feed.Asset("windows", "amd64")
 	if err != nil {
-		log.Printf("tiez: update asset: %v", err)
+		log.Printf("xclip: update asset: %v", err)
 		return
 	}
 	a.notify(i18n.T("app_name"), i18n.T("new_version_found")+": "+feed.Latest.Version)
@@ -96,7 +96,7 @@ func (a *App) checkForUpdate() {
 			a.notify(i18n.T("app_name"), i18n.T("update_error_message"))
 			return
 		}
-		log.Printf("tiez: install update: %v", err)
+		log.Printf("xclip: install update: %v", err)
 	}
 }
 
@@ -104,7 +104,7 @@ func (a *App) checkForUpdate() {
 // It is a method so tests drive the ErrManagedExternally path without a real
 // download.
 func (a *App) installUpdate(asset update.Asset, version string, quit func()) error {
-	dir, err := os.MkdirTemp("", "tiez-update")
+	dir, err := os.MkdirTemp("", "xclip-update")
 	if err != nil {
 		return err
 	}

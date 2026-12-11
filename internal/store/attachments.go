@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"tiez/internal/stablehash"
+	"xclip/internal/stablehash"
 )
 
 // ImageExtensionFromMagic names an image's extension from its magic bytes,
@@ -101,7 +101,7 @@ func SweepSessionAttachments(dataDir string, keep []string) (int, error) {
 	return removed, nil
 }
 
-// ClearSessionRoot empties the whole session directory, as TieZ does at
+// ClearSessionRoot empties the whole session directory, as XClip does at
 // startup: the previous run's session images are unreachable now.
 func ClearSessionRoot(dataDir string) error {
 	root := SessionRoot(dataDir)

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"tiez/internal/e2e"
-	"tiez/internal/store"
-	"tiez/internal/webdav"
+	"xclip/internal/e2e"
+	"xclip/internal/store"
+	"xclip/internal/webdav"
 )
 
 // fakeDAV is the webdav package's in-memory server (same shape, local so the
@@ -84,7 +84,7 @@ func testEngine(t *testing.T, f *fakeDAV, deviceID string) (*Engine, *store.Stor
 	clock := &testClock{now: 1_700_000_000_000}
 	e := NewEngine(Config{
 		DeviceID: deviceID, Enabled: true,
-		URL: f.srv.URL, BasePath: "tiez-sync",
+		URL: f.srv.URL, BasePath: "xclip-sync",
 		Store: s, Secrets: s, DataDir: t.TempDir(),
 		NowFunc: clock.Now,
 	})
@@ -129,13 +129,13 @@ func TestSyncOnceFullCycle(t *testing.T) {
 		t.Fatalf("uploaded = %d, want 4 (ops 2 + snapshot 2)", st.Uploaded)
 	}
 	// Collections exist.
-	for _, c := range []string{"tiez-sync/devices", "tiez-sync/ops", "tiez-sync/blobs", "tiez-sync/settings"} {
+	for _, c := range []string{"xclip-sync/devices", "xclip-sync/ops", "xclip-sync/blobs", "xclip-sync/settings"} {
 		if !f.colls[c] {
 			t.Fatalf("missing collection %s", c)
 		}
 	}
 	// The head exists and knows this device.
-	headData, ok := f.files["tiez-sync/head.json"]
+	headData, ok := f.files["xclip-sync/head.json"]
 	if !ok {
 		t.Fatal("head.json not uploaded")
 	}
@@ -144,9 +144,9 @@ func TestSyncOnceFullCycle(t *testing.T) {
 		t.Fatalf("head = %s", headData)
 	}
 	// The snapshot carries both items (the ops batches were pushed
-	// first, then compacted away by the snapshot — TieZ's ordering:
+	// first, then compacted away by the snapshot — XClip's ordering:
 	// cleanup_local_webdav_ops runs right after the snapshot push).
-	snapKey := "tiez-sync/devices/dev-a.json"
+	snapKey := "xclip-sync/devices/dev-a.json"
 	snapData, ok := f.files[snapKey]
 	if !ok {
 		t.Fatalf("snapshot missing; files: %v", keys(f.files))
@@ -217,7 +217,7 @@ func TestTombstoneSyncs(t *testing.T) {
 	// entry itself; seq 1's file holds the pre-delete state).
 	var found bool
 	for name, data := range f.files {
-		if !strings.HasPrefix(name, "tiez-sync/ops/dev-a__") {
+		if !strings.HasPrefix(name, "xclip-sync/ops/dev-a__") {
 			continue
 		}
 		var batch OpsBatch
@@ -250,7 +250,7 @@ func TestTombstoneSyncs(t *testing.T) {
 func TestHeadCorruptRebuilds(t *testing.T) {
 	f := newFakeDAV(t)
 	e, s := testEngine(t, f, "dev-a")
-	f.files["tiez-sync/head.json"] = []byte(`{{{ corrupt`)
+	f.files["xclip-sync/head.json"] = []byte(`{{{ corrupt`)
 	seedSynced(t, s, "x", 1)
 	st, err := e.SyncOnce(false)
 	if err != nil {
@@ -260,9 +260,9 @@ func TestHeadCorruptRebuilds(t *testing.T) {
 		t.Fatalf("state = %s", st.State)
 	}
 	// The head was rewritten validly.
-	head, ok := webdav.ParseHead(f.files["tiez-sync/head.json"])
+	head, ok := webdav.ParseHead(f.files["xclip-sync/head.json"])
 	if !ok || head.Devices["dev-a"] == nil {
-		t.Fatalf("head after rebuild = %s", f.files["tiez-sync/head.json"])
+		t.Fatalf("head after rebuild = %s", f.files["xclip-sync/head.json"])
 	}
 }
 
@@ -313,14 +313,14 @@ func TestSeqAlignsToHead(t *testing.T) {
 		"dev-a": {LatestOpSeq: 5, SnapshotOpSeq: 5},
 	}}
 	body, _ := head.Marshal()
-	f.files["tiez-sync/head.json"] = body
+	f.files["xclip-sync/head.json"] = body
 	seedSynced(t, s, "after reinstall", 1)
 	if _, err := e.SyncOnce(false); err != nil {
 		t.Fatal(err)
 	}
 	// The local seq moved up (the ops file is numbered 6+; the first
-	// cycle's snapshot then compacts it away — TieZ's ordering).
-	snapData, ok := f.files["tiez-sync/devices/dev-a.json"]
+	// cycle's snapshot then compacts it away — XClip's ordering).
+	snapData, ok := f.files["xclip-sync/devices/dev-a.json"]
 	if !ok {
 		t.Fatalf("snapshot missing; files: %v", keys(f.files))
 	}
@@ -407,7 +407,7 @@ func TestSettingsSnapshotRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The settings file exists for dev-a.
-	data, ok := f.files["tiez-sync/settings/dev-a.json"]
+	data, ok := f.files["xclip-sync/settings/dev-a.json"]
 	if !ok {
 		t.Fatalf("settings snapshot missing; files: %v", keys(f.files))
 	}
@@ -418,7 +418,7 @@ func TestSettingsSnapshotRoundTrip(t *testing.T) {
 	if snap.DeviceID != "dev-a" || snap.Settings["app.language"] != "en" {
 		t.Fatalf("snapshot = %+v", snap)
 	}
-	// First run: every existing value is stamped 0 (TieZ's first_run rule —
+	// First run: every existing value is stamped 0 (XClip's first_run rule —
 	// a peer's timed change then wins over them).
 	ts, ok := snap.KeyUpdatedAt["app.language"]
 	if !ok {
@@ -427,13 +427,13 @@ func TestSettingsSnapshotRoundTrip(t *testing.T) {
 	if ts != 0 {
 		t.Fatalf("first-run stamp = %d, want 0", ts)
 	}
-	// dev-b's first pull: the zero stamp applies nothing (TieZ's first-run
+	// dev-b's first pull: the zero stamp applies nothing (XClip's first-run
 	// rule) — but the head records dev-a's settings head.
 	eb, sb := testEngine(t, f, "dev-b")
 	if _, err := eb.SyncOnce(false); err != nil {
 		t.Fatal(err)
 	}
-	headData := f.files["tiez-sync/head.json"]
+	headData := f.files["xclip-sync/head.json"]
 	var head webdav.SyncHead
 	_ = json.Unmarshal(headData, &head)
 	if head.Devices["dev-a"] == nil || head.Devices["dev-a"].SettingsUpdatedAt == 0 {
@@ -491,7 +491,7 @@ func TestSettingsEligibleKeys(t *testing.T) {
 	if _, err := e.SyncOnce(false); err != nil {
 		t.Fatal(err)
 	}
-	data := f.files["tiez-sync/settings/dev-a.json"]
+	data := f.files["xclip-sync/settings/dev-a.json"]
 	var snap SettingsSnapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
 		t.Fatal(err)
@@ -524,7 +524,7 @@ func TestE2ESealedFilesSkipPlaintext(t *testing.T) {
 	}
 	// Every uploaded file except head.json is a TZE1 box.
 	for name, data := range f.files {
-		if name == "tiez-sync/head.json" {
+		if name == "xclip-sync/head.json" {
 			continue
 		}
 		if !strings.HasPrefix(string(data), "TZE1") {
@@ -608,7 +608,7 @@ func TestBlobUploadForImages(t *testing.T) {
 	// The blob file exists under blobs/<prefix>/image_<hash>.blob.
 	var found bool
 	for name := range f.files {
-		if strings.HasPrefix(name, "tiez-sync/blobs/") && strings.Contains(name, "image_") {
+		if strings.HasPrefix(name, "xclip-sync/blobs/") && strings.Contains(name, "image_") {
 			found = true
 		}
 	}
@@ -748,20 +748,20 @@ func TestHeadMergeBeforePut(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A peer writes its own device section into the head between cycles.
-	headData := f.files["tiez-sync/head.json"]
+	headData := f.files["xclip-sync/head.json"]
 	var head webdav.SyncHead
 	if err := json.Unmarshal(headData, &head); err != nil {
 		t.Fatal(err)
 	}
 	head.Devices["dev-peer"] = &webdav.DeviceHead{LatestOpSeq: 9, SnapshotUpdatedAt: 5}
 	peerBody, _ := head.Marshal()
-	f.files["tiez-sync/head.json"] = peerBody
+	f.files["xclip-sync/head.json"] = peerBody
 	// dev-a's next cycle must keep dev-peer's section (merge-before-PUT).
 	seedSynced(t, s, "head merge two", 2000)
 	if _, err := e.SyncOnce(false); err != nil {
 		t.Fatal(err)
 	}
-	finalData := f.files["tiez-sync/head.json"]
+	finalData := f.files["xclip-sync/head.json"]
 	var final webdav.SyncHead
 	if err := json.Unmarshal(finalData, &final); err != nil {
 		t.Fatal(err)
@@ -823,7 +823,7 @@ func TestPrefsWidenedRepulls(t *testing.T) {
 }
 
 func TestCleanupLocalOpsDeletesOldBatches(t *testing.T) {
-	// TieZ's cleanup_local_webdav_ops: after a snapshot push the device's
+	// XClip's cleanup_local_webdav_ops: after a snapshot push the device's
 	// op batches at or below the head seq are deleted; newer ones stay.
 	f := newFakeDAV(t)
 	engine, _ := testEngine(t, f, "dev-cleanup")

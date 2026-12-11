@@ -2,17 +2,17 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** TieZ 重写的第二阶段：条目管理增强——标签系统、emoji 面板、隐私打码、富文本/图片预览、缩略图、文件/视频条目、外部编辑器协作、顺序粘贴、快速粘贴、详情面板、设置页全量。
+**Goal:** XClip 重写的第二阶段：条目管理增强——标签系统、emoji 面板、隐私打码、富文本/图片预览、缩略图、文件/视频条目、外部编辑器协作、顺序粘贴、快速粘贴、详情面板、设置页全量。
 
 **Architecture:** 延续 P1：服务在 goroutine，UI 页面纯函数读 model，平台缺口走 platwin/purego。新包 `internal/emojidata`（数据）、`internal/thumbs`（缩略图）；标签/隐私/顺序粘贴扩展现有 `store`/`clipops`/`clipwatch`/`uiapp`。详情面板 = 主窗右侧分栏（`ui.Splitter`），不是第二窗。
 
 **Tech Stack:** 同 P1（Go 1.27.5 · Viva v0.6.12 · modernc/sqlite · purego）+ `golang.org/x/image`（缩略图解码缩放）。
 
-**Spec:** `docs/superpowers/specs/2026-12-10-tiez-rewrite-design.md`（含 2026-12-10 范围裁剪：无 AI、无局域网传输、无验证码同步）
+**Spec:** `docs/superpowers/specs/2026-12-10-xclip-rewrite-design.md`（含 2026-12-10 范围裁剪：无 AI、无局域网传输、无验证码同步）
 
 ## Global Constraints
 
-- 数据兼容：settings 键名照 TieZ（`app.privacy_protection`、`app.privacy_protection_kinds`、`app.delete_after_paste`、`app.move_to_top_after_paste`、`app.click_copy_only`、`app.sequential_mode`、`app.sequential_hotkey`、`app.plain_paste_hotkey`、`app.quick_paste_modifier`、`app.emoji_favorites`、`app.arrow_key_selection`、`app.capture_files`、`app.capture_rich_text`…）；emoji 收藏文件 `fav_<hash>.<ext>` 在 `<data>/emoji_favorites/`（DefaultHasher=SipHash-1-3，与 stablehash 同源）。
+- 数据兼容：settings 键名照 XClip（`app.privacy_protection`、`app.privacy_protection_kinds`、`app.delete_after_paste`、`app.move_to_top_after_paste`、`app.click_copy_only`、`app.sequential_mode`、`app.sequential_hotkey`、`app.plain_paste_hotkey`、`app.quick_paste_modifier`、`app.emoji_favorites`、`app.arrow_key_selection`、`app.capture_files`、`app.capture_rich_text`…）；emoji 收藏文件 `fav_<hash>.<ext>` 在 `<data>/emoji_favorites/`（DefaultHasher=SipHash-1-3，与 stablehash 同源）。
 - 隐私打码规则照搬 `utils.rs contains_sensitive_info`：>5000 字符或 data: 开头跳过；kinds = url/phone/idcard/email/secret/password + 自定义正则；命中打 `sensitive` 标签。
 - 顺序粘贴照 `paste_queue.rs`：队列存 id 列表，按序写剪贴板+模拟按键，`queue-finished` 语义；粘贴锁（一次一项）。
 - 快速粘贴：`quick_paste_modifier`（ctrl/alt/shift/win/disabled）+ 键 1-0 → 前 N 条直接粘贴。
@@ -23,8 +23,8 @@
 ## Review Focus
 
 - **打码误伤**：短密码（8-64 字符、四类齐全、无空格）判 sensitive 但普通英文句子不能误判；自定义正则非法时跳过不 panic。→ Task 5 测试。
-- **emoji 收藏去重与删除**：收藏同图不重复落盘；移除收藏删文件；fav 文件名哈希与 TieZ DefaultHasher 一致。→ Task 6 测试。
-- **顺序粘贴回声抑制**：队列粘贴写回的剪贴板不得再入库（echo），TieZ 的 SequentialEchoStage 语义。→ Task 8 测试。
+- **emoji 收藏去重与删除**：收藏同图不重复落盘；移除收藏删文件；fav 文件名哈希与 XClip DefaultHasher 一致。→ Task 6 测试。
+- **顺序粘贴回声抑制**：队列粘贴写回的剪贴板不得再入库（echo），XClip 的 SequentialEchoStage 语义。→ Task 8 测试。
 - **缩略图缓存失效**：附件被 sweep/删除后缓存缩略图同步清理（remove_cached_thumbnails 语义）。→ Task 7 测试。
 - **详情面板与列表同步**：选中条目变化、备注/标签编辑后面板即时反映；split view 宽度记忆（window 尺寸持久化 P5，P2 只保证分栏可用）。→ Task 10 测试。
 
@@ -37,7 +37,7 @@
 - Modify: `internal/uiapp/settingspage_test.go`
 
 **Interfaces:**
-- Produces: `Settings` 新字段：`DeleteAfterPaste, MoveToTopAfterPaste, ClickCopyOnly, PrivacyProtection bool; PrivacyKinds []string; PrivacyCustomRules []string; SequentialMode bool; SequentialHotkey, PlainPasteHotkey, QuickPasteModifier string; ArrowKeySelection, CaptureFiles, CaptureRichText bool; EmojiFavorites []string`；键名照 TieZ（`app.delete_after_paste`、`app.move_to_top_after_paste`、`app.click_copy_only`、`app.privacy_protection`、`app.privacy_protection_kinds`（JSON 数组）、`app.privacy_protection_custom_rules`（JSON 数组）、`app.sequential_mode`、`app.sequential_hotkey`、`app.plain_paste_hotkey`、`app.quick_paste_modifier`、`app.arrow_key_selection`、`app.capture_files`、`app.capture_rich_text`、`app.emoji_favorites`（JSON 数组））。布尔默认照 TieZ setup.rs（delete_after_paste=false、move_to_top=true、click_copy_only=false、privacy_protection=false、sequential_mode=false、arrow_key_selection=true、capture_files=true、capture_rich_text=true；quick_paste_modifier="ctrl"；sequential_hotkey="Alt+V"；plain_paste_hotkey="Alt+Shift+V"）。
+- Produces: `Settings` 新字段：`DeleteAfterPaste, MoveToTopAfterPaste, ClickCopyOnly, PrivacyProtection bool; PrivacyKinds []string; PrivacyCustomRules []string; SequentialMode bool; SequentialHotkey, PlainPasteHotkey, QuickPasteModifier string; ArrowKeySelection, CaptureFiles, CaptureRichText bool; EmojiFavorites []string`；键名照 XClip（`app.delete_after_paste`、`app.move_to_top_after_paste`、`app.click_copy_only`、`app.privacy_protection`、`app.privacy_protection_kinds`（JSON 数组）、`app.privacy_protection_custom_rules`（JSON 数组）、`app.sequential_mode`、`app.sequential_hotkey`、`app.plain_paste_hotkey`、`app.quick_paste_modifier`、`app.arrow_key_selection`、`app.capture_files`、`app.capture_rich_text`、`app.emoji_favorites`（JSON 数组））。布尔默认照 XClip setup.rs（delete_after_paste=false、move_to_top=true、click_copy_only=false、privacy_protection=false、sequential_mode=false、arrow_key_selection=true、capture_files=true、capture_rich_text=true；quick_paste_modifier="ctrl"；sequential_hotkey="Alt+V"；plain_paste_hotkey="Alt+Shift+V"）。
 
 - [ ] **Step 1: 失败测试** `TestSettingsP2RoundTrip`（每字段写读回）、`TestSettingsP2Defaults`（默认值表）。
 - [ ] **Step 2–4: RED→GREEN**（Load/Save 扩字段；JSON 数组用 encoding/json）。
@@ -170,7 +170,7 @@
 **Files:**
 - Create: `internal/uiapp/detailpane.go`（右侧详情：完整内容/图片/文件预览、备注编辑、标签编辑、复制/置顶/删除/打开/贴纸占位）
 - Create: `internal/uiapp/detailpane_test.go`
-- Modify: `internal/uiapp/mainpage.go`（`ui.Splitter` 分栏；选中行→详情；设置键 `app.split_view`（P2 新增，TieZ 是宽度阈值自动）——P2 做手动开关+选中即显）
+- Modify: `internal/uiapp/mainpage.go`（`ui.Splitter` 分栏；选中行→详情；设置键 `app.split_view`（P2 新增，XClip 是宽度阈值自动）——P2 做手动开关+选中即显）
 
 **Interfaces:**
 - Consumes: Task 2/3 标签、Task 7 文件预览、Task 9 富文本决策、NoteModel

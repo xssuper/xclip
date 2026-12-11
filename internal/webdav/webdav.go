@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Client is TieZ's WebDAV endpoint: Basic auth, the methods the sync uses
+// Client is XClip's WebDAV endpoint: Basic auth, the methods the sync uses
 // (GET/PUT/DELETE/MKCOL/PROPFIND), and the head.json wire format. Paths are
 // relative to baseURL + basePath; an empty basePath is the server root.
 type Client struct {
@@ -35,7 +35,7 @@ func NewClient(baseURL, user, pass, basePath string) *Client {
 	}
 }
 
-// Path conventions, relative to the client's base (TieZ's WebDavPaths).
+// Path conventions, relative to the client's base (XClip's WebDavPaths).
 const (
 	HeadPath     = "head.json"
 	DevicesPath  = "devices"
@@ -44,7 +44,7 @@ const (
 	BlobsPath    = "blobs"
 )
 
-// OpsFilename is one device's op batch file name (TieZ's
+// OpsFilename is one device's op batch file name (XClip's
 // webdav_ops_filename: "<device>__<seq zero-padded to 20>.json").
 func OpsFilename(device string, seq int64) string {
 	if seq < 0 {
@@ -118,7 +118,7 @@ func (c *Client) doDepth(method, rel string, body []byte, contentType, depth str
 }
 
 // EnsureCollections MKCOLs every relative collection; one that already
-// exists (405/409) is a success, as TieZ's ensure_webdav_directories treats
+// exists (405/409) is a success, as XClip's ensure_webdav_directories treats
 // it.
 func (c *Client) EnsureCollections(rels ...string) error {
 	for _, rel := range rels {
@@ -261,7 +261,7 @@ func (c *Client) Put(rel string, body []byte) error {
 }
 
 // PutType writes a resource's whole body with an explicit content type (the
-// blob path uses application/octet-stream, as TieZ does).
+// blob path uses application/octet-stream, as XClip does).
 func (c *Client) PutType(rel string, body []byte, contentType string) error {
 	resp, err := c.Do("PUT", rel, body, contentType)
 	if err != nil {
@@ -289,7 +289,7 @@ func (c *Client) Delete(rel string) error {
 	return nil
 }
 
-// DeviceHead is one device's section of head.json (TieZ's WebDavDeviceHead;
+// DeviceHead is one device's section of head.json (XClip's WebDavDeviceHead;
 // serde defaults make every field optional on the wire).
 type DeviceHead struct {
 	LatestOpSeq       int64 `json:"latest_op_seq"`
@@ -298,14 +298,14 @@ type DeviceHead struct {
 	SettingsUpdatedAt int64 `json:"settings_updated_at"`
 }
 
-// SyncHead is head.json itself (TieZ's WebDavSyncHead).
+// SyncHead is head.json itself (XClip's WebDavSyncHead).
 type SyncHead struct {
 	UpdatedAt int64                  `json:"updated_at"`
 	Devices   map[string]*DeviceHead `json:"devices"`
 }
 
 // ParseHead decodes head.json; corrupt or empty data reports false (the
-// caller rebuilds from an empty head, as TieZ does).
+// caller rebuilds from an empty head, as XClip does).
 func ParseHead(data []byte) (*SyncHead, bool) {
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "" {
@@ -330,7 +330,7 @@ func (h *SyncHead) Marshal() ([]byte, error) {
 }
 
 // Merge folds an incoming head into the base, taking the maximum of every
-// field per device (TieZ's merge_webdav_sync_heads).
+// field per device (XClip's merge_webdav_sync_heads).
 func (h *SyncHead) Merge(in *SyncHead) {
 	if in == nil {
 		return

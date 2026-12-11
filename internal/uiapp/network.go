@@ -8,11 +8,11 @@ import (
 
 	"github.com/vivaui/viva/app"
 
-	"tiez/internal/clipops"
-	"tiez/internal/e2e"
-	"tiez/internal/i18n"
-	"tiez/internal/mqttsvc"
-	"tiez/internal/syncsvc"
+	"xclip/internal/clipops"
+	"xclip/internal/e2e"
+	"xclip/internal/i18n"
+	"xclip/internal/mqttsvc"
+	"xclip/internal/syncsvc"
 )
 
 // wireNetwork builds (or rebuilds) the sync engine and the MQTT client from
@@ -104,7 +104,7 @@ func (a *App) wireNetwork() {
 			client.OnConnect(func() {
 				_ = client.Subscribe(a.settings.MqttTopic)
 			})
-			// The retained digest survives restarts (TieZ's
+			// The retained digest survives restarts (XClip's
 			// mqtt_last_retained_sha256).
 			if v, ok2, err := a.Store.SettingGet("mqtt_last_retained_sha256"); err == nil && ok2 {
 				handler.SetRetainedDigest(v)
@@ -138,7 +138,7 @@ func openMQTTFor(key string) func(string, int64) (string, mqttsvc.Rejector) {
 // the app's own write so the watcher does not capture the echo. With the
 // notification switch on, a system notification announces it (the hint's
 // promise: "新消息提醒，不自动打开主窗口"), and the same text twice in a
-// row notifies once (TieZ's LAST_NOTIFIED).
+// row notifies once (XClip's LAST_NOTIFIED).
 func (a *App) ingestMQTT(text string) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if a.Watcher != nil {
@@ -169,7 +169,7 @@ func (a *App) notifyIncoming(text string) {
 	if len(folded) > 120 {
 		folded = folded[:120] + "…"
 	}
-	// TieZ's LAST_NOTIFIED: the same text within 10 seconds notifies
+	// XClip's LAST_NOTIFIED: the same text within 10 seconds notifies
 	// once; after that it notifies again (a genuine repeat).
 	if folded == a.lastNotified && time.Since(a.lastNotifiedAt) < 10*time.Second {
 		return
@@ -201,7 +201,7 @@ func (a *App) publishNotice(deviceID string) {
 	_ = a.MQTT.Publish(topic, payload, 1, false)
 }
 
-// deviceID is the anonymous per-install id (TieZ's app.anon_id): derived
+// deviceID is the anonymous per-install id (XClip's app.anon_id): derived
 // from the machine id so a reinstall with a wiped data directory keeps the
 // same identity (the server does not see a new device), stored and never
 // synced. Upstream corrects drift the same way (build_anon_id(machine_id)).
@@ -215,7 +215,7 @@ func (a *App) deviceID() string {
 }
 
 // mqttClientID is the broker session id: derived from the device id so two
-// machines sharing a topic never collide (TieZ's default_client_id).
+// machines sharing a topic never collide (XClip's default_client_id).
 func (a *App) mqttClientID() string {
 	return "tiez_" + shortHash(a.deviceID())
 }
@@ -324,7 +324,7 @@ func (a *App) syncStatusView() syncStatusView {
 	}
 }
 
-// machineID is the stable per-machine identifier (TieZ's get_machine_id):
+// machineID is the stable per-machine identifier (XClip's get_machine_id):
 // the Windows MachineGuid when available, else the hostname.
 func machineID() string {
 	if v, ok, err := machineGUID(); err == nil && ok && v != "" {

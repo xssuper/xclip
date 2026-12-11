@@ -7,7 +7,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
 // TestSyncGroupRenders: the settings page carries the whole P3 surface —

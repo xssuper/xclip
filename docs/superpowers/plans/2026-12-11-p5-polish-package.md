@@ -2,25 +2,25 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** TieZ 重写的第五阶段：把 P1–P3 的功能打磨到可发布——边缘停靠、桌面贴图、复制/粘贴提示音、防休眠、Ditto 导入、密码保护的数据导出/导入、配置二维码、Ed25519 签名 feed 的自动更新、NSIS/zip 打包、关于面板，并以 headless e2e 补全验收。
+**Goal:** XClip 重写的第五阶段：把 P1–P3 的功能打磨到可发布——边缘停靠、桌面贴图、复制/粘贴提示音、防休眠、Ditto 导入、密码保护的数据导出/导入、配置二维码、Ed25519 签名 feed 的自动更新、NSIS/zip 打包、关于面板，并以 headless e2e 补全验收。
 
 **Architecture:** 全部接在既有装配上，不新起服务框架。提示音/防休眠/停靠走 viva 的 `app.PlaySystemSound`、`app.PreventSleep`、`Config.OnFrameChange` + `Window.Hide/Show`；导入器是新包 `internal/imps`（Ditto.db 只读遍历 + 去重入库），数据导出/导入是新包 `internal/xfer`（TIEZXFR 容器：pbkdf2-HMAC-SHA256 600k 派生密钥 + AES-256-GCM，header 作 AAD，逐字节对齐上游 secure_transfer.rs）；二维码用 `github.com/skip2/go-qrcode`（已入 go.mod）编码进 `gfx.Bitmap`；自动更新用 viva 的 `update` 包（`update.Client.Check/Download` + `update.Install`，Ed25519 feed）；打包用 `go tool viva package`（NSIS/zip）+ `go tool viva feed`（签名 latest.json）。版本号经 `-ldflags -X main.version=` 注入，`viva.toml` 补 `[app] version`。
 
 **Tech Stack:** Go 1.27.5、modernc/sqlite、`github.com/skip2/go-qrcode`（二维码）、`golang.org/x/crypto/pbkdf2`（导出密钥派生）、viva `app`（PlaySystemSound/PreventSleep/OnFrameChange/Hide/Show/OpenFiles/SaveFile/Monitors）、viva `update`（Check/Download/Install/Compare/ParsePublicKey）、viva `headless`（Open/Session/Expect/Screenshot/WaitFor）、viva `cmd/viva`（package/feed/build）。
 
-**Spec:** `docs/superpowers/specs/2026-12-10-tiez-rewrite-design.md`（P5 行 + 平台能力映射表 + 缺口 #3 `Window.MoveTo` + 裁定 #6 更新 feed）；上游参考 `D:/Hermeswork/githubs/tiez-clipboard`（`services/importers/`、`app/commands/secure_transfer.rs`、`app/window_manager.rs` 边缘停靠、`services/ui_sound.rs` + `infrastructure/bundled_sound.rs`、`features/settings/components/ConfigShareQr.tsx`）。
+**Spec:** `docs/superpowers/specs/2026-12-10-xclip-rewrite-design.md`（P5 行 + 平台能力映射表 + 缺口 #3 `Window.MoveTo` + 裁定 #6 更新 feed）；上游参考 `D:/Hermeswork/githubs/tiez-clipboard`（`services/importers/`、`app/commands/secure_transfer.rs`、`app/window_manager.rs` 边缘停靠、`services/ui_sound.rs` + `infrastructure/bundled_sound.rs`、`features/settings/components/ConfigShareQr.tsx`）。
 
 ## Global Constraints
 
-- 提交身份一律 `git -c user.name=shrs -c user.email=shrs@local commit`；每任务一提交 `p5: ...`；i18n 三语键随任务加（zh/en/tw 同键——P5 所需键已全部移植自 TieZ locales.ts，见各任务的键名）。
+- 提交身份一律 `git -c user.name=shrs -c user.email=shrs@local commit`；每任务一提交 `p5: ...`；i18n 三语键随任务加（zh/en/tw 同键——P5 所需键已全部移植自 XClip locales.ts，见各任务的键名）。
 - 测试全 headless：UI 用 `app.Driver`（Snapshot/Hits/Click/Paint，点击前先 Paint）；数据/格式用纯函数单测；e2e 验收用 `headless.Open` + `Session`（ClickLabel/Type/Expect/Screenshot/WaitFor）。
 - 逐字节对齐上游的线上格式：TIEZXFR 容器（magic `TIEZXFR\x01` 8 字节、header 36 字节 = magic‖salt16‖nonce12、AAD = 整个 header、pbkdf2-HMAC-SHA256 迭代 600_000、密码 12–1024 UTF-8 字节、明文上限 64 MiB、行数上限 50_000、只导出 `text/code/url/rich_text` 且非 external，其余计入 excluded）。
 - 提示音用 viva `app.PlaySystemSound(app.SystemSound)`（Windows = MessageBeep，无需自带 wav）；音量/开关走设置键 `app.sound_enabled`、`app.sound_paste_enabled`、`app.sound_volume`（0–1，>1 视为旧的 0–100 百分比，照上游 `sound_volume_from_setting`）。
 - 停靠检测走 `Config.OnFrameChange`（Windows 上 wmMove/wmExitSizeMove 都触发，报告逻辑像素的内容矩形）；`*app.Window` 暂无 `MoveTo`（缺口 #3）——本阶段停靠 = 检测贴边 + `Hide`/`Show` 原位收展，`MoveTo` 留作 viva PR 后的升级（Ruling #27）。
 - 防休眠走 `app.PreventSleep(reason) (release func(), err error)`，在同步/导出导入期间持有，结束释放。
 - 二维码：`go-qrcode` 的 `qrcode.Encode(content, level, size)` 出 PNG 字节 → `image/png` 解码 → `gfx.Bitmap`（与 thumbs 同一 BGRA 约定）；隐藏直到点「显示二维码」（密码在码里）。
-- 自动更新：`update.Config{FeedURL, PublicKeys, App, Channel, Current}`；`Check` 返回 `(nil,nil)` 表示不新于当前；Windows `Install` 要求 `FormatNSIS`（zip/便携版 → `ErrManagedExternally`，提示手动下载）；`update.Compare` 做 semver 比较；feed URL = `https://tiez.name666.top/api/v1/latest.json`（spec 裁定 #6：name666.top 加签名 feed 端点，`viva feed` 签名，密钥归用户/服务器——客户端只内置公钥）。
-- 版本：`cmd/tiez/main.go` 加 `var version string`（`-X main.version=` 注入，缺省 "devel"）；`viva.toml` 补 `version = "0.1.0"` 与 `icon`。
+- 自动更新：`update.Config{FeedURL, PublicKeys, App, Channel, Current}`；`Check` 返回 `(nil,nil)` 表示不新于当前；Windows `Install` 要求 `FormatNSIS`（zip/便携版 → `ErrManagedExternally`，提示手动下载）；`update.Compare` 做 semver 比较；feed URL = `https://xclip.name666.top/api/v1/latest.json`（spec 裁定 #6：name666.top 加签名 feed 端点，`viva feed` 签名，密钥归用户/服务器——客户端只内置公钥）。
+- 版本：`cmd/xclip/main.go` 加 `var version string`（`-X main.version=` 注入，缺省 "devel"）；`viva.toml` 补 `version = "0.1.0"` 与 `icon`。
 - 死代码清理（上轮审计遗留，并入本阶段首个任务）：删 `clipops.CalcImageHashFromBytes`、`store.AttachmentsRoot`、`webdav.BlobPath`、`uiapp.FilterChanged`、`uiapp.RequestRecovery` 五个零调用导出函数（或接上调用者，见 Task 1）。
 - `go-qrcode` 与 `x/crypto` 现为 indirect；被直接 import 后跑 `go mod tidy` 转正。
 
@@ -38,23 +38,23 @@
 
 **Files:**
 - Modify: `internal/clipops/classify.go`（删 `CalcImageHashFromBytes`）、`internal/store/attachments.go`（删 `AttachmentsRoot`）、`internal/webdav/webdav.go`（删 `BlobPath`）、`internal/uiapp/model.go`（删 `FilterChanged`）、`internal/uiapp/recovery.go`（删 `RequestRecovery`）
-- Modify: `cmd/tiez/main.go`（加 `var version string`，传入 `uiapp.Options.Version`）
+- Modify: `cmd/xclip/main.go`（加 `var version string`，传入 `uiapp.Options.Version`）
 - Modify: `internal/uiapp/app.go`（`Options.Version` 字段；`App.version`）
-- Modify: `viva.toml`（补 `version = "0.1.0"`、`executable = "tiez"`、`icon`）
+- Modify: `viva.toml`（补 `version = "0.1.0"`、`executable = "xclip"`、`icon`）
 - Create: `assets/icon.png`（≥128×128，可先占位）
 
 **Interfaces:**
-- Consumes: 现有 `uiapp.Run(opts Options)`、`cmd/tiez/main.go`
+- Consumes: 现有 `uiapp.Run(opts Options)`、`cmd/xclip/main.go`
 - Produces:
   - `uiapp.Options.Version string`（空 = "devel"）；`App.Version() string`
-  - `cmd/tiez` 的 `var version string`（`-ldflags "-X main.version=v0.1.0"` 注入）
+  - `cmd/xclip` 的 `var version string`（`-ldflags "-X main.version=v0.1.0"` 注入）
   - `viva.toml` 的 `[app] version`/`executable`/`icon`（`go tool viva build/package` 读取）
 
 - [ ] **Step 1: 删五个死函数** 逐个删（先 `grep -rn "<name>" --include=*.go` 确认零调用者，含测试）；若 `FilterChanged`/`RequestRecovery` 有测试引用，把测试改为直接调内联逻辑或删测试。
-- [ ] **Step 2: 失败测试** `cmd/tiez/main_test.go`：`TestVersionDefaultsToDevel`——`version==""` 时 `uiapp.Options{}` 的 Version 为空、`App.Version()` 返回 "devel"。
-- [ ] **Step 3: 跑测试确认失败** Run: `go test ./cmd/tiez/ -run TestVersionDefaultsToDevel -v` Expected: FAIL（Options 无 Version 字段）。
+- [ ] **Step 2: 失败测试** `cmd/xclip/main_test.go`：`TestVersionDefaultsToDevel`——`version==""` 时 `uiapp.Options{}` 的 Version 为空、`App.Version()` 返回 "devel"。
+- [ ] **Step 3: 跑测试确认失败** Run: `go test ./cmd/xclip/ -run TestVersionDefaultsToDevel -v` Expected: FAIL（Options 无 Version 字段）。
 - [ ] **Step 4: 实现** `Options.Version`；`main.go` 把 `version` 传入；`App.Version()` 空则回 "devel"。`go mod tidy` 转正 qrcode/crypto（此任务先不做，留 Task 9）。
-- [ ] **Step 5: 跑测试确认通过 + viva.toml** Run: `go test ./cmd/tiez/ -run TestVersion -v` Expected: PASS；手写 `viva.toml` 三字段 + `assets/icon.png` 占位。
+- [ ] **Step 5: 跑测试确认通过 + viva.toml** Run: `go test ./cmd/xclip/ -run TestVersion -v` Expected: PASS；手写 `viva.toml` 三字段 + `assets/icon.png` 占位。
 - [ ] **Step 6: 全量门** Run: `gofmt -w . && go vet ./... && go tool viva vet && go test ./... -count=1` Expected: 全绿。
 - [ ] **Step 7: 提交** `git add -A && git -c user.name=shrs -c user.email=shrs@local commit -m "p5: dead code, version injection, viva.toml"`
 
@@ -138,7 +138,7 @@
 - Consumes: `ui.OpenWindow(app, app.Config{...}, ui.PageConfig{View})`、`Window.SetAlwaysOnTop(bool)`、`Window.SetDecorated(bool, done)`、`thumbs.Thumbnail(path, maxSide)`、`app.FileIcon`
 - Produces:
   - `type StickerModel struct{ Store *store.Store; Entry store.Entry; OnClose func() }`；`func (m *StickerModel) Page(c ui.C)`（无边框窗：图片缩略图居中、Esc/双击关闭、可调整大小）
-  - `func (a *App) openSticker(e store.Entry)`（仅 image 条目；`OpenWindow` 带 `Title:"TieZ Sticker"`、无边框、置顶；window.Close 接 OnClose）
+  - `func (a *App) openSticker(e store.Entry)`（仅 image 条目；`OpenWindow` 带 `Title:"XClip Sticker"`、无边框、置顶；window.Close 接 OnClose）
   - 详情面板按钮键 `pin_sticker`/`pin_sticker_desc`/`close_sticker`（已存在）
 
 - [ ] **Step 1: 失败测试** `internal/uiapp/sticker_test.go`：`TestStickerRendersImage`——seed 一个 image 条目（附件路径用 testdata 小 png）；`NewStickerModel` + headless driver Paint → Snapshot 含图片 hit/标签；`TestStickerOnlyForImages`——text 条目 → openSticker no-op（不开窗）。
@@ -199,8 +199,8 @@
   - `TestExportImportRoundTrip`：seed 3 text + 1 image + 1 external → Export → Report{Transferred:3, Excluded:2}；新库 ImportXfer → 3 条回来、image/external 不在。
   - `TestPasswordBounds`：<12 字节、>1024 字节 → error。
 - [ ] **Step 2: 跑测试确认失败** Run: `go test ./internal/xfer/ -v` Expected: FAIL（包未建）。
-- [ ] **Step 3: 实现** xfer.go（Seal/Unseal/supported/Export/ImportXfer；Archive 的 entries 用 `store.Entry` 的 JSON 投影，字段名照上游 ClipboardEntry 的 serde 命名以便与上游/TieZ-mobile 互通——至少 content_type/content/preview/html_content/source_app/timestamp/created_at/last_used_at/sort_at/is_pinned/tags/note/use_count/is_external/pinned_order）。
-- [ ] **Step 4: UI 接线** 数据组「导出数据」→ 密码输入（secretSetting）→ `app.SaveFile`（默认名 `tiez-transfer.tiezxfr`）→ Export → 报告；「导入数据」→ `app.OpenFiles` → 密码 → ImportXfer（acknowledgePlaintext 走 `secure_transfer_ack` 确认）；两者期间 `a.holdAwake("transfer")`。
+- [ ] **Step 3: 实现** xfer.go（Seal/Unseal/supported/Export/ImportXfer；Archive 的 entries 用 `store.Entry` 的 JSON 投影，字段名照上游 ClipboardEntry 的 serde 命名以便与上游/XClip-mobile 互通——至少 content_type/content/preview/html_content/source_app/timestamp/created_at/last_used_at/sort_at/is_pinned/tags/note/use_count/is_external/pinned_order）。
+- [ ] **Step 4: UI 接线** 数据组「导出数据」→ 密码输入（secretSetting）→ `app.SaveFile`（默认名 `xclip-transfer.tiezxfr`）→ Export → 报告；「导入数据」→ `app.OpenFiles` → 密码 → ImportXfer（acknowledgePlaintext 走 `secure_transfer_ack` 确认）；两者期间 `a.holdAwake("transfer")`。
 - [ ] **Step 5: 跑测试确认通过 + 全量门 + 提交** Run: `go test ./internal/xfer/ ./internal/uiapp/ -v` PASS；`go test ./... -count=1`；`git ... commit -m "p5: TIEZXFR export/import"`
 
 ---
@@ -237,8 +237,8 @@
 **Interfaces:**
 - Consumes: `update.New(update.Config)`、`(*update.Client).Check(ctx) (*update.Feed,error)`、`(*update.Client).Download(ctx, asset, dir, progress) (string,error)`、`update.Install(update.InstallOptions, quit)`、`update.Compare(a,b)`、`update.ParsePublicKey(text)`、`update.FormatNSIS/FormatZIP`、`App.Version()`
 - Produces:
-  - `const feedURL = "https://tiez.name666.top/api/v1/latest.json"`；`feedPublicKey string`（内置公钥，base64/hex；空 = 不校验签名的开发态）
-  - `func (a *App) updateClient() *update.Client`（Config{FeedURL, PublicKeys, App:"name.tiez.tiez", Channel:"stable", Current:a.Version()}）
+  - `const feedURL = "https://xclip.name666.top/api/v1/latest.json"`；`feedPublicKey string`（内置公钥，base64/hex；空 = 不校验签名的开发态）
+  - `func (a *App) updateClient() *update.Client`（Config{FeedURL, PublicKeys, App:"name.xclip.xclip", Channel:"stable", Current:a.Version()}）
   - `func (a *App) checkForUpdate()`（Check → nil 则无操作/提示「已是最新」；有则通知 `new_version_found` + 托盘项变为可点 → Download(NSIS asset) → Install(quit=a.quit)；`ErrManagedExternally` → 提示 `update_error_message` 手动下载；网络错 → 静默 log）
   - 托盘「检查更新」`Disabled:false` + OnSelect=a.checkForUpdate
 
@@ -280,7 +280,7 @@
 - Modify: `docs/BUILD.md`（feed 部署步骤）
 
 **Interfaces:**
-- Consumes: `go tool viva feed -dir build -base-url https://tiez.name666.top/api/v1 -key $VIVA_UPDATE_KEY -version <v> -app name.tiez.tiez -channel stable`
+- Consumes: `go tool viva feed -dir build -base-url https://xclip.name666.top/api/v1 -key $VIVA_UPDATE_KEY -version <v> -app name.xclip.xclip -channel stable`
 - Produces: `build/latest.json` + `build/latest.json.sig`；`feedPublicKey` 常量
 
 - [ ] **Step 1: 生成密钥对** Run: `go tool viva update-keygen`（或 viva feed 的 keygen）Expected: 出私钥（存 `$VIVA_UPDATE_KEY` / 文件）+ 公钥。

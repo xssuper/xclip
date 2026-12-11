@@ -10,11 +10,11 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/clipops"
-	"tiez/internal/clipwatch"
-	"tiez/internal/i18n"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/clipops"
+	"xclip/internal/clipwatch"
+	"xclip/internal/i18n"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 // e2eApp boots the whole application against a test host with an in-memory
@@ -30,7 +30,7 @@ type e2eApp struct {
 func bootE2E(t *testing.T) *e2eApp {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func (e *e2eApp) capture(t *testing.T, state clipwatch.ClipState) {
 func (e *e2eApp) driver(t *testing.T) *app.Driver {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: e.a.main.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "TieZ", Width: 760, Height: 520}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 760, Height: 520}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestE2ECoreFlow(t *testing.T) {
 	}
 	// 5. Pin: survives a store reopen at the top.
 	e.a.main.TogglePin(back)
-	reopened, err := store.Open(filepath.Join(e.dir, "tiez.db"))
+	reopened, err := store.Open(filepath.Join(e.dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestE2EImageFlow(t *testing.T) {
 
 func TestE2EPersistence(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestE2EHideAfterCopy(t *testing.T) {
 
 func TestE2ESessionModeShowsEntries(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

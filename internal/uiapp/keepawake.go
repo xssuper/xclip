@@ -11,7 +11,7 @@ var preventSleep = app.PreventSleep
 
 // holdAwake keeps the machine awake while a long operation runs (a sync
 // cycle, an export/import), reference-counted so overlapping holders share
-// one PreventSleep call and the last release ends it (TieZ's iowatcher sleep
+// one PreventSleep call and the last release ends it (XClip's iowatcher sleep
 // prevention). A platform without sleep prevention, or an error, degrades to
 // a no-op: the operation runs, the machine may sleep.
 //

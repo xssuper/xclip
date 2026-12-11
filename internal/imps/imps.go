@@ -18,8 +18,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"tiez/internal/clipops"
-	"tiez/internal/store"
+	"xclip/internal/clipops"
+	"xclip/internal/store"
 )
 
 // Source is one discovered import candidate.
@@ -103,7 +103,7 @@ func CanImport(path string) bool {
 	return hasTable(db, "Main") && hasColumns(db, "Main", "lID", "mText")
 }
 
-// dittoCandidatePaths are the Windows locations TieZ probes for Ditto.db
+// dittoCandidatePaths are the Windows locations XClip probes for Ditto.db
 // (importers/mod.rs default_import_source_paths), in probe order.
 func dittoCandidatePaths() []string {
 	var out []string

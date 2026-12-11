@@ -1,12 +1,12 @@
 package clipops
 
 import (
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 // SeqQueue is the sequential-paste queue: entry ids in paste order
-// (TieZ's paste_queue.rs PasteQueue).
+// (XClip's paste_queue.rs PasteQueue).
 type SeqQueue struct {
 	IDs []int64
 }
@@ -25,7 +25,7 @@ func (q *SeqQueue) Next() (int64, bool) {
 func (q *SeqQueue) Len() int { return len(q.IDs) }
 
 // SeqPaster runs the sequential-paste chain: write the entry back, bump its
-// use, and send the simulated keystroke — one item at a time (TieZ's
+// use, and send the simulated keystroke — one item at a time (XClip's
 // PASTE_LOCK serialises; the queue is drained by one caller at a time).
 type SeqPaster struct {
 	Store *store.Store
@@ -57,7 +57,7 @@ func (p *SeqPaster) PasteNext(q *SeqQueue) bool {
 }
 
 // QuickPasteKeys are the digit keys of the quick-paste shortcuts, in order
-// (TieZ's QUICK_PASTE_KEYS).
+// (XClip's QUICK_PASTE_KEYS).
 var QuickPasteKeys = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"}
 
 // QuickPasteIndex maps a modifier + digit key to a list index (0-9), or

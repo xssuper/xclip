@@ -7,14 +7,14 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/store"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
 )
 
 func openDetail(t *testing.T, m *MainModel) *app.Driver {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "TieZ", Width: 960, Height: 560}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 960, Height: 560}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

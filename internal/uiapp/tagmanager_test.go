@@ -7,8 +7,8 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/store"
+	"xclip/internal/i18n"
+	"xclip/internal/store"
 )
 
 func openTagManager(t *testing.T, m *TagManagerModel) *app.Driver {

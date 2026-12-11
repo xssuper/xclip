@@ -123,7 +123,7 @@ var migrations = []migration{
 	{15, []string{
 		`ALTER TABLE clipboard_history ADD COLUMN tags_updated_at INTEGER NOT NULL DEFAULT 0`,
 	}},
-	// 16–19 in TieZ are settings-row repairs (sound volume scale, rich-paste
+	// 16–19 in XClip are settings-row repairs (sound volume scale, rich-paste
 	// hotkey removals, preview rewrites). They touch settings values, not
 	// schema; a fresh database needs no repair, so they are no-ops here and
 	// still recorded, keeping version numbers aligned for a shared DB.

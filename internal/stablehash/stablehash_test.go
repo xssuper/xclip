@@ -9,7 +9,7 @@ import (
 // tiez-clipboard's stable_hash_vector.txt (b"tiez".as_slice().hash()).
 func TestFrozenVector(t *testing.T) {
 	if got := Bytes([]byte("tiez")); got != 5379393474178521090 {
-		t.Fatalf("Bytes([]byte(\"tiez\")) = %d, want 5379393474178521090", got)
+		t.Fatalf("Bytes([]byte(\"xclip\")) = %d, want 5379393474178521090", got)
 	}
 }
 
@@ -72,7 +72,7 @@ func TestDeterminism(t *testing.T) {
 // inputs the clipboard pipeline dedups on.
 func TestDistinctInputsDiffer(t *testing.T) {
 	seen := map[uint64]string{}
-	inputs := []string{"", "a", "ab", "abc", "abcde", "tiez", "TieZ", "hello world", strings.Repeat("x", 64), strings.Repeat("x", 65)}
+	inputs := []string{"", "a", "ab", "abc", "abcde", "xclip", "XClip", "hello world", strings.Repeat("x", 64), strings.Repeat("x", 65)}
 	for _, s := range inputs {
 		h := Bytes([]byte(s))
 		if prev, ok := seen[h]; ok {
@@ -86,7 +86,7 @@ func TestDistinctInputsDiffer(t *testing.T) {
 // Bytes(s) is exactly Rust's &[u8]::hash — the little-endian length prefix
 // followed by the bytes, hashed as one stream (NOT a second prefixing pass).
 func TestBytesMatchesSliceForm(t *testing.T) {
-	for _, s := range []string{"", "a", "tiez", `C:\attachments\img.png`, strings.Repeat("中", 100)} {
+	for _, s := range []string{"", "a", "xclip", `C:\attachments\img.png`, strings.Repeat("中", 100)} {
 		data := []byte(s)
 		var prefix [8]byte
 		for i := 0; i < 8; i++ {

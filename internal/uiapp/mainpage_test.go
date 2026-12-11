@@ -9,16 +9,16 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/clipops"
-	"tiez/internal/i18n"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/clipops"
+	"xclip/internal/i18n"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 func openMain(t *testing.T, m *MainModel) *app.Driver {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "TieZ", Width: 720, Height: 480}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 720, Height: 480}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestCopyDoesNotResort(t *testing.T) {
 
 func TestClickCopyOnlySkipsSimulatedPaste(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

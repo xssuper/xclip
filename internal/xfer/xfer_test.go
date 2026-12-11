@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
 func TestSealUnsealRoundTrip(t *testing.T) {
@@ -141,7 +141,7 @@ func TestPasswordBounds(t *testing.T) {
 
 func TestExportFileExists(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

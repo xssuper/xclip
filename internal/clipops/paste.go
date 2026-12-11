@@ -6,15 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 // nowMillis is time.Now().UnixMilli.
 func nowMillis() int64 { return time.Now().UnixMilli() }
 
 // Paste writes an entry back to the clipboard in its stored format and
-// records the use, TieZ's copy_to_clipboard chain:
+// records the use, XClip's copy_to_clipboard chain:
 //
 //	text/code/url  → SetClipboardText
 //	rich_text      → SetClipboardHTML(html, plain) with the plain text beside it

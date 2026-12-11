@@ -47,7 +47,7 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 			sec.SaveSecrets()
 			changed = true
 		})
-	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "tiez-sync")
+	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "xclip-sync")
 	m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600)
 	m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440)
 	if m.contentPrefsRow(c) {
@@ -71,7 +71,7 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		sec.SaveSecrets()
 		changed = true
 	})
-	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "tiez/tiez_…")
+	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "xclip/tiez_…")
 	if m.toggle("mqttNotification", &m.Store.MqttNotification, nil) {
 		changed = true
 	}

@@ -4,15 +4,15 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
-	"tiez/internal/i18n"
-	"tiez/internal/imps"
-	"tiez/internal/store"
-	"tiez/internal/thumbs"
-	"tiez/internal/xfer"
+	"xclip/internal/i18n"
+	"xclip/internal/imps"
+	"xclip/internal/store"
+	"xclip/internal/thumbs"
+	"xclip/internal/xfer"
 )
 
 // StickerModel is the desktop sticker window: an image pinned on top of every
-// other window, frameless, closed by Esc or a double click (TieZ's
+// other window, frameless, closed by Esc or a double click (XClip's
 // PinStickerWindow). The app opens one per image entry.
 type StickerModel struct {
 	Store   *store.Store
@@ -29,7 +29,7 @@ func NewStickerModel(s *store.Store, e store.Entry) *StickerModel {
 }
 
 // Page declares the sticker window: the image centred, the close hint under
-// it. A double click anywhere closes (TieZ's close_sticker).
+// it. A double click anywhere closes (XClip's close_sticker).
 func (m *StickerModel) Page(c ui.C) {
 	ui.Column(c).Fill().Items(ui.Center).Gap(8).Children(func() {
 		if bm := stickerBitmap(m.Entry); bm != nil {
@@ -38,7 +38,7 @@ func (m *StickerModel) Page(c ui.C) {
 			ui.Text(c, i18n.T("emoji_favorites_empty")).Muted()
 		}
 		ui.Text(c, i18n.T("close_sticker")).Muted().FontSize(11)
-		// A double click closes the sticker (TieZ's Esc / double-click).
+		// A double click closes the sticker (XClip's Esc / double-click).
 		if ui.Button(c, "").Ghost().DoubleClicked() && m.OnClose != nil {
 			m.OnClose()
 		}
@@ -67,7 +67,7 @@ func (a *App) exportData(password string) {
 	}
 	path, err := app.SaveFile(app.SaveFileOptions{
 		Title:            i18n.T("export_data"),
-		SuggestedName:    "tiez-transfer.tiezxfr",
+		SuggestedName:    "xclip-transfer.tiezxfr",
 		DefaultExtension: "tiezxfr",
 		Filters:          []app.FileFilter{{Name: "TIEZXFR", Pattern: "*.tiezxfr"}},
 	})
@@ -156,14 +156,14 @@ func (a *App) openImport() {
 }
 
 // openSticker pins an image entry to the desktop in a frameless, always-on-top
-// window (TieZ's openPinStickerWindow). A non-image entry is a no-op.
+// window (XClip's openPinStickerWindow). A non-image entry is a no-op.
 func (a *App) openSticker(e store.Entry) {
 	if e.ContentType != "image" || e.Content == "" {
 		return
 	}
 	model := NewStickerModel(a.Store, e)
 	_, err := ui.OpenWindow(a.app, app.Config{
-		Title:     "TieZ Sticker",
+		Title:     "XClip Sticker",
 		Width:     420,
 		Height:    320,
 		MinWidth:  160,

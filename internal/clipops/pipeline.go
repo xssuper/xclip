@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"tiez/internal/stablehash"
-	"tiez/internal/store"
+	"xclip/internal/stablehash"
+	"xclip/internal/store"
 )
 
 // CaptureKind says what the clipboard held.
@@ -41,10 +41,10 @@ type Pipeline struct {
 	DataDir    string
 	Dedup      bool
 	Persistent bool // default true; false = session-only history
-	// Privacy tags sensitive content (TieZ's privacy_protection settings).
+	// Privacy tags sensitive content (XClip's privacy_protection settings).
 	Privacy SensitiveInfo
 
-	// session holds session-only entries in memory, as TieZ's SessionHistory
+	// session holds session-only entries in memory, as XClip's SessionHistory
 	// does (capped at 500, oldest evicted).
 	session []*store.Entry
 	// sessionSeq mints the negative ids of session entries, monotonically.
@@ -160,7 +160,7 @@ func (p *Pipeline) transform(e *store.Entry, in CaptureInput) {
 			}
 		}
 	}
-	// Privacy: sensitive text gets the "sensitive" tag (TieZ's step).
+	// Privacy: sensitive text gets the "sensitive" tag (XClip's step).
 	if p.Privacy.Enabled && IsTextType(e.ContentType) && ContainsSensitiveInfo(e.Content, p.Privacy) {
 		if !containsTag(e.Tags, "sensitive") {
 			e.Tags = append(e.Tags, "sensitive")
@@ -237,7 +237,7 @@ func (p *Pipeline) matchSession(e *store.Entry) (int64, bool) {
 }
 
 // nextSessionID is a monotonic negative id: same-millisecond captures never
-// collide (TieZ's -timestamp/1000 did).
+// collide (XClip's -timestamp/1000 did).
 func (p *Pipeline) nextSessionID() int64 {
 	p.sessionSeq--
 	return p.sessionSeq
@@ -253,7 +253,7 @@ func preserveRichFormat(e *store.Entry, existing store.Entry) {
 }
 
 // dedup finds the existing entry a capture merges into (DeduplicationStage).
-// In session mode the in-memory session history is matched first (TieZ's
+// In session mode the in-memory session history is matched first (XClip's
 // SessionHistory path), then the database.
 func (p *Pipeline) dedup(e *store.Entry) (bool, error) {
 	if !p.Dedup {
@@ -409,7 +409,7 @@ func (p *Pipeline) SessionEntries() []*store.Entry { return p.session }
 func clipTextHash(content string) int64 { return store.CalcTextHash(content) }
 
 // emptyCapture reports whether the clipboard held nothing to capture: the
-// listener's empty-pasteboard case (TieZ returns before building an entry).
+// listener's empty-pasteboard case (XClip returns before building an entry).
 func emptyCapture(in CaptureInput) bool {
 	switch in.Kind {
 	case CaptureImage:

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"tiez/internal/e2e"
-	"tiez/internal/store"
-	"tiez/internal/webdav"
+	"xclip/internal/e2e"
+	"xclip/internal/store"
+	"xclip/internal/webdav"
 )
 
 // SettingsKey is the subset of uiapp.Settings the engine reads (the engine
@@ -22,7 +22,7 @@ type SettingsKey interface {
 	SettingSet(key, value string) error
 }
 
-// Config is everything one Engine needs (TieZ's CloudSyncConfig).
+// Config is everything one Engine needs (XClip's CloudSyncConfig).
 type Config struct {
 	DeviceID string
 	Enabled  bool
@@ -131,7 +131,7 @@ func (e *Engine) Stop() {
 	}
 }
 
-// SyncOnce is one cycle (TieZ's sync_once_webdav), in order:
+// SyncOnce is one cycle (XClip's sync_once_webdav), in order:
 // ensure collections → resolve head → align local seq → pull snapshots →
 // pull settings → pull ops → push deltas (+tombstones) as ops batches →
 // maybe push snapshot + settings → upload head → notify.
@@ -308,7 +308,7 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 				d.SnapshotOpSeq = localSeq
 			}
 		}
-		// Settings travel with the snapshot (TieZ uploads them right after).
+		// Settings travel with the snapshot (XClip uploads them right after).
 		sentSettings, err := e.pushSettingsSnapshot(now)
 		if err != nil {
 			return st, err
@@ -334,7 +334,7 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 		}
 		headDirty = true
 		st.Skipped += len(skipped)
-		// TieZ's cleanup_local_webdav_ops: the snapshot carries
+		// XClip's cleanup_local_webdav_ops: the snapshot carries
 		// everything up to the head seq, so the device's older op
 		// batches are dead weight (a peer that already pulled them
 		// keeps its cursor; one that did not, pulls the snapshot).
@@ -343,7 +343,7 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 		}
 	}
 	// 6. Head upload + notify. The PUT merges with whatever a peer wrote
-	// meanwhile (fetch→merge→verify, up to 3 tries — TieZ's
+	// meanwhile (fetch→merge→verify, up to 3 tries — XClip's
 	// upload_webdav_sync_head): two devices writing the head in the same
 	// window must not lose each other's device sections.
 	if headDirty {
@@ -391,7 +391,7 @@ func (e *Engine) headRebuildDue(now int64) bool {
 }
 
 // rebuildHead scans devices/ and builds a head from the snapshots' own
-// metadata (TieZ's rebuild_webdav_sync_head).
+// metadata (XClip's rebuild_webdav_sync_head).
 func (e *Engine) rebuildHead() *webdav.SyncHead {
 	head := &webdav.SyncHead{Devices: map[string]*webdav.DeviceHead{}}
 	names, err := e.client.ListDevices(webdav.DevicesPath)
@@ -467,7 +467,7 @@ func (e *Engine) uploadHead(rel string, head *webdav.SyncHead, now int64) error 
 }
 
 // headCovers reports whether `actual` (what the server holds) carries every
-// device field `expected` demands (TieZ's webdav_sync_head_covers).
+// device field `expected` demands (XClip's webdav_sync_head_covers).
 func headCovers(actual, expected *webdav.SyncHead) bool {
 	if actual == nil || expected == nil {
 		return false
@@ -579,7 +579,7 @@ func (e *Engine) snapshotIntervalSecs() int {
 	if mins <= 0 {
 		mins = 720
 	}
-	// TieZ clamps to [5, 1440] minutes.
+	// XClip clamps to [5, 1440] minutes.
 	if mins < 5 {
 		mins = 5
 	}
@@ -723,7 +723,7 @@ func (e *Engine) hydrateItemBlobs(item *Item) error {
 			return fmt.Errorf("blob unreadable with this key: %s", rel)
 		}
 		if item.ContentType == "image" {
-			// Save as an attachment file and reference the path (TieZ's
+			// Save as an attachment file and reference the path (XClip's
 			// save_image_to_file): the list renders images by path.
 			path, err := store.WriteAttachment(filepath.Join(e.cfg.DataDir, "attachments"), opened, imageMime(opened))
 			if err != nil {
@@ -761,7 +761,7 @@ func (e *Engine) pullSnapshots(head *webdav.SyncHead, prefs ContentPrefs, now in
 	digests := e.jsonStringSetMap("cloud_sync_webdav_snapshot_digests")
 	// Types 「同步内容」 widened since the last pull: the peers' existing
 	// entries were filtered out then and their cursors say "pulled" — clear
-	// the cursors and digests so they re-arrive (TieZ's
+	// the cursors and digests so they re-arrive (XClip's
 	// repull_snapshots_if_prefs_widened).
 	if e.prefsWidened(prefs) {
 		cursorMap = map[string]int64{}
@@ -970,7 +970,7 @@ func (e *Engine) pushOpsBatches(deltas []Item, localSeq int64, head **webdav.Syn
 
 // ---- apply remote ----
 
-// applyRemoteChanges lands wire items into the store (TieZ's
+// applyRemoteChanges lands wire items into the store (XClip's
 // apply_remote_changes): tombstone items delete matching local entries;
 // content items update an existing match or insert a new entry.
 func (e *Engine) applyRemoteChanges(items []Item, prefs ContentPrefs) int {
@@ -1190,7 +1190,7 @@ func (e *Engine) putJSON(rel string, body []byte, kind e2e.Kind) error {
 
 // ---- settings snapshots (Task 5 fills the body) ----
 
-// SettingsSnapshot is one device's settings file (TieZ's
+// SettingsSnapshot is one device's settings file (XClip's
 // WebDavSettingsSnapshot).
 type SettingsSnapshot struct {
 	DeviceID     string            `json:"device_id"`
@@ -1200,7 +1200,7 @@ type SettingsSnapshot struct {
 }
 
 // settingMtime is one key's (value fingerprint, changed-at) pair — the JSON
-// shape of TieZ's SettingMtimes (a tuple map).
+// shape of XClip's SettingMtimes (a tuple map).
 type settingMtime struct {
 	Fingerprint string
 	ChangedAt   int64
@@ -1341,7 +1341,7 @@ func (e *Engine) applySettingsSnapshot(snap SettingsSnapshot) int {
 	return changed
 }
 
-// settingSyncEligible is TieZ's is_setting_sync_eligible (sensitive keys,
+// settingSyncEligible is XClip's is_setting_sync_eligible (sensitive keys,
 // cloud_sync_* state and per-device keys never sync).
 func settingSyncEligible(key string) bool {
 	switch key {
@@ -1536,7 +1536,7 @@ func (e *Engine) WakePending() bool {
 }
 
 // cleanupLocalOps deletes the device's op batch files at or below maxSeq
-// (TieZ's cleanup_local_webdav_ops, called right after a snapshot push).
+// (XClip's cleanup_local_webdav_ops, called right after a snapshot push).
 // A missing collection or an unreadable listing is a no-op: compaction is
 // housekeeping, never a sync failure.
 func (e *Engine) cleanupLocalOps(opsPath string, maxSeq int64) {

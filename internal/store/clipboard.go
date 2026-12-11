@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Entry is one clipboard history row, field-for-field TieZ's ClipboardEntry
+// Entry is one clipboard history row, field-for-field XClip's ClipboardEntry
 // (src-tauri/src/domain/models.rs) plus the columns migrations 13–15 added.
 type Entry struct {
 	ID                      int64
@@ -35,7 +35,7 @@ type Entry struct {
 	MoveToGroupHotkeyGlobal bool
 	TagsUpdatedAt           int64
 
-	// ImageHash is the in-flight content hash of a captured image (TieZ's
+	// ImageHash is the in-flight content hash of a captured image (XClip's
 	// PipelineContext.image_content_hash); it feeds ContentHash on persist and
 	// is never stored as its own column.
 	ImageHash int64
@@ -72,7 +72,7 @@ func (s *Store) Insert(e *Entry) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	// TieZ keeps entry_tags and the tags JSON column in sync (SetTags does
+	// XClip keeps entry_tags and the tags JSON column in sync (SetTags does
 	// both); Insert honours e.Tags the same way so a captured entry's tags
 	// survive a Get.
 	if len(e.Tags) > 0 {
@@ -107,7 +107,7 @@ func (s *Store) Update(e *Entry) error {
 
 // Delete removes one entry and its tag rows.
 // Delete removes an entry and its tag rows; a hashed entry's deletion is
-// recorded as a tombstone so peers delete the same content (TieZ's
+// recorded as a tombstone so peers delete the same content (XClip's
 // cloud_sync.rs delete path).
 func (s *Store) Delete(id int64) error {
 	ct, hash, err := s.entryHash(id)
@@ -162,7 +162,7 @@ func (s *Store) Get(id int64) (Entry, error) {
 }
 
 // SetPinned pins or unpins an entry, placing it at order within the pinned
-// group (TieZ's toggle_clipboard_pin semantics).
+// group (XClip's toggle_clipboard_pin semantics).
 func (s *Store) SetPinned(id int64, pinned bool, order int64) error {
 	_, err := s.db.Exec(`UPDATE clipboard_history SET is_pinned=?, pinned_order=? WHERE id=?`,
 		b(pinned), order, id)
@@ -195,7 +195,7 @@ func (s *Store) TouchSortAt(id, at int64) error {
 	return nil
 }
 
-// TouchUse records a use WITHOUT moving the entry up the list (TieZ's
+// TouchUse records a use WITHOUT moving the entry up the list (XClip's
 // increment_use_count: use_count and last_used_at only — the sort order
 // belongs to MoveToTopAfterPaste, not to every copy).
 func (s *Store) TouchUse(id, at int64) error {
@@ -219,7 +219,7 @@ func (s *Store) SetNote(id int64, note string) error {
 }
 
 // SetTags replaces an entry's tags (entry_tags rows + the tags JSON column
-// TieZ keeps in sync through refresh_entry_tags_json).
+// XClip keeps in sync through refresh_entry_tags_json).
 func (s *Store) SetTags(id int64, tags []string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -255,7 +255,7 @@ type ListFilter struct {
 }
 
 // List returns one page of entries (pinned first, then by sort_at descending,
-// id descending — TieZ's list order) and the total match count.
+// id descending — XClip's list order) and the total match count.
 func (s *Store) List(f ListFilter) ([]Entry, int, error) {
 	where := []string{"1=1"}
 	args := []any{}

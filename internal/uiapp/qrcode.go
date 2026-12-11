@@ -10,7 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-// qrSize is the rendered code's pixel size (TieZ's ConfigShareQr uses 72).
+// qrSize is the rendered code's pixel size (XClip's ConfigShareQr uses 72).
 const qrSize = 72
 
 // qrBitmap encodes content as a QR code and returns it as a gfx.Bitmap (the
@@ -47,7 +47,7 @@ type configQR struct {
 }
 
 // webdavQR is the WebDAV group's share code: url + user + base path + password
-// as JSON (TieZ's ConfigShareQr value). Not ready without a URL.
+// as JSON (XClip's ConfigShareQr value). Not ready without a URL.
 func webdavQR(st *Settings, pass string) configQR {
 	if st == nil || st.CloudSyncURL == "" {
 		return configQR{}
@@ -87,7 +87,7 @@ func e2eQR(key string) configQR {
 
 // configQRPanel renders one share-code panel: the empty hint while the code
 // is not ready, a reveal button until it is shown (the code carries the
-// password, so it never appears just because the panel is open — TieZ's
+// password, so it never appears just because the panel is open — XClip's
 // ConfigShareQr), and the code plus its hint once revealed. The reveal state
 // lives on the model (m.qrRevealed) so a repaint keeps it.
 func (m *SettingsModel) configQRPanel(c ui.C, id string, qr configQR, titleKey, hintKey, emptyKey string) {

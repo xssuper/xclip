@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// vectorKey and the two fixture files are shared with tiez-mobile's
+// vectorKey and the two fixture files are shared with xclip-mobile's
 // e2e-vectors.test.ts and the Rust e2e.rs: all three must agree.
 const vectorKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 

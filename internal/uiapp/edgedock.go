@@ -5,7 +5,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
-// dockEdge is the screen edge a window is tucked into (TieZ's CURRENT_DOCK:
+// dockEdge is the screen edge a window is tucked into (XClip's CURRENT_DOCK:
 // 0 none, 1 top, 2 left, 3 right).
 type dockEdge int
 
@@ -17,7 +17,7 @@ const (
 )
 
 // dockSlack is how far past a screen edge a window may sit and still count as
-// tucked (TieZ's offscreen_tuck_edge slack, 10 pixels).
+// tucked (XClip's offscreen_tuck_edge slack, 10 pixels).
 const dockSlack = 10
 
 // dockWindow is the slice of *app.Window the dock drives: hide/show, the
@@ -37,7 +37,7 @@ type dockWindow interface {
 // screen's right (a right tuck), or its bottom past the screen's top (a top
 // tuck), each within `slack` pixels. A frame fully on screen, or one whose
 // span covers the screen (a maximised window), is DockNone. Ported from
-// TieZ's offscreen_tuck_edge (setup.rs).
+// XClip's offscreen_tuck_edge (setup.rs).
 func edgeTuck(frame gfx.Rect, mon app.Monitor, slack int) dockEdge {
 	left := frame.X
 	right := frame.X + frame.Width
@@ -50,7 +50,7 @@ func edgeTuck(frame gfx.Rect, mon app.Monitor, slack int) dockEdge {
 	if left <= monLeft+slackF && right >= monRight-slackF {
 		return DockNone
 	}
-	// An edge within slack of a screen edge reads as tucked into it (TieZ's
+	// An edge within slack of a screen edge reads as tucked into it (XClip's
 	// infer_edge_dock_from_geometry: a window by the left edge docks left).
 	// The top check comes first: a frame tucked off the top also sits at the
 	// left edge (x=0), and the top tuck is the more specific reading.
@@ -67,7 +67,7 @@ func edgeTuck(frame gfx.Rect, mon app.Monitor, slack int) dockEdge {
 
 // onFrameChanged is Config.OnFrameChange: while edge docking is on and the
 // window is neither maximised nor minimised, a frame tucked past a screen
-// edge hides the window (TieZ's adopt_offscreen_tuck); a frame back on screen
+// edge hides the window (XClip's adopt_offscreen_tuck); a frame back on screen
 // shows it and clears the dock (expand_from_edge_dock's reveal). Without
 // *app.Window.MoveTo (viva gap #3, Ruling #27) the tuck is a hide-in-place:
 // the window stays where the user left it and Show reveals it there.

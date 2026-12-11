@@ -11,7 +11,7 @@ import "sync"
 // Locale is one of the three supported languages.
 type Locale string
 
-// The supported locales, matching TieZ's Locale type ("zh" | "en" | "tw").
+// The supported locales, matching XClip's Locale type ("zh" | "en" | "tw").
 const (
 	ZH Locale = "zh"
 	EN Locale = "en"

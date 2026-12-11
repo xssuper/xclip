@@ -22,7 +22,7 @@ import (
 
 	"golang.org/x/crypto/pbkdf2"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
 // The wire format, verbatim from secure_transfer.rs.
@@ -197,7 +197,7 @@ func Export(s *store.Store, path, password string) (Report, error) {
 
 // ImportXfer reads a TIEZXFR file at path and inserts its entries into the
 // library, deduping by content. acknowledgePlaintext is the portable-copy
-// consent (TieZ's secure_transfer_ack): a portable import stores plaintext,
+// consent (XClip's secure_transfer_ack): a portable import stores plaintext,
 // which the caller confirms first; it is recorded, not enforced here.
 func ImportXfer(s *store.Store, path, password string, acknowledgePlaintext bool) (Report, error) {
 	var rep Report

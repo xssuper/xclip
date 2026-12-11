@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"tiez/internal/clipops"
-	"tiez/internal/platwin"
-	"tiez/internal/store"
+	"xclip/internal/clipops"
+	"xclip/internal/platwin"
+	"xclip/internal/store"
 )
 
 func newWatcher(t *testing.T) (*Watcher, *platwin.Fake, *clipops.Pipeline, chan captured) {

@@ -8,7 +8,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
 // makeDittoDB builds a minimal Ditto database at path with the given rows
@@ -56,7 +56,7 @@ func TestCanImport(t *testing.T) {
 
 func TestImportDedups(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestImportDedups(t *testing.T) {
 
 func TestImportDetectsTypes(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestDiscoverSources(t *testing.T) {
 
 func TestImportProgress(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "tiez.db"))
+	s, err := store.Open(filepath.Join(dir, "xclip.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

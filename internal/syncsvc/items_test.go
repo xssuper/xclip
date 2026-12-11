@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tiez/internal/store"
+	"xclip/internal/store"
 )
 
 func seedEntry(t *testing.T, s *store.Store, e *store.Entry) store.Entry {

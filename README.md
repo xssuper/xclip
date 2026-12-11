@@ -1,4 +1,4 @@
-# TieZ（Go × Viva 重写）
+# XClip（Go × Viva 重写）
 
 剪贴板管理器：采集、管理、同步剪贴板历史。`tiez-clipboard`（Tauri 2 + React + Rust）的
 整体重写——功能不打折，换掉整个技术栈为 [Viva](https://github.com/vivaui/viva)（Go-first
@@ -17,7 +17,7 @@ GPU 原生桌面框架，无 WebView）。
 ## 构建
 
 ```bash
-go tool viva build                      # → build/tiez.exe
+go tool viva build                      # → build/xclip.exe
 go tool viva package --target windows --format zip   # 便携版 zip
 scripts/make-feed.sh                    # 打包 + 签名更新 feed
 ```
@@ -27,7 +27,7 @@ scripts/make-feed.sh                    # 打包 + 签名更新 feed
 
 ## 架构
 
-单一 Go 代码库（module `tiez`），Viva 渲染。`cmd/tiez` 入口，`internal/` 分包：
+单一 Go 代码库（module `xclip`），Viva 渲染。`cmd/xclip` 入口，`internal/` 分包：
 
 | 包 | 职责 |
 |---|---|

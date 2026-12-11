@@ -28,7 +28,7 @@ func TestUpdateClientConfig(t *testing.T) {
 	// feed that names this app/channel — a mismatch errors.)
 	srv := feedServer(t, feedDoc{
 		Schema:  update.SchemaVersion,
-		App:     "name.tiez.tiez",
+		App:     "name.xclip.xclip",
 		Channel: "stable",
 		Latest:  update.Release{Version: "v0.2.0", Assets: []update.Asset{{OS: "windows", Arch: "amd64", Format: update.FormatNSIS, URL: "https://example.com/a.nsis", Size: 1, SHA256: strings.Repeat("a", 64)}}},
 	})
@@ -51,7 +51,7 @@ func TestCheckForUpdateNoFeed(t *testing.T) {
 	a := &App{}
 	a.version = "v0.2.0"
 	srv := feedServer(t, feedDoc{
-		Schema: update.SchemaVersion, App: "name.tiez.tiez", Channel: "stable",
+		Schema: update.SchemaVersion, App: "name.xclip.xclip", Channel: "stable",
 		Latest: update.Release{Version: "v0.1.0", Assets: []update.Asset{{OS: "windows", Arch: "amd64", Format: update.FormatNSIS, URL: "https://example.com/a.nsis", Size: 1, SHA256: strings.Repeat("a", 64)}}},
 	})
 	defer srv.Close()
@@ -73,7 +73,7 @@ func TestCheckForUpdateNewer(t *testing.T) {
 	var notified []string
 	a.notifyFn = func(title, body string) { notified = append(notified, body) }
 	srv := feedServer(t, feedDoc{
-		Schema: update.SchemaVersion, App: "name.tiez.tiez", Channel: "stable",
+		Schema: update.SchemaVersion, App: "name.xclip.xclip", Channel: "stable",
 		Latest: update.Release{Version: "v0.2.0", Assets: []update.Asset{{OS: "windows", Arch: "amd64", Format: update.FormatNSIS, URL: "https://example.com/a.nsis", Size: 1, SHA256: strings.Repeat("a", 64)}}},
 	})
 	defer srv.Close()
@@ -152,7 +152,7 @@ func feedServer(t *testing.T, doc feedDoc) *httptest.Server {
 // client's key via a.testPublicKey (update.New requires a key and always
 // verifies the signature).
 var (
-	signKey = ed25519.NewKeyFromSeed([]byte("tiez-test-feed-key-0000000000000"))
+	signKey = ed25519.NewKeyFromSeed([]byte("xclip-test-feed-key-000000000000"))
 	signPub = signKey.Public().(ed25519.PublicKey)
 )
 

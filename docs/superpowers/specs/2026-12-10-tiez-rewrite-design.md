@@ -1,4 +1,4 @@
-# TieZ × Viva 重写设计（2026-12-10）
+# XClip × Viva 重写设计（2026-12-10）
 
 ## 意图
 
@@ -8,18 +8,18 @@
 ## 为什么
 
 - Viva 无 WebView/无捆绑运行时：小二进制、低空闲占用、直接原生平台能力——对剪贴板工具这类常驻后台应用正中靶心。
-- TieZ 的痛点（PROJECT_REVIEW.md）：God 文件（cloud_sync.rs 4997 行）、Windows 剪贴板监听近乎失效、MQTT 每消息起线程、同步 stop/restart 语义弱、版本源分裂——Go 重写全部顺手修掉。
+- XClip 的痛点（PROJECT_REVIEW.md）：God 文件（cloud_sync.rs 4997 行）、Windows 剪贴板监听近乎失效、MQTT 每消息起线程、同步 stop/restart 语义弱、版本源分裂——Go 重写全部顺手修掉。
 - 本机就是 Win11 + D3D11，Viva 可立即构建运行验证（已验证：go1.27.5 + viva v0.6.12 + spike.exe 8.4MB，headless 测试通过）。
 
 ## 目标 / 非目标
 
-**目标**：TieZ 全部用户可见功能在 Windows 上等价或更好；单一 Go 代码库；无 npm/node/Rust 工具链。
+**目标**：XClip 全部用户可见功能在 Windows 上等价或更好；单一 Go 代码库；无 npm/node/Rust 工具链。
 **非目标**：本轮不做 macOS 打磨（Viva darwin 后端存在，代码平台无关，留待 Windows 稳定后）；不做 Linux（X11 后端存在但优先级最低）；不做 Web 部署。
 **反目标**：不为「将来可能移动化」牺牲桌面的原生集成。
 
-## 已验证的平台能力映射（TieZ 功能 → Viva/Go）
+## 已验证的平台能力映射（XClip 功能 → Viva/Go）
 
-| TieZ 能力 | TieZ 现状 | Viva/Go 方案 | 状态 |
+| XClip 能力 | XClip 现状 | Viva/Go 方案 | 状态 |
 |---|---|---|---|
 | 窗口/面板/托盘弹窗 | Tauri window | `WindowPanel`（失焦自动关）+ `StatusItemConfig.Menu`（NSMenu/Win32 popup）+ `WindowNotification` | ✅ 内置 |
 | 托盘图标+菜单 | tauri tray-icon | `Application.AddStatusItem`（Win32 通知区 + dbusmenu） | ✅ 内置 |
@@ -60,15 +60,15 @@
 ## 架构
 
 ```
-tiez-rewrite/
-  cmd/tiez/            main：RunApplication，装配服务，开主窗/托盘
+xclip-rewrite/
+  cmd/xclip/            main：RunApplication，装配服务，开主窗/托盘
   internal/
-    store/             SQLite（modernc）：clipboard_history、entry_tags、saved_tags、settings、cloud_sync_*，迁移框架（对齐 TieZ schema_migrations）
+    store/             SQLite（modernc）：clipboard_history、entry_tags、saved_tags、settings、cloud_sync_*，迁移框架（对齐 XClip schema_migrations）
     domain/            ClipboardEntry、Tag、Settings、TransferMessage 等模型（纯 Go struct）
     clipwatch/         OnClipboardChange → 采集管线（文本/HTML/图片/文件路径分类、去重、打码、缩略图）
     clipops/           搜索、分页、标签、置顶、顺序粘贴队列、快速粘贴
     aisvc/             AI 预设/供应商、连通性检查、流式润色、结果回填
-    syncsvc/           WebDAV 同步（local index + tombstones，对齐 TieZ 语义）+ MQTT 订阅 + 验证码同步 + E2E 加密
+    syncsvc/           WebDAV 同步（local index + tombstones，对齐 XClip 语义）+ MQTT 订阅 + 验证码同步 + E2E 加密
     lan/               局域网文件传输（HTTP server + 发现）
     themes/            8 套主题 = gfx.Theme token 数据 + 材质开关（Mica/Acrylic/毛玻璃）
     emoji/             emoji 数据 + 收藏
@@ -81,8 +81,8 @@ tiez-rewrite/
 
 关键决定：
 - **单进程多窗口**（RunApplication）：主窗、贴纸窗（PinStickerWindow）、紧凑预览窗（CompactPreviewWindow）、文件传输窗都是同一应用的 window，各自 PageConfig。
-- **服务全部 goroutine + channel**，UI 线程只经 `Application.Post`/`Invalidator` 收结果——修掉 TieZ 的线程风暴与锁问题。
-- **数据目录**：`%APPDATA%/tiez`（对齐 TieZ data 便携版语义：exe 旁 data/ 可选）。
+- **服务全部 goroutine + channel**，UI 线程只经 `Application.Post`/`Invalidator` 收结果——修掉 XClip 的线程风暴与锁问题。
+- **数据目录**：`%APPDATA%/xclip`（对齐 XClip data 便携版语义：exe 旁 data/ 可选）。
 - **设置**：settings 表 + `StoreSecret` 存密钥（AI key、WebDAV 密码、MQTT 密码不进 SQLite 明文）。
 
 ## 分阶段计划（每阶段可独立验证）
@@ -106,7 +106,7 @@ tiez-rewrite/
 - 每个 internal 包：表驱动单测（store/clipops/privacy/sync 语义）。
 - 每个 UI 页面：headless driver 测试（init 模式：NewPage+Configure+NewDriver，clickLabel/shows），关键流程用 headless.Session（Expect/Screenshot）。
 - 平台缺口（CF_HTML、SendInput、MoveTo）：Windows 上 `viva dev` 手测 + headless 能测多少测多少。
-- 性能：对照 TieZ 指标（空闲内存、启动时间）用 viva 的 benchmarks 方式实测记录。
+- 性能：对照 XClip 指标（空闲内存、启动时间）用 viva 的 benchmarks 方式实测记录。
 
 ## 遗留风险
 
@@ -120,17 +120,17 @@ tiez-rewrite/
 
 ## 构建者审查结论与裁定（2026-12-10）
 
-独立 subagent 审查提出 6 问。逐条核实 TieZ 源码后裁定如下：
+独立 subagent 审查提出 6 问。逐条核实 XClip 源码后裁定如下：
 
-### 已答（审查后查证 TieZ 源码直接定案）
+### 已答（审查后查证 XClip 源码直接定案）
 
-1. **存量兼容边界** → **全兼容，逐字节对齐**。E2E 文档明写对端是 `tiez-mobile/src/lib/e2e.ts`；cloud_sync 有 head.json、ops_path、cursor map、snapshot digests、`last_snapshot_push_at` 等既定线上格式；E2E 向量文件（e2e_vector_snapshot.hex）就是跨实现测试向量。**决定**：store schema、blob/hash 命名、op/snapshot 游标语义、sealed 消息格式从 P1 起按旧格式设计；E2E 向量 hex 文件直接当 Go 单测夹具。旧 TieZ SQLite 导入放 P5（数据设置组本来就有导入导出）。
+1. **存量兼容边界** → **全兼容，逐字节对齐**。E2E 文档明写对端是 `xclip-mobile/src/lib/e2e.ts`；cloud_sync 有 head.json、ops_path、cursor map、snapshot digests、`last_snapshot_push_at` 等既定线上格式；E2E 向量文件（e2e_vector_snapshot.hex）就是跨实现测试向量。**决定**：store schema、blob/hash 命名、op/snapshot 游标语义、sealed 消息格式从 P1 起按旧格式设计；E2E 向量 hex 文件直接当 Go 单测夹具。旧 XClip SQLite 导入放 P5（数据设置组本来就有导入导出）。
 2. **i18n** → **P1 内建三语（zh/en/tw）**。`src/shared/types/locale.ts` = `"zh" | "en" | "tw"`，locales.ts 2834 行（zh 943 / en 944 / tw 947）。**决定**：`internal/i18n` 包 = 同样的三语言 map + `t(key)`，每页面从第一天走 i18n，语言包逐段移植；emoji 名、主题名、时间格式按语言分支照搬。
 3. **AI 协议范围** → **三协议全移植**。aiProviders.ts：11 个供应商预设（deepseek/openai/anthropic/gemini/qwen/zhipu/moonshot/siliconflow/openrouter/ollama/custom），3 种请求协议（OpenAI chat/completions、Anthropic messages、Gemini generateContent），4 种思考模式（effort/budget/toggle/model）+ reasoning 显示开关 + host→provider 自动识别。**决定**：aisvc 按 provider 预设表驱动设计，P4 工作量按三协议估。
 4. **上游 PR 通道** → **双轨：先兜底，PR 并行**。本机有 GitHub 推送通道（github-auth skill），但合并节奏不可控。**决定**：CF_HTML 读、SendInput 模拟粘贴、MoveTo 全部先以应用层 purego/Win32 实现保进度；同时给 vivaui/viva 提 PR（导出 `Window.MoveTo`、公开剪贴板 HTML 读 API），合并后切上游、删兜底。
-5. **存储语义** → **照搬 TieZ，不借重写改产品**。session/persistent 分流（persistence 关 → 附件落 `session/`，sweeper 清理；置顶/打标签即升 persistent）与 cleanup_rules（settings `app.cleanup_rules` JSON）原样移植。**PROJECT_REVIEW 指出的「持久库无界增长」是产品决策未决**——重写保持行为一致，修不修留给用户日后定。
-6. **更新 feed** → **复用现有基础设施**。TieZ 已有 `https://tiez.name666.top/api/v1/latest-version` + minisign pubkey（tauri.conf updater 块）。viva update 包要 Ed25519 签名 feed（latest.json + .sig）。**决定**：P5 在 name666.top 加一个签名 feed 端点（`viva feed` 签名，密钥归用户/服务器），客户端接 `update` 包；feed 基础设施算 P5 的一部分，不阻塞 P1–P4。
+5. **存储语义** → **照搬 XClip，不借重写改产品**。session/persistent 分流（persistence 关 → 附件落 `session/`，sweeper 清理；置顶/打标签即升 persistent）与 cleanup_rules（settings `app.cleanup_rules` JSON）原样移植。**PROJECT_REVIEW 指出的「持久库无界增长」是产品决策未决**——重写保持行为一致，修不修留给用户日后定。
+6. **更新 feed** → **复用现有基础设施**。XClip 已有 `https://xclip.name666.top/api/v1/latest-version` + minisign pubkey（tauri.conf updater 块）。viva update 包要 Ed25519 签名 feed（latest.json + .sig）。**决定**：P5 在 name666.top 加一个签名 feed 端点（`viva feed` 签名，密钥归用户/服务器），客户端接 `update` 包；feed 基础设施算 P5 的一部分，不阻塞 P1–P4。
 
 ### 留给用户的（不阻塞排计划）
 
-- 无。6 问全部可裁定或已有答案；「持久库增长是否修」是唯一产品决策，默认=与 TieZ 一致。
+- 无。6 问全部可裁定或已有答案；「持久库增长是否修」是唯一产品决策，默认=与 XClip 一致。

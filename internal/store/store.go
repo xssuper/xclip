@@ -1,7 +1,7 @@
 // Package store is the SQLite storage layer: the clipboard history, settings,
 // tags and cloud-sync bookkeeping, on a schema byte-compatible with
 // tiez-clipboard's (same tables, columns and migration versions, so an old
-// TieZ database opens in the rewrite and vice versa).
+// XClip database opens in the rewrite and vice versa).
 package store
 
 import (
@@ -22,7 +22,7 @@ type Store struct {
 
 // Open opens (creating when needed) the database at path. An empty path opens
 // an in-memory database. The parent directory is created; migrations run to
-// the latest version (20, matching TieZ).
+// the latest version (20, matching XClip).
 func Open(path string) (*Store, error) {
 	if path != "" {
 		if dir := filepath.Dir(path); dir != "" && dir != "." {

@@ -6,7 +6,7 @@ import (
 )
 
 // RecoveryDetector watches the default route and the wall clock for network
-// changes and sleep/resume gaps (TieZ's network_recovery.rs): a changed
+// changes and sleep/resume gaps (XClip's network_recovery.rs): a changed
 // default address or a poll gap over RESUME_GAP marks a pending recovery;
 // the recovery fires at most once per RECOVERY_COOLDOWN.
 const (

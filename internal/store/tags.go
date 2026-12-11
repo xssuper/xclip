@@ -48,7 +48,7 @@ func (s *Store) SetTagColor(name, color string) error {
 	return err
 }
 
-// tagsJSON encodes tags the way TieZ stores the tags column (a JSON array,
+// tagsJSON encodes tags the way XClip stores the tags column (a JSON array,
 // "[]" when empty).
 func tagsJSON(tags []string) string {
 	if len(tags) == 0 {
@@ -89,7 +89,7 @@ func (s *Store) RenameTag(oldName, newName string) error {
 	// Merge row by row: an entry carrying BOTH tags would hit the (entry_id, tag)
 	// primary key on a blind UPDATE (the review's important #6 — the rename
 	// silently failed). INSERT OR IGNORE the target, then drop the old rows
-	// (TieZ does the same).
+	// (XClip does the same).
 	rows, err := tx.Query(`SELECT entry_id FROM entry_tags WHERE tag=?`, oldName)
 	if err != nil {
 		return err
@@ -115,7 +115,7 @@ func (s *Store) RenameTag(oldName, newName string) error {
 			return err
 		}
 	}
-	// The denormalised tags column on clipboard_history follows (TieZ keeps
+	// The denormalised tags column on clipboard_history follows (XClip keeps
 	// both in sync through refresh_entry_tags_json).
 	if _, err := tx.Exec(`
 		UPDATE clipboard_history

@@ -1,5 +1,5 @@
 // Package thumbs builds and caches the list's image thumbnails: decode
-// png/jpeg/bmp/gif/webp, scale to at most 320px on the long side (TieZ's
+// png/jpeg/bmp/gif/webp, scale to at most 320px on the long side (XClip's
 // THUMBNAIL_MAX_SIDE), cache as PNG under <data>/thumbs keyed by the source
 // path's hash.
 package thumbs
@@ -25,7 +25,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
-// MaxSide is the longest edge of a thumbnail (TieZ's THUMBNAIL_MAX_SIDE).
+// MaxSide is the longest edge of a thumbnail (XClip's THUMBNAIL_MAX_SIDE).
 const MaxSide = 320
 
 // FitWithin scales (width, height) to fit maxSide on the long side, keeping
