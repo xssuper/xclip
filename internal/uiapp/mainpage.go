@@ -26,16 +26,11 @@ func (m *MainModel) Page(c ui.C) {
 	// Selection sync: the detail pane follows the list's choice.
 	m.syncSelection()
 
-	// Top bar.
+	// Top bar: the search field with the history actions beside it.
 	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 		search := ui.TextField(c, &m.Search, "", typeSearchPlaceholder()).Grow(1)
 		if search.Changed() {
 			m.TouchSearch()
-		}
-		choices := TypeChoices()
-		filter := ui.Select(c, &m.Type, choices, TypeLabel)
-		if _, ok := filter.Picked(); ok {
-			m.Refresh()
 		}
 		if ui.Button(c, i18nT("clear_history")).Outline().Clicked() {
 			m.ConfirmClear = true
@@ -44,6 +39,15 @@ func (m *MainModel) Page(c ui.C) {
 			m.OpenSettings()
 		}
 	})
+	// The category tabs under the search box (TieZ's layout): 全部 plus one tab
+	// per content type. Clicking a tab re-queries the list.
+	if idx, ok := ui.Tabs(c, &m.Type, TypeChoices(), TypeLabel).TabClicked(); ok {
+		choices := TypeChoices()
+		if idx >= 0 && idx < len(choices) {
+			m.Type = choices[idx]
+		}
+		m.Refresh()
+	}
 
 	// The list takes the room left over; an empty list shows the empty state.
 	// With the split view on, the detail pane sits beside it.

@@ -218,7 +218,7 @@ func LoadSettings(s *store.Store) *Settings {
 		MoveToTopAfterPaste: false,
 		ArrowKeySelection:   true,
 		CaptureFiles:        true,
-		SplitView:           true,
+		SplitView:           false,
 		SequentialHotkey:    defaultSequentialHotkey,
 		PlainPasteHotkey:    defaultPlainPasteHotkey,
 		QuickPasteModifier:  defaultQuickPasteModifier,
@@ -285,7 +285,7 @@ func LoadSettings(s *store.Store) *Settings {
 	if v, ok, err := s.SettingGet(keyAutoPaste); err == nil && ok {
 		st.AutoPaste = v == "true" || v == "1"
 	}
-	st.SplitView = boolSetting(s, keySplitView, true)
+	st.SplitView = boolSetting(s, keySplitView, false)
 	st.DeleteAfterPaste = boolSetting(s, keyDeleteAfterPaste, false)
 	if v, ok, err := s.SettingGet(keyMoveToTopAfterPaste); err == nil && ok {
 		st.MoveToTopAfterPaste = v == "true" || v == "1"

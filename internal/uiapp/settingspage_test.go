@@ -490,13 +490,15 @@ func TestSplitViewSettingRoundTrip(t *testing.T) {
 	}
 	defer s.Close()
 	st := LoadSettings(s)
-	if !st.SplitView {
-		t.Fatal("split view should default on (the detail pane is reachable)")
+	// Split view defaults off: the list is single-column until the user turns
+	// the detail pane on (the layout TieZ shows in its default state).
+	if st.SplitView {
+		t.Fatal("split view should default off (single-column list)")
 	}
-	st.SplitView = false
+	st.SplitView = true
 	st.Save(s)
-	if LoadSettings(s).SplitView {
-		t.Fatal("split view off did not persist")
+	if !LoadSettings(s).SplitView {
+		t.Fatal("split view on did not persist")
 	}
 }
 
