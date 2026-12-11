@@ -418,6 +418,9 @@ type SettingsModel struct {
 	rulesLoaded bool
 	// e2eDraft is the E2E key input's text (the key itself is a secret).
 	e2eDraft string
+	// qrRevealed tracks which config-share QR codes the user has revealed
+	// (P5): a code carries the password, so it stays hidden until asked for.
+	qrRevealed map[string]bool
 	// soundVolumePct is the volume field's 0-100 text binding (the store
 	// keeps 0-1; the field is seeded from it once and written back on edit).
 	soundVolumePct int

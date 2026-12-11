@@ -53,6 +53,8 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 	if m.contentPrefsRow(c) {
 		changed = true
 	}
+	m.configQRPanel(c, "webdav", webdavQR(m.Store, m.webdavPassDraft),
+		"mqtt_share_qr_title", "mqtt_share_qr_hint", "mqtt_share_qr_empty")
 
 	// ---- MQTT ----
 	sectionHeader(c, i18nT("mqtt_settings"))
@@ -74,10 +76,14 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	ui.Switch(c, &m.Store.MqttNotification, i18nT("mqtt_notification_enabled"))
+	m.configQRPanel(c, "mqtt", mqttQR(m.Store, m.mqttPassDraft),
+		"mqtt_share_qr_title", "mqtt_share_qr_hint", "mqtt_share_qr_empty")
 
 	// ---- E2E encryption ----
 	sectionHeader(c, i18nT("e2e_encryption"))
 	m.e2eKeyRow(c)
+	m.configQRPanel(c, "e2e", e2eQR(LoadSecrets().E2EKey),
+		"e2e_share_qr_title", "e2e_share_qr_hint", "e2e_share_qr_empty")
 
 	// ---- Status ----
 	sectionHeader(c, i18nT("sync_status"))
