@@ -91,6 +91,32 @@ func (a *App) checkForUpdateAtBoot() {
 	}
 	a.updateBootDone = true
 	time.AfterFunc(updateCheckDelay, a.autoUpdate)
+	a.pollForUpdates()
+}
+
+// updatePollInterval is how often a RUNNING app re-checks the feed. Six hours:
+// the app lives in the tray for days, and a machine that stays up across a
+// release should pick it up without a restart — while a shorter interval would
+// only burn a request against a feed that changes a few times a year.
+const updatePollInterval = 6 * time.Hour
+
+// pollForUpdates re-checks the feed every updatePollInterval for as long as the
+// app runs. It chains AfterFunc rather than using a ticker, so the interval
+// restarts AFTER each check completes: a slow download must not overlap the
+// next check, and an install that quits ends the chain with the process (the
+// new instance schedules its own boot check).
+func (a *App) pollForUpdates() {
+	// No point re-checking a build that would ignore the result anyway.
+	if v := a.Version(); v == "" || v == "devel" {
+		return
+	}
+	time.AfterFunc(updatePollInterval, a.updatePollTick)
+}
+
+// updatePollTick is one polling cycle: check, then arm the next one.
+func (a *App) updatePollTick() {
+	a.autoUpdate()
+	a.pollForUpdates()
 }
 
 // autoUpdate runs the whole hand-off unattended: fetch the feed, and when a
