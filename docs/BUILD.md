@@ -48,7 +48,10 @@ bash scripts/make-feed.sh --zip --pages
 #   或单独：bash scripts/publish-pages.sh
 # 加 --readme 同时按标记渲染仓库 README（模板 README.tpl.md）并提交：
 bash scripts/make-feed.sh --zip --pages --readme
+# 再加 --release 打 tag（viva.toml 版本）并建/更新 GitHub release（传 build/ 归档）：
+bash scripts/make-feed.sh --zip --pages --readme --release
 # Pages 站点 = https://xssuper.github.io/xclip/（feedURL 常量指向其 latest.json）。
+# gh-pages 分支是真空 orphan（只含构建产物，无 master 历史）。
 ```
 
 feed 的公钥（`viva update-keygen` 输出的 public 一行）写进
