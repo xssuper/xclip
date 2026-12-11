@@ -42,7 +42,11 @@ go tool viva update-keygen -show-public 2>/dev/null || \
   grep -o 'public.*' <<<"$(go tool viva update-keygen 2>&1 | tail -3)" || true
 
 # --pages: publish build/ (feed + archives) to the gh-pages branch.
+# --readme: also render the repo README from its markers (pass --readme after
+# --pages, or to publish-pages.sh directly).
+PUB_ARGS=()
+[[ "${1:-}" == "--readme" || "${2:-}" == "--readme" ]] && PUB_ARGS+=(--readme)
 if [[ "${1:-}" == "--pages" || "${2:-}" == "--pages" ]]; then
   echo "== pages =="
-  ./scripts/publish-pages.sh
+  ./scripts/publish-pages.sh "${PUB_ARGS[@]}"
 fi

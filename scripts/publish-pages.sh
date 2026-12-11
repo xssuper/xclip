@@ -63,8 +63,11 @@ with open(os.path.join(pages, "wt", "index.html"), "w", encoding="utf-8") as f:
     f.write(html)
 
 # The README carries the same version/zip markers; render it into the worktree
-# too (the repo copy keeps the markers, the site gets real values).
+# too. With --readme the shell also copies the render over the repo's README.md
+# (the template lives in README.tpl.md once that flag is used).
 readme_src = "README.md"
+if not os.path.exists(readme_src) and os.path.exists("README.tpl.md"):
+    readme_src = "README.tpl.md"
 if os.path.exists(readme_src):
     with open(readme_src, encoding="utf-8") as f:
         readme = f.read()
@@ -72,6 +75,8 @@ if os.path.exists(readme_src):
     readme = readme.replace("@@ZIP_NAME@@", zip_name)
     readme = readme.replace("@@ZIP_URL@@", base + zip_href)
     with open(os.path.join(pages, "wt", "README.md"), "w", encoding="utf-8") as f:
+        f.write(readme)
+    with open(os.path.join(pages, "readme.rendered.md"), "w", encoding="utf-8") as f:
         f.write(readme)
 PYEOF
 cd "$PAGES_DIR/wt"
@@ -87,5 +92,21 @@ else
 fi
 
 cd "$REPO_ROOT"
+
+# --readme: the rendered README replaces the repo copy (the template moves to
+# README.tpl.md so the next run still has markers to fill).
+if [[ "${1:-}" == "--readme" || "${2:-}" == "--readme" ]]; then
+  if [[ -f "$PAGES_DIR/readme.rendered.md" ]]; then
+    if [[ ! -f README.tpl.md ]]; then
+      git mv README.md README.tpl.md 2>/dev/null || mv README.md README.tpl.md
+    fi
+    cp "$PAGES_DIR/readme.rendered.md" README.md
+    if ! git diff --quiet -- README.md README.tpl.md 2>/dev/null || [[ -n "$(git status --porcelain -- README.md README.tpl.md)" ]]; then
+      git add README.md README.tpl.md
+      git -c user.name=shrs -c user.email=shrs@local commit -m "readme: render version/zip from the build" || true
+    fi
+  fi
+fi
+
 git worktree remove "$PAGES_DIR/wt" --force 2>/dev/null || true
 rm -rf "$PAGES_DIR"
