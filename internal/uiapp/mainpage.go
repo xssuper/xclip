@@ -150,7 +150,9 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 					ui.Image(c, *lead)
 				}
 				ui.Text(c, preview).Ellipsis().Grow(1)
-				ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
+				// The type tag and the time keep their widths: a long preview
+				// otherwise squeezes them (the tag clipped to one glyph).
+				ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11).Width(44)
 				// A fixed-width time column: the widest form is a full date
 				// (2006-01-02), and without a reserved width it clips against the
 				// divider on the rows that fall outside today/yesterday.
