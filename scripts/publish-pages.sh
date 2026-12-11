@@ -39,7 +39,7 @@ for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe; do
   [[ -e "$f" ]] && cp "$f" "$PAGES_DIR/wt/"
 done
 
-# An index page: web/index.html is the template; python injects the version and
+# web/index.html and README.md are templates; python injects the version and
 # the zip link(s) from the build output, so a version bump needs no edit here.
 python3 - "$PAGES_DIR" <<'PYEOF'
 import glob, json, os, sys
@@ -53,6 +53,7 @@ except Exception:
 zips = sorted(os.path.basename(p) for p in glob.glob(os.path.join(pages, "*.zip")))
 zip_href = zips[0] if zips else "latest.json"
 zip_name = zips[0] if zips else ""
+base = "https://xssuper.github.io/xclip/"
 with open("web/index.html", encoding="utf-8") as f:
     html = f.read()
 html = html.replace("@@VERSION@@", version)
@@ -60,6 +61,18 @@ html = html.replace("@@ZIP_HREF@@", zip_href)
 html = html.replace("@@ZIP_NAME@@", zip_name)
 with open(os.path.join(pages, "wt", "index.html"), "w", encoding="utf-8") as f:
     f.write(html)
+
+# The README carries the same version/zip markers; render it into the worktree
+# too (the repo copy keeps the markers, the site gets real values).
+readme_src = "README.md"
+if os.path.exists(readme_src):
+    with open(readme_src, encoding="utf-8") as f:
+        readme = f.read()
+    readme = readme.replace("@@VERSION@@", version)
+    readme = readme.replace("@@ZIP_NAME@@", zip_name)
+    readme = readme.replace("@@ZIP_URL@@", base + zip_href)
+    with open(os.path.join(pages, "wt", "README.md"), "w", encoding="utf-8") as f:
+        f.write(readme)
 PYEOF
 cd "$PAGES_DIR/wt"
 git add -A

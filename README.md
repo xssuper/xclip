@@ -30,7 +30,7 @@ Ditto / Maccy 导入、XCLIPFR 导出 / 导入。
 
 | 平台 | 文件 |
 |---|---|
-| Windows（便携版） | [`xclip-0.1.1-windows-amd64.zip`](https://xssuper.github.io/xclip/xclip-0.1.1-windows-amd64.zip) |
+| Windows（便携版） | [@@ZIP_NAME@@](@@ZIP_URL@@) |
 
 自动更新走签名 feed，无需手动换包。
 
