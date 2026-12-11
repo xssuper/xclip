@@ -30,7 +30,8 @@ Ditto / Maccy 导入、XCLIPFR 导出 / 导入。
 
 | 平台 | 文件 |
 |---|---|
-| Windows（便携版） | [@@ZIP_NAME@@](@@ZIP_URL@@) |
+| Windows（安装版，NSIS） | [@@INSTALLER_NAME@@](@@INSTALLER_URL@@) |
+| Windows（便携版，zip） | [@@ZIP_NAME@@](@@ZIP_URL@@) |
 
 自动更新走签名 feed，无需手动换包。
 
