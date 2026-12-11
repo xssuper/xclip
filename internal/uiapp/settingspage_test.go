@@ -702,3 +702,36 @@ func TestTransferReportLine(t *testing.T) {
 		t.Fatalf("transfer line %q missing counts", line)
 	}
 }
+
+func TestThemeRoundTrip(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Empty store → auto.
+	if st := LoadSettings(s); st.Theme != "auto" {
+		t.Fatalf("default theme = %q, want auto", st.Theme)
+	}
+	// A stored value reads back.
+	if err := s.SetSettingForTest(keyTheme, "dark"); err != nil {
+		t.Fatal(err)
+	}
+	if st := LoadSettings(s); st.Theme != "dark" {
+		t.Fatalf("theme = %q, want dark", st.Theme)
+	}
+	// A bad value falls back to auto.
+	if err := s.SetSettingForTest(keyTheme, "xyz"); err != nil {
+		t.Fatal(err)
+	}
+	if st := LoadSettings(s); st.Theme != "auto" {
+		t.Fatalf("bad theme = %q, want auto", st.Theme)
+	}
+	// Save persists the current value.
+	st := LoadSettings(s)
+	st.Theme = "light"
+	st.Save(s)
+	if st2 := LoadSettings(s); st2.Theme != "light" {
+		t.Fatalf("saved theme = %q, want light", st2.Theme)
+	}
+}

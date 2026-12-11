@@ -46,6 +46,7 @@ const (
 	keySoundPasteEnabled   = "app.sound_paste_enabled"
 	keySoundVolume         = "app.sound_volume"
 	keyEdgeDocking         = "app.edge_docking"
+	keyTheme               = "app.theme"
 
 	// P3 sync keys, named as TieZ's settings table names them. Passwords and
 	// the E2E key live in the OS secret store, not here.
@@ -163,6 +164,9 @@ type Settings struct {
 	SoundEnabled      bool
 	SoundPasteEnabled bool
 	SoundVolume       float64
+	// Theme is the look mode: "auto" (follow the system), "light" or "dark"
+	// (P4). Anything else normalizes to "auto".
+	Theme string
 	// EdgeDocking tucks the main window past a screen edge and reveals it
 	// again when it comes back (P5; app.edge_docking, default off).
 	EdgeDocking bool
@@ -185,10 +189,22 @@ type Settings struct {
 	E2EFingerprint            string // shown after the key is set; the key itself is a secret
 }
 
+// normalizeTheme maps a stored theme value to one of auto/light/dark,
+// falling back to auto for anything else (an old or hand-edited value).
+func normalizeTheme(v string) string {
+	switch v {
+	case "light", "dark":
+		return v
+	default:
+		return "auto"
+	}
+}
+
 // LoadSettings reads the settings row by row, falling back to TieZ's defaults.
 func LoadSettings(s *store.Store) *Settings {
 	st := &Settings{
 		Language:     "zh",
+		Theme:        "auto",
 		OpenHotkey:   defaultOpenHotkey,
 		SearchHotkey: defaultSearchHotkey,
 		Dedup:        true,
@@ -252,6 +268,9 @@ func LoadSettings(s *store.Store) *Settings {
 	}
 	if v, ok, err := s.SettingGet(keySoundEnabled); err == nil && ok {
 		st.SoundEnabled = v == "true" || v == "1"
+	}
+	if v, ok, err := s.SettingGet(keyTheme); err == nil && ok {
+		st.Theme = normalizeTheme(v)
 	}
 	if v, ok, err := s.SettingGet(keySoundPasteEnabled); err == nil && ok {
 		st.SoundPasteEnabled = v == "true" || v == "1"
@@ -333,6 +352,7 @@ func jsonList(s *store.Store, key string) []string {
 // Save writes every field back.
 func (st *Settings) Save(s *store.Store) {
 	_ = s.SettingSet(keyLanguage, st.Language)
+	_ = s.SettingSet(keyTheme, st.Theme)
 	_ = s.SettingSet(keyOpenHotkey, st.OpenHotkey)
 	_ = s.SettingSet(keySearchHotkey, st.SearchHotkey)
 	_ = s.SettingSet(keyAutostart, boolText(st.Autostart))
