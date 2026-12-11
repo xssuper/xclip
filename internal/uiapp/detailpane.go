@@ -31,6 +31,9 @@ type DetailModel struct {
 	Reveal    func(e store.Entry)
 	SaveNote  func(e store.Entry, note string)
 	SetTags   func(e store.Entry, tags []string)
+	// Sticker pins an image entry to the desktop (P5; the app wires it to
+	// openSticker); nil hides the button.
+	Sticker func(e store.Entry)
 	// NoteDraft is the note being edited.
 	NoteDraft string
 	// TagInput is the tag being added.
@@ -71,6 +74,10 @@ func (d *DetailModel) DetailPane(c ui.C) {
 			}
 			if d.Delete != nil && ui.Button(c, i18n.T("delete")).Ghost().Destructive().Clicked() {
 				d.Delete(*e)
+			}
+			if d.Sticker != nil && e.ContentType == "image" &&
+				ui.Button(c, i18n.T("pin_sticker")).Ghost().Tooltip(i18n.T("pin_sticker_desc")).Clicked() {
+				d.Sticker(*e)
 			}
 		})
 		ui.Divider(c)

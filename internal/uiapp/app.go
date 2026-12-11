@@ -91,6 +91,9 @@ type App struct {
 	// window (nil in production until the main window opens).
 	docked     dockEdge
 	dockWindow dockWindow
+	// stickers are the open desktop sticker windows (P5); each holds its
+	// model so a close can drop it.
+	stickers []*StickerModel
 }
 
 // Version reports the running version: the injected release version, or
@@ -505,6 +508,7 @@ func (a *App) wireDetail() {
 	}
 	d.Open = func(e store.Entry) { _ = a.OpenEntry(e) }
 	d.Reveal = func(e store.Entry) { _ = a.RevealEntry(e) }
+	d.Sticker = func(e store.Entry) { a.openSticker(e) }
 	d.SaveNote = func(e store.Entry, note string) {
 		_ = a.Store.SetNote(e.ID, note)
 		// TieZ wakes the sync on a note save (update_entry_note →
