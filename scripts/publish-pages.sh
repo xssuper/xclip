@@ -41,6 +41,16 @@ for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe; do
 done
 
 # An index page: the site root is a human landing, the feed lives beside it.
+# The zip links are generated from the archives actually published, so a version
+# bump needs no edit here.
+VERSION="$(python3 -c "import json;print(json.load(open('build/latest.json'))['latest']['version'])" 2>/dev/null || echo dev)"
+ZIP_ITEMS=""
+for f in "$PAGES_DIR/wt/"*.zip; do
+  [[ -e "$f" ]] || continue
+  ZIP_ITEMS="$ZIP_ITEMS  <li><a href="$(basename "$f")">Windows 便携版 zip</a>（<code>$(basename "$f")</code>）</li>
+"
+done
+
 cat > "$PAGES_DIR/wt/index.html" <<HTML
 <!doctype html>
 <html lang="zh">
@@ -55,11 +65,10 @@ cat > "$PAGES_DIR/wt/index.html" <<HTML
 </head>
 <body>
 <h1>XClip</h1>
-<p>剪贴板管理器（Go × Viva）。</p>
+<p>剪贴板管理器（Go × Viva）· v$VERSION</p>
 <ul>
   <li><a href="latest.json">更新 feed</a>（<code>latest.json</code> + <code>latest.json.sig</code>）</li>
-  <li><a href="xclip-0.1.1-windows-amd64.zip">Windows 便携版 zip</a></li>
-  <li><a href="https://github.com/xssuper/xclip">源码仓库</a></li>
+$(printf '%b' "$ZIP_ITEMS")  <li><a href="https://github.com/xssuper/xclip">源码仓库</a></li>
 </ul>
 </body>
 </html>
