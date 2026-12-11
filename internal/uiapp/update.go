@@ -21,7 +21,7 @@ const feedURL = "https://tiez.name666.top/api/v1/latest.json"
 // the feed yet) carries a placeholder the real feed will not match — Check
 // then logs and stays quiet rather than crashing. Task 11 replaces it with the
 // deployed feed's key.
-const feedPublicKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+const feedPublicKey = "s1nTRmfe3DS7QhVHGEfKmGtQuVe4xkN/Gehe9GQL8oY="
 
 // appID is the feed's application identifier (viva.toml [app] id).
 const appID = "name.tiez.tiez"

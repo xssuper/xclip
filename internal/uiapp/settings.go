@@ -457,6 +457,8 @@ type SettingsModel struct {
 	TransferPasswordDraft string
 	TransferReport        func() *xfer.Report
 	TransferWarn          func() string
+	// OpenAbout opens the about window (P5); nil hides the button.
+	OpenAbout func()
 }
 
 // NewSettingsModel loads the settings for a page. The declared snapshots start
@@ -647,6 +649,10 @@ func (m *SettingsModel) Page(c ui.C) {
 						ui.Text(c, w).Muted().FontSize(12)
 					}
 				}
+			}
+			// 关于 (about): version + links + reset defaults.
+			if m.OpenAbout != nil && ui.Button(c, i18n.T("settings_about")).Outline().Clicked() {
+				m.OpenAbout()
 			}
 
 			if changed {

@@ -479,6 +479,7 @@ func (a *App) trayConfig() app.StatusItemConfig {
 				{Separator: true},
 				{Title: i18n.T("tray_check_update"), ID: "update", OnSelect: func() { a.checkForUpdate() }},
 				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://tiez.name666.top/") }},
+				{Title: i18n.T("settings_about"), ID: "about", OnSelect: func() { a.openAbout() }},
 				{Separator: true},
 				{Title: i18n.T("tray_quit"), ID: "quit", OnSelect: func() { a.quit() }},
 			}
@@ -654,6 +655,7 @@ func (a *App) openSettings() {
 	a.settingsModel.PickImportFile = a.pickImportFile
 	a.settingsModel.TransferReport = func() *xfer.Report { return a.transferReport }
 	a.settingsModel.TransferWarn = func() string { return a.transferWarn }
+	a.settingsModel.OpenAbout = a.openAbout
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 720},
 		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
 	if err != nil {
