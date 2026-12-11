@@ -552,6 +552,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			langs := []string{"zh", "en", "tw"}
 			lang := m.Store.Language
 			box := ui.Select(c, &lang, langs, languageLabel)
+			applyHint(box, ui.ID(c), languageLabel(lang), []string{i18n.T("language_hint")})
 			if _, ok := box.Picked(); ok && lang != m.Store.Language {
 				m.Store.Language = lang
 				i18n.Set(i18n.Locale(lang))
@@ -564,6 +565,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			themes := []string{"auto", "light", "dark"}
 			themeMode := m.Store.Theme
 			tbox := ui.Select(c, &themeMode, themes, themeLabel)
+			applyHint(tbox, ui.ID(c), themeLabel(themeMode), []string{i18n.T("theme_hint")})
 			if _, ok := tbox.Picked(); ok && themeMode != m.Store.Theme {
 				m.Store.Theme = themeMode
 				m.Store.Save(m.backend)
@@ -578,42 +580,42 @@ func (m *SettingsModel) Page(c ui.C) {
 			}) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.Autostart, i18n.T("autostart"))
+			switchWithHint(c, &m.Store.Autostart, i18n.T("autostart"), i18n.T("autostart_hint"))
 			if m.toggle("edgeDocking", &m.Store.EdgeDocking, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.EdgeDocking, i18n.T("edge_docking"))
+			switchWithHint(c, &m.Store.EdgeDocking, i18n.T("edge_docking"), i18n.T("edge_docking_hint"))
 
 			// ---- Clipboard ----
 			sectionHeader(c, i18n.T("clipboard_settings"))
 			if m.toggle("dedup", &m.Store.Dedup, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.Dedup, i18n.T("merge_duplicates"))
+			switchWithHint(c, &m.Store.Dedup, i18n.T("merge_duplicates"), i18n.T("merge_duplicates_hint"))
 			if m.toggle("persistence", &m.Store.Persistence, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.Persistence, i18n.T("persistent_storage"))
+			switchWithHint(c, &m.Store.Persistence, i18n.T("persistent_storage"), i18n.T("persistent_storage_hint"))
 			if m.toggle("captureFiles", &m.Store.CaptureFiles, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.CaptureFiles, i18n.T("capture_files"))
+			switchWithHint(c, &m.Store.CaptureFiles, i18n.T("capture_files"), i18n.T("capture_files_hint"))
 			if m.toggle("captureRich", &m.Store.CaptureRichText, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.CaptureRichText, i18n.T("capture_rich_text"))
+			switchWithHint(c, &m.Store.CaptureRichText, i18n.T("capture_rich_text"), i18n.T("capture_rich_text_hint"))
 			if m.toggle("autoPaste", &m.Store.AutoPaste, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.AutoPaste, i18n.T("auto_paste"))
+			switchWithHint(c, &m.Store.AutoPaste, i18n.T("auto_paste"), i18n.T("auto_paste_hint"))
 			if m.toggle("soundEnabled", &m.Store.SoundEnabled, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.SoundEnabled, i18n.T("sound_effects"))
+			switchWithHint(c, &m.Store.SoundEnabled, i18n.T("sound_effects"), i18n.T("sound_effects_hint"))
 			if m.toggle("soundPaste", &m.Store.SoundPasteEnabled, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.SoundPasteEnabled, i18n.T("paste_sound"))
+			switchWithHint(c, &m.Store.SoundPasteEnabled, i18n.T("paste_sound"), i18n.T("paste_sound_hint"))
 			if m.soundVolumeRow(c) {
 				changed = true
 			}
@@ -623,26 +625,26 @@ func (m *SettingsModel) Page(c ui.C) {
 			if m.toggle("deleteAfterPaste", &m.Store.DeleteAfterPaste, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.DeleteAfterPaste, i18n.T("delete_after_paste"))
+			switchWithHint(c, &m.Store.DeleteAfterPaste, i18n.T("delete_after_paste"), i18n.T("delete_after_paste_hint"))
 			if m.toggle("moveToTop", &m.Store.MoveToTopAfterPaste, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.MoveToTopAfterPaste, i18n.T("move_to_top_after_paste"))
+			switchWithHint(c, &m.Store.MoveToTopAfterPaste, i18n.T("move_to_top_after_paste"), i18n.T("move_to_top_after_paste_hint"))
 			if m.toggle("clickCopyOnly", &m.Store.ClickCopyOnly, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.ClickCopyOnly, i18n.T("click_copy_only"))
+			switchWithHint(c, &m.Store.ClickCopyOnly, i18n.T("click_copy_only"), i18n.T("click_copy_only_hint"))
 			if m.toggle("arrowKey", &m.Store.ArrowKeySelection, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.ArrowKeySelection, i18n.T("arrow_key_selection"))
+			switchWithHint(c, &m.Store.ArrowKeySelection, i18n.T("arrow_key_selection"), i18n.T("arrow_key_selection_hint"))
 
 			// ---- Privacy ----
 			sectionHeader(c, i18n.T("settings_section_privacy"))
 			if m.toggle("privacy", &m.Store.PrivacyProtection, nil) {
 				changed = true
 			}
-			ui.Switch(c, &m.Store.PrivacyProtection, i18n.T("privacy_protection"))
+			switchWithHint(c, &m.Store.PrivacyProtection, i18n.T("privacy_protection"), i18n.T("privacy_protection_hint"))
 			if m.kindsRow(c) {
 				changed = true
 			}
@@ -678,7 +680,7 @@ func (m *SettingsModel) Page(c ui.C) {
 				}
 			}
 			// XCLIPFR transfer (export/import between devices or copies).
-			m.secretSetting(c, &m.TransferPasswordDraft, i18n.T("secure_transfer_password"), i18n.T("secure_transfer_password_placeholder"), nil)
+			m.secretSetting(c, &m.TransferPasswordDraft, i18n.T("secure_transfer_password"), i18n.T("secure_transfer_password_placeholder"), nil, i18n.T("secure_transfer_password_hint"))
 			if m.ExportData != nil && ui.Button(c, i18n.T("export_data")).Outline().Clicked() {
 				m.ExportData(m.TransferPasswordDraft)
 			}
@@ -717,7 +719,7 @@ func (m *SettingsModel) soundVolumeRow(c ui.C) bool {
 		m.volumeSeeded = true
 	}
 	pct := &m.soundVolumePct
-	m.numberSetting(c, pct, i18n.T("sound_volume"), 0, 100)
+	m.numberSetting(c, pct, i18n.T("sound_volume"), 0, 100, i18n.T("sound_volume_hint"))
 	if *pct != m.volumeDeclared {
 		m.volumeDeclared = *pct
 		m.Store.SoundVolume = float64(*pct) / 100.0
@@ -751,6 +753,21 @@ func transferReportLine(rep *xfer.Report) string {
 // sectionHeader is one settings section's heading: the title plus a hairline
 // divider under it, so the long scrolling page reads as distinct groups
 // instead of one undifferentiated column of bold lines.
+// applyHint attaches a tooltip to a control box when a hint is given. The hint
+// keys mirror the upstream TieZ settings hints (the ⓘ detail text); a control
+// without one simply gets no tooltip. id (ui.ID(c)) names the control — viva's
+// Tooltip needs an element with an identity, and a bare control has none.
+func applyHint(box ui.Box, id gfx.ID, label string, hint []string) {
+	if len(hint) > 0 && hint[0] != "" {
+		box.Hit(id, label).Tooltip(hint[0])
+	}
+}
+
+// switchWithHint is a labelled switch with an optional tooltip hint.
+func switchWithHint(c ui.C, value *bool, label string, hint ...string) {
+	applyHint(ui.Switch(c, value, label), ui.ID(c), label, hint)
+}
+
 func sectionHeader(c ui.C, title string) {
 	ui.Text(c, title).FontSize(16).Bold()
 	ui.Divider(c)
@@ -781,7 +798,7 @@ func (m *SettingsModel) kindsRow(c ui.C) bool {
 			bound = &on
 			m.kindOn[kind.key] = bound
 		}
-		ui.Switch(c, bound, kind.label)
+		switchWithHint(c, bound, kind.label, i18n.T(kind.key+"_hint"))
 		declaredKey := "kind:" + kind.key
 		if prev, seen := m.declared[declaredKey]; seen && prev != *bound {
 			m.setKind(kind.key, *bound)

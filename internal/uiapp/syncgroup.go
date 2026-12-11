@@ -35,8 +35,8 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	ui.Switch(c, &m.Store.CloudSyncEnabled, i18nT("cloud_sync_enable"))
-	m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://")
-	m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), "")
+	m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://", i18nT("cloud_sync_webdav_url_hint"))
+	m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), "", i18nT("cloud_sync_webdav_username_hint"))
 	// The WebDAV password: a secret field (the value never reaches the
 	// accessibility tree or the snapshot); a change persists through
 	// SaveSecrets and rebuilds the engine.
@@ -46,10 +46,10 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 			sec.WebDAVPassword = v
 			sec.SaveSecrets()
 			changed = true
-		})
-	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "xclip-sync")
-	m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600)
-	m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440)
+		}, i18nT("cloud_sync_webdav_password_hint"))
+	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "xclip-sync", i18nT("cloud_sync_webdav_base_path_hint"))
+	m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600, i18nT("cloud_sync_interval_hint"))
+	m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440, i18nT("cloud_sync_snapshot_interval_hint"))
 	if m.contentPrefsRow(c) {
 		changed = true
 	}
@@ -62,16 +62,16 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	ui.Switch(c, &m.Store.MqttEnabled, i18nT("mqtt_enable"))
-	m.textSetting(c, &m.Store.MqttServer, i18nT("mqtt_server"), "mqtt.example.com")
-	m.numberSetting(c, &m.Store.MqttPort, i18nT("mqtt_port"), 1, 65535)
-	m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), "")
+	m.textSetting(c, &m.Store.MqttServer, i18nT("mqtt_server"), "mqtt.example.com", i18nT("mqtt_server_hint"))
+	m.numberSetting(c, &m.Store.MqttPort, i18nT("mqtt_port"), 1, 65535, i18nT("mqtt_port_hint"))
+	m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), "", i18nT("mqtt_username_hint"))
 	m.secretSetting(c, &m.mqttPassDraft, i18nT("mqtt_password"), "", func(v string) {
 		sec := LoadSecrets()
 		sec.MqttPassword = v
 		sec.SaveSecrets()
 		changed = true
-	})
-	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "xclip/xclip_…")
+	}, i18nT("mqtt_password_hint"))
+	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "xclip/xclip_…", i18nT("mqtt_topic_hint"))
 	if m.toggle("mqttNotification", &m.Store.MqttNotification, nil) {
 		changed = true
 	}
@@ -93,25 +93,28 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 }
 
 // textSetting is one labelled text field (the label rides the field).
-func (m *SettingsModel) textSetting(c ui.C, value *string, label, placeholder string) {
-	ui.TextField(c, value, label, placeholder)
+func (m *SettingsModel) textSetting(c ui.C, value *string, label, placeholder string, hint ...string) {
+	box := ui.TextField(c, value, label, placeholder)
+	applyHint(box, ui.ID(c), label, hint)
 }
 
 // secretSetting is a password field: Secure (bullets, no accessibility
 // value), and `onEdit` fires on the first paint after the user edited it —
 // the declared-snapshot pattern the toggles use, for a value the store keeps
 // outside SQLite.
-func (m *SettingsModel) secretSetting(c ui.C, value *string, label, placeholder string, onEdit func(string)) {
+func (m *SettingsModel) secretSetting(c ui.C, value *string, label, placeholder string, onEdit func(string), hint ...string) {
 	box := ui.TextField(c, value, label, placeholder).Secure()
+	applyHint(box, ui.ID(c), label, hint)
 	if box.Changed() && onEdit != nil {
 		onEdit(*value)
 	}
 }
 
 // numberSetting is one labelled integer field (clamped on blur).
-func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi int) {
+func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi int, hint ...string) {
 	text := itoaP3(*value)
-	ui.TextField(c, &text, label, "")
+	box := ui.TextField(c, &text, label, "")
+	applyHint(box, ui.ID(c), label, hint)
 	if n, err := atoiUI(text); err == nil {
 		if n < lo {
 			n = lo
@@ -137,19 +140,19 @@ func (m *SettingsModel) contentPrefsRow(c ui.C) bool {
 	if m.toggle("syncText", &p.Text, nil) {
 		changed = true
 	}
-	ui.Switch(c, &p.Text, i18nT("sync_content_text"))
+	switchWithHint(c, &p.Text, i18nT("sync_content_text"), i18nT("sync_content_text_hint"))
 	if m.toggle("syncImage", &p.Image, nil) {
 		changed = true
 	}
-	ui.Switch(c, &p.Image, i18nT("sync_content_image"))
+	switchWithHint(c, &p.Image, i18nT("sync_content_image"), i18nT("sync_content_image_hint"))
 	if m.toggle("syncFile", &p.FilePath, nil) {
 		changed = true
 	}
-	ui.Switch(c, &p.FilePath, i18nT("sync_content_file"))
+	switchWithHint(c, &p.FilePath, i18nT("sync_content_file"), i18nT("sync_content_file_hint"))
 	if m.toggle("syncEmoji", &p.Emoji, nil) {
 		changed = true
 	}
-	ui.Switch(c, &p.Emoji, i18nT("sync_content_emoji"))
+	switchWithHint(c, &p.Emoji, i18nT("sync_content_emoji"), i18nT("sync_content_emoji_hint"))
 	return changed
 }
 

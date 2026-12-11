@@ -1,0 +1,134 @@
+LABEL	常规设置
+LABEL	语言
+LABEL	简体中文
+LABEL	主题
+LABEL	自动
+LABEL	开机启动
+LABEL	贴边收起
+LABEL	剪贴板设置
+LABEL	合并重复
+LABEL	保存记录
+LABEL	记录文件
+LABEL	保留格式
+LABEL	复制后自动粘贴
+LABEL	复制提示音
+LABEL	粘贴提示音
+LABEL	100
+LABEL	粘贴
+LABEL	用后删除
+LABEL	粘贴后移到最前
+LABEL	点击记录只复制
+LABEL	方向键选择
+LABEL	隐私
+LABEL	隐藏敏感内容
+LABEL	链接
+LABEL	手机号
+LABEL	身份证
+LABEL	邮箱
+LABEL	密钥
+LABEL	密码
+LABEL	示例：
+LABEL	
+LABEL	(?i)password\s*[:=]\s*.+
+LABEL	快捷键
+LABEL	点击右侧，按下要设置的快捷键。
+LABEL	打开窗口快捷键: Alt+C
+LABEL	录制
+LABEL	搜索快捷键: Alt+F
+LABEL	录制
+LABEL	顺序粘贴快捷键: Alt+V
+LABEL	录制
+LABEL	纯文本粘贴快捷键: Alt+Shift+V
+LABEL	录制
+LABEL	数字粘贴: 关闭
+LABEL	云同步
+LABEL	云端同步
+LABEL	https://
+LABEL	
+LABEL	大多数服务需要填写
+LABEL	xclip-sync
+LABEL	120
+LABEL	720
+LABEL	同步内容
+LABEL	文本
+LABEL	图片
+LABEL	文件
+LABEL	Emoji
+LABEL	扫码导入
+LABEL	填好服务地址和订阅主题后显示。
+LABEL	MQTT
+LABEL	启用 MQTT
+LABEL	mqtt.example.com
+LABEL	443
+LABEL	
+LABEL	
+HIT		role=combobox
+HIT		role=combobox
+HIT	开机启动	role=button
+HIT	开机启动	role=switch
+HIT	贴边收起	role=button
+HIT	贴边收起	role=switch
+HIT	合并重复	role=button
+HIT	合并重复	role=switch
+HIT	保存记录	role=button
+HIT	保存记录	role=switch
+HIT	记录文件	role=button
+HIT	记录文件	role=switch
+HIT	保留格式	role=button
+HIT	保留格式	role=switch
+HIT	复制后自动粘贴	role=button
+HIT	复制后自动粘贴	role=switch
+HIT	复制提示音	role=button
+HIT	复制提示音	role=switch
+HIT	粘贴提示音	role=button
+HIT	粘贴提示音	role=switch
+HIT	音量	role=textfield
+HIT	用后删除	role=button
+HIT	用后删除	role=switch
+HIT	粘贴后移到最前	role=button
+HIT	粘贴后移到最前	role=switch
+HIT	点击记录只复制	role=button
+HIT	点击记录只复制	role=switch
+HIT	方向键选择	role=button
+HIT	方向键选择	role=switch
+HIT	隐藏敏感内容	role=button
+HIT	隐藏敏感内容	role=switch
+HIT	链接	role=button
+HIT	链接	role=switch
+HIT	手机号	role=button
+HIT	手机号	role=switch
+HIT	身份证	role=button
+HIT	身份证	role=switch
+HIT	邮箱	role=button
+HIT	邮箱	role=switch
+HIT	密钥	role=button
+HIT	密钥	role=switch
+HIT	密码	role=button
+HIT	密码	role=switch
+HIT	隐藏规则	role=textfield
+HIT	录制	role=button
+HIT	录制	role=button
+HIT	录制	role=button
+HIT	录制	role=button
+HIT	云端同步	role=button
+HIT	云端同步	role=switch
+HIT	WebDAV 地址	role=textfield
+HIT	用户名	role=textfield
+HIT	密码	role=textfield
+HIT	同步目录	role=textfield
+HIT	同步间隔	role=textfield
+HIT	全量同步间隔	role=textfield
+HIT	文本	role=button
+HIT	文本	role=switch
+HIT	图片	role=button
+HIT	图片	role=switch
+HIT	文件	role=button
+HIT	文件	role=switch
+HIT	Emoji	role=button
+HIT	Emoji	role=switch
+HIT	启用 MQTT	role=button
+HIT	启用 MQTT	role=switch
+HIT	服务器	role=textfield
+HIT	端口	role=textfield
+HIT	用户名	role=textfield
+HIT	密码（可选）	role=textfield

@@ -917,3 +917,31 @@ func TestHotkeyRowsRender(t *testing.T) {
 		t.Fatalf("record buttons = %d, want 4; labels=%q", count, labels)
 	}
 }
+
+func TestSettingHintsRender(t *testing.T) {
+	defer i18n.Set(i18n.ZH)
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	// Every switch/field with a hint carries one: the autostart switch's hint
+	// ("登录系统后自动运行。") must be reachable as a tooltip on its hit.
+	found := false
+	for _, h := range driver.Snapshot().Hits {
+		if h.Label == i18n.T("autostart") && !h.IsLabel {
+			if strings.Contains(h.Hint, "自动运行") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("autostart hint not on its hit; hits=%q", hitLabels(driver.Snapshot()))
+	}
+}
