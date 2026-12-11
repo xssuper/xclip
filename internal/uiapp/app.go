@@ -846,6 +846,16 @@ func (a *App) onSettingsSaved() {
 	a.registerHotkeys()
 	a.applyPipelineSettings()
 	a.settings = LoadSettings(a.Store)
+	// The settings model keeps its OWN pointer to the Settings it edits, and
+	// re-seeds its switch states from it once (NewSettingsModel). Replacing
+	// a.settings alone left that pointer on the superseded object, so a
+	// re-opened settings window rendered (and could write back) stale values —
+	// a privacy kind switched off came back on. Re-point the model at the
+	// reloaded settings and let it re-seed.
+	if a.settingsModel != nil {
+		a.settingsModel.Store = a.settings
+		a.settingsModel.Rebase()
+	}
 	a.main.Settings = a.settings
 	a.main.SplitView = a.settings.SplitView
 	a.refreshTheme()

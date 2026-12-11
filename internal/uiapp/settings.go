@@ -539,6 +539,57 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 	return m
 }
 
+// Rebase re-reads every control's state from m.Store after the app swapped in
+// a reloaded Settings (App.onSettingsSaved). Without it the model keeps the
+// switch states it seeded at construction, so a value changed elsewhere — or
+// by the save itself — shows the old one the next time the window opens, and
+// writing that stale state back undo­es the change (the reported "I turned
+// 手机号 off and it came back after a restart").
+//
+// It also clears the declared-snapshot maps: those exist to spot a change
+// BETWEEN paints, and after a rebase the previous paint's values belong to a
+// different Settings object — keeping them would report a phantom edit.
+func (m *SettingsModel) Rebase() {
+	st := m.Store
+	if st == nil {
+		return
+	}
+	for name, field := range map[string]*bool{
+		"autostart": &st.Autostart, "dedup": &st.Dedup, "persistence": &st.Persistence,
+		"deleteAfterPaste": &st.DeleteAfterPaste, "moveToTop": &st.MoveToTopAfterPaste,
+		"clickCopyOnly": &st.ClickCopyOnly, "privacy": &st.PrivacyProtection,
+		"sequential": &st.SequentialMode, "arrowKey": &st.ArrowKeySelection,
+		"captureFiles": &st.CaptureFiles, "captureRich": &st.CaptureRichText,
+		"cloudSyncEnabled": &st.CloudSyncEnabled, "mqttEnabled": &st.MqttEnabled,
+		"mqttNotification": &st.MqttNotification, "splitView": &st.SplitView,
+		"autoPaste": &st.AutoPaste, "soundEnabled": &st.SoundEnabled,
+		"soundPaste": &st.SoundPasteEnabled, "edgeDocking": &st.EdgeDocking,
+	} {
+		if m.declared == nil {
+			m.declared = map[string]bool{}
+		}
+		m.declared[name] = *field
+	}
+	// The privacy kinds: one bool per kind, seeded from the list.
+	m.kindOn = map[string]*bool{}
+	for _, k := range st.PrivacyKinds {
+		on := true
+		m.kindOn[k] = &on
+	}
+	// Content prefs ride their own keys.
+	if m.declared != nil {
+		m.declared["syncText"] = st.CloudSyncContent.Text
+		m.declared["syncImage"] = st.CloudSyncContent.Image
+		m.declared["syncFile"] = st.CloudSyncContent.FilePath
+		m.declared["syncEmoji"] = st.CloudSyncContent.Emoji
+	}
+	// Text/number drafts and the custom-rules buffer follow the store too.
+	m.rulesDraft = strings.Join(st.PrivacyCustomRules, "\n")
+	m.rulesLoaded = true
+	m.numDrafts = nil
+	m.textDeclared = nil
+}
+
 // toggle flips a setting through the declared-snapshot pattern: the page
 // declares every toggle each paint; the first paint that sees a difference
 // persists once and fires the change hook.
