@@ -188,3 +188,43 @@ func TestClearSearchButton(t *testing.T) {
 		}
 	}
 }
+
+// TestClickCategoryButtonDoesNotPanic: clicking a category button triggers the
+// click's repaint; on the real window that repaint re-declares the page after
+// layout and panics. Drive the same click headlessly to see whether the driver
+// reproduces it.
+func TestClickCategoryButtonDoesNotPanic(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{Content: "x", Preview: "x"})
+	m.Refresh()
+
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 760, Height: 520}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+
+	driver.Paint()
+	// Find the 图片 category button and click it.
+	idx := -1
+	for i, h := range driver.Snapshot().Hits {
+		if h.Label == i18n.T("type_image") {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatal("category button not found")
+	}
+	b := driver.Snapshot().Hits[idx].Bounds
+	if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.Type != "image" {
+		t.Fatalf("category click did not filter: type=%q", m.Type)
+	}
+}
