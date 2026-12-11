@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -157,7 +158,7 @@ func TestMqttText(t *testing.T) {
 	// still seen after 512 deliveries and only freed by the next one.
 	keys2, _ := Parse(Generate())
 	for i := 0; i < 513; i++ {
-		msg := keys2.SealMqttText(`{"timestamp":1760000000000,"id":"id` + itoa(i) + `"}`)
+		msg := keys2.SealMqttText(`{"timestamp":1760000000000,"id":"id` + strconv.Itoa(i) + `"}`)
 		if _, rej := keys2.OpenMqttText(msg, 1760000000000); rej != 0 {
 			t.Fatalf("id %d rejected: %v", i, rej)
 		}
@@ -167,20 +168,6 @@ func TestMqttText(t *testing.T) {
 	if _, rej := keys2.OpenMqttText(first, 1760000000000); rej != 0 {
 		t.Fatalf("evicted id re-rejected: %v", rej)
 	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [12]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }
 
 func TestAADLabels(t *testing.T) {

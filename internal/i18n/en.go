@@ -220,6 +220,7 @@ var packen = map[string]string{
 	"cloud_sync_webdav_password_placeholder": "Required by most services",
 	"cloud_sync_webdav_url":                  "WebDAV URL",
 	"cloud_sync_webdav_url_hint":             "Your WebDAV address, for example\nhttps://dav.example.com/remote.php/dav/files/username",
+	"cloud_sync_webdav_url_placeholder":      "https://dav.example.com/remote.php/dav/files/username",
 	"cloud_sync_webdav_username":             "WebDAV Username",
 	"cloud_sync_webdav_username_placeholder": "The WebDAV account, e.g. admin",
 	"cloud_sync_webdav_username_hint":        "The account you log in to WebDAV with.",

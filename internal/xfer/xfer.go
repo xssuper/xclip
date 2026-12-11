@@ -78,9 +78,12 @@ type Archive struct {
 // passwordKey derives the 32-byte key (pbkdf2-HMAC-SHA256, 600k iterations),
 // the password bounded to 12–1024 UTF-8 bytes as upstream requires.
 func passwordKey(password string, salt []byte) ([]byte, error) {
-	n := len([]rune(password))
+	// BYTES, as upstream's Rust does (password.len()): counting runes accepted a
+	// 600-character Chinese password (1800 bytes) that Rust rejected, so an
+	// archive written here would not open in the Rust implementation.
+	n := len(password)
 	if n < 12 || n > 1024 {
-		return nil, fmt.Errorf("xfer: password must be 12–1024 characters")
+		return nil, fmt.Errorf("xfer: password must be 12–1024 bytes")
 	}
 	return pbkdf2.Key([]byte(password), salt, pbkdf2Iterations, keySize, sha256.New), nil
 }

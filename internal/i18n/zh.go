@@ -220,6 +220,7 @@ var packzh = map[string]string{
 	"cloud_sync_webdav_password_placeholder": "大多数服务需要填写",
 	"cloud_sync_webdav_url":                  "WebDAV 地址",
 	"cloud_sync_webdav_url_hint":             "WebDAV 服务地址，例如\nhttps://dav.example.com/remote.php/dav/files/用户名",
+	"cloud_sync_webdav_url_placeholder":      "https://dav.example.com/remote.php/dav/files/用户名",
 	"cloud_sync_webdav_username":             "用户名",
 	"cloud_sync_webdav_username_placeholder": "登录 WebDAV 的账号，如 admin",
 	"cloud_sync_webdav_username_hint":        "WebDAV 服务的登录账号。",

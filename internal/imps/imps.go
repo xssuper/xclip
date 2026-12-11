@@ -45,7 +45,11 @@ const pageSize = 250
 // openReadOnly opens a sqlite database read-only (Ditto keeps it open, and an
 // encrypted Ditto database simply fails to open — reported, not fatal).
 func openReadOnly(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path+"?_mode=ro")
+	// A file: URI is the only form modernc/sqlite reads options from — the bare
+	// "path?_mode=ro" had _mode silently IGNORED, so the "read-only" open
+	// created the file when missing and accepted writes (Ditto keeping its own
+	// lock was the whole point of read-only).
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
 	if err != nil {
 		return nil, err
 	}

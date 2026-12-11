@@ -35,7 +35,7 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	ui.Switch(c, &m.Store.CloudSyncEnabled, i18nT("cloud_sync_enable"))
-	if m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://dav.example.com/remote.php/dav/files/用户名", i18nT("cloud_sync_webdav_url_hint")) {
+	if m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), i18nT("cloud_sync_webdav_url_placeholder"), i18nT("cloud_sync_webdav_url_hint")) {
 		changed = true
 	}
 	if m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), i18nT("cloud_sync_webdav_username_placeholder"), i18nT("cloud_sync_webdav_username_hint")) {

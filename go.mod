@@ -28,4 +28,4 @@ require (
 
 tool github.com/vivaui/viva/cmd/viva
 
-replace github.com/vivaui/viva => D:/Hermeswork/githubs/viva
+replace github.com/vivaui/viva => ../viva

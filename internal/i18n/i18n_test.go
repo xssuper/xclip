@@ -1,7 +1,7 @@
 package i18n
 
 import (
-	"sort"
+	"regexp"
 	"testing"
 )
 
@@ -75,16 +75,41 @@ func TestKeySetsIdentical(t *testing.T) {
 		}
 		return m
 	}
-	mzh, men, mtw := set(zh), set(en), set(tw)
+	men, mtw := set(en), set(tw)
 	for _, k := range zh {
 		if !men[k] || !mtw[k] {
 			t.Fatalf("key %q missing outside zh", k)
 		}
 	}
-	_ = mzh
-	sort.Strings(zh)
 	if len(zh) < 900 {
 		t.Fatalf("only %d keys; XClip has 907 per locale", len(zh))
+	}
+	// A key whose {placeholders} differ between languages renders a message
+	// with a missing or extra substitution — the key sets alone do not catch it.
+	ph := func(v string) map[string]bool {
+		out := map[string]bool{}
+		for _, m := range regexp.MustCompile(`\{[a-z0-9_]+\}`).FindAllString(v, -1) {
+			out[m] = true
+		}
+		return out
+	}
+	for _, k := range zh {
+		base := ph(packs[ZH][k])
+		if len(base) == 0 {
+			continue
+		}
+		for _, other := range []struct {
+			locale Locale
+			table  map[string]string
+		}{{EN, packs[EN]}, {TW, packs[TW]}} {
+			if got := ph(other.table[k]); len(got) != len(base) {
+				for p := range base {
+					if !got[p] {
+						t.Fatalf("key %q: %s lost the %s placeholder", k, other.locale, p)
+					}
+				}
+			}
+		}
 	}
 }
 

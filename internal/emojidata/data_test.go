@@ -41,3 +41,25 @@ func TestLocaleIndex(t *testing.T) {
 		}
 	}
 }
+
+// TestNamesAndGroupsAgree guards the drift between the two generated tables:
+// an emoji in emojiNames but in no group is reachable by search and invisible
+// when browsing, and one in a group without a name renders blank.
+func TestNamesAndGroupsAgree(t *testing.T) {
+	inGroups := map[string]bool{}
+	for _, g := range Groups() {
+		for _, e := range g.Emojis {
+			inGroups[e] = true
+		}
+	}
+	for e := range emojiNames {
+		if !inGroups[e] {
+			t.Errorf("%q has a name but sits in no group", e)
+		}
+	}
+	for e := range inGroups {
+		if _, ok := emojiNames[e]; !ok {
+			t.Errorf("%q is in a group but has no name", e)
+		}
+	}
+}
