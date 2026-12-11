@@ -282,10 +282,19 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // glyph is muted at rest and takes the foreground tint on hover so the row's
 // actions stay quiet until reached for.
 func iconAction(c ui.C, icon gfx.Icon, tooltip string, theme ui.Theme) bool {
-	box := ui.Icon(c, icon).Size(15, 15).Color(theme.MutedForeground)
-	box = box.Hit(ui.ID(c), tooltip).Tooltip(tooltip)
-	box = box.Hover(ui.Look{}.Color(theme.Foreground))
-	return box.Clicked()
+	// Wrap the glyph in a fixed-height, vertically centred box so the three
+	// icons share one baseline: their paths sit at different heights inside the
+	// 24-unit viewBox (copy's sheet is high, trash's lid low), and drawing them
+	// bare lets those offsets show as a ragged row. The wrapper is the hit
+	// target and carries the tooltip; the glyph itself stays non-interactive.
+	wrapper := ui.Column(c).Size(22, 22).Items(ui.Center).Justify(ui.Center)
+	wrapper = wrapper.Hit(ui.ID(c), tooltip).Tooltip(tooltip)
+	wrapper = wrapper.Hover(ui.Look{}.Background(theme.Hover))
+	clicked := wrapper.Clicked()
+	wrapper.Children(func() {
+		ui.Icon(c, icon).Size(15, 15).Color(theme.MutedForeground)
+	})
+	return clicked
 }
 
 func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }
