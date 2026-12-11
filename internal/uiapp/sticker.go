@@ -168,7 +168,7 @@ func (a *App) openSticker(e store.Entry) {
 		Height:    320,
 		MinWidth:  160,
 		MinHeight: 120,
-	}, ui.PageConfig{View: model.Page, Theme: a.themePage(a.currentThemeMode())})
+	}, ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		return
 	}

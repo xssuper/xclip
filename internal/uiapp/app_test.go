@@ -827,3 +827,20 @@ func TestThemePage(t *testing.T) {
 		t.Fatal("bad mode theme nil")
 	}
 }
+
+func TestRefreshThemeMutatesInPlace(t *testing.T) {
+	a := &App{}
+	a.theme = a.themePage("light")
+	live := a.theme // a window holds this pointer
+	if live.Background.Red < 0.9 {
+		t.Fatal("seed theme not light")
+	}
+	a.settings = &Settings{Theme: "dark"}
+	a.refreshTheme()
+	if a.theme != live {
+		t.Fatal("refreshTheme replaced the pointer; open windows would strand")
+	}
+	if live.Background.Red > 0.1 {
+		t.Fatal("the live pointer did not follow the refresh")
+	}
+}
