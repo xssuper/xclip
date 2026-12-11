@@ -351,7 +351,10 @@ func (a *App) boot(opts Options) error {
 	a.main.OnChange = a.invalidate
 	page := ui.NewPage(ui.PageConfig{View: a.main.Page, Theme: a.theme})
 	config := app.Config{
-		Title:       "XClip",
+		// The window title carries the running version: with a released build it
+		// reads "XClip 0.1.6", and a development build "XClip devel" — the same
+		// string the about box shows, so the two never disagree.
+		Title:       "XClip " + a.Version(),
 		Icon:        windowIcon(),
 		Width:       760,
 		Height:      520,
