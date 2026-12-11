@@ -10,6 +10,7 @@ import (
 
 	"strconv"
 	"tiez/internal/i18n"
+	"tiez/internal/imps"
 	"tiez/internal/store"
 )
 
@@ -439,6 +440,10 @@ type SettingsModel struct {
 	DataDir string
 	// OpenDataFolder opens the data directory (the app wires app.OpenPath).
 	OpenDataFolder func()
+	// OpenImport runs the Ditto import (the app wires App.openImport); nil
+	// hides the button. ImportReport renders the last import's result.
+	OpenImport   func()
+	ImportReport func() *imps.Report
 }
 
 // NewSettingsModel loads the settings for a page. The declared snapshots start
@@ -604,6 +609,14 @@ func (m *SettingsModel) Page(c ui.C) {
 			if m.OpenDataFolder != nil && ui.Button(c, i18n.T("open_data_folder")).Outline().Clicked() {
 				m.OpenDataFolder()
 			}
+			if m.OpenImport != nil && ui.Button(c, i18n.T("third_party_import")).Outline().Clicked() {
+				m.OpenImport()
+			}
+			if m.ImportReport != nil {
+				if rep := m.ImportReport(); rep != nil {
+					ui.Text(c, importReportLine(rep)).Muted().FontSize(12)
+				}
+			}
 
 			if changed {
 				m.persist()
@@ -629,6 +642,23 @@ func (m *SettingsModel) soundVolumeRow(c ui.C) bool {
 		return true
 	}
 	return false
+}
+
+// importReportLine renders the Ditto import's outcome (TieZ's
+// third_party_import_result, the {source}/{scanned}/{imported}/{duplicates}/
+// {unsupported}/{failed} placeholders filled).
+func importReportLine(rep *imps.Report) string {
+	line := i18n.T("third_party_import_result")
+	line = strings.ReplaceAll(line, "{source}", rep.Source)
+	line = strings.ReplaceAll(line, "{scanned}", itoa(rep.Scanned))
+	line = strings.ReplaceAll(line, "{imported}", itoa(rep.Imported))
+	line = strings.ReplaceAll(line, "{duplicates}", itoa(rep.Duplicates))
+	line = strings.ReplaceAll(line, "{unsupported}", itoa(rep.Unsupported))
+	line = strings.ReplaceAll(line, "{failed}", itoa(rep.Failed))
+	for _, w := range rep.Warnings {
+		line += "\n" + w
+	}
+	return line
 }
 
 // sectionHeader is one settings section's heading: the title plus a hairline

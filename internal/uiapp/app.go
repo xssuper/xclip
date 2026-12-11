@@ -17,6 +17,7 @@ import (
 	"tiez/internal/clipops"
 	"tiez/internal/clipwatch"
 	"tiez/internal/i18n"
+	"tiez/internal/imps"
 	"tiez/internal/mqttsvc"
 	"tiez/internal/platwin"
 	"tiez/internal/store"
@@ -94,6 +95,9 @@ type App struct {
 	// stickers are the open desktop sticker windows (P5); each holds its
 	// model so a close can drop it.
 	stickers []*StickerModel
+	// importReport is the last Ditto import's outcome (P5), shown by the
+	// settings data group's import result line.
+	importReport *imps.Report
 }
 
 // Version reports the running version: the injected release version, or
@@ -625,6 +629,8 @@ func (a *App) openSettings() {
 	}
 	a.settingsModel.DataDir = a.DataDir
 	a.settingsModel.OpenDataFolder = func() { _ = app.OpenPath(a.DataDir) }
+	a.settingsModel.OpenImport = a.openImport
+	a.settingsModel.ImportReport = func() *imps.Report { return a.importReport }
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 720},
 		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
 	if err != nil {

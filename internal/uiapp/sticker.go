@@ -5,6 +5,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"tiez/internal/i18n"
+	"tiez/internal/imps"
 	"tiez/internal/store"
 	"tiez/internal/thumbs"
 )
@@ -54,6 +55,42 @@ func stickerBitmap(e store.Entry) *ui.Bitmap {
 		return nil
 	}
 	return &bm
+}
+
+// openImport runs the Ditto import: it probes the known Ditto locations, and
+// when one is found imports it; otherwise it opens a file picker for a .db.
+// The report lands on a.importReport and repaints (P5).
+func (a *App) openImport() {
+	var path string
+	if sources := imps.DiscoverSources(); len(sources) > 0 {
+		path = sources[0].Path
+	} else {
+		paths, err := app.OpenFiles(app.OpenFileOptions{
+			Title:   i18n.T("third_party_import_choose"),
+			Filters: []app.FileFilter{{Name: i18n.T("third_party_import_file_type"), Pattern: "*.db"}},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		path = paths[0]
+	}
+	if !imps.CanImport(path) {
+		a.importReport = &imps.Report{Source: path, Warnings: []string{i18n.T("third_party_import_not_detected")}}
+		a.invalidate()
+		return
+	}
+	rep, err := imps.Import(a.Store, a.DataDir, path, func(r imps.Report) {
+		cp := r
+		a.importReport = &cp
+		a.invalidate()
+	})
+	if err != nil {
+		a.importReport = &imps.Report{Source: path, Warnings: []string{err.Error()}}
+	} else {
+		a.importReport = &rep
+	}
+	a.main.Refresh()
+	a.invalidate()
 }
 
 // openSticker pins an image entry to the desktop in a frameless, always-on-top

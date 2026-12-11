@@ -9,6 +9,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"tiez/internal/i18n"
+	"tiez/internal/imps"
 	"tiez/internal/platwin"
 	"tiez/internal/store"
 )
@@ -674,5 +675,21 @@ func TestSectionHeadersHaveDividers(t *testing.T) {
 	}
 	if dividers < heads {
 		t.Fatalf("%d dividers for %d headings; a section lost its divider", dividers, heads)
+	}
+}
+
+func TestImportReportLine(t *testing.T) {
+	// The data group's import result renders the report's counts.
+	rep := &imps.Report{Source: "C:/Ditto/Ditto.db", Scanned: 10, Imported: 6, Duplicates: 3, Unsupported: 1, Failed: 0}
+	line := importReportLine(rep)
+	for _, want := range []string{"C:/Ditto/Ditto.db", "6", "3", "1"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("report line %q missing %q", line, want)
+		}
+	}
+	// Warnings append.
+	rep.Warnings = []string{"lID 7: boom"}
+	if !strings.Contains(importReportLine(rep), "boom") {
+		t.Fatal("warning missing from the report line")
 	}
 }
