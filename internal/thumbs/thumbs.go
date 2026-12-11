@@ -33,7 +33,9 @@ const MaxSide = 320
 // the aspect ratio; returns the scaled size.
 func FitWithin(width, height, maxSide int) (int, int) {
 	if width <= 0 || height <= 0 {
-		return width, height
+		// Callers lay out by width and divide by it: a 0 edge would reach
+		// image.NewNRGBA as a zero-stride bitmap. Clamp to 1px.
+		return max(width, 1), max(height, 1)
 	}
 	longest := max(width, height)
 	if longest <= maxSide {

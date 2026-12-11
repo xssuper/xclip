@@ -7,7 +7,6 @@ package store
 
 import (
 	"fmt"
-	"strings"
 )
 
 // Tombstone is one deleted content's marker: peers delete the same key.
@@ -90,16 +89,6 @@ func (s *Store) ReplaceLocalSyncIndex(m map[string]string) error {
 	return tx.Commit()
 }
 
-// recordTombstoneForEntry is Delete's hook: a hashed entry's deletion travels
-// to peers as a tombstone. Entries without a hash (image paths, session
-// entries) leave none, as XClip's does.
-func (s *Store) recordTombstoneForEntry(e Entry, at int64) error {
-	if e.ContentHash == 0 || e.ContentType == "" {
-		return nil
-	}
-	return s.RecordTombstone(e.ContentType, e.ContentHash, at)
-}
-
 // entryHash loads the hash Delete needs before the row goes (the Get path
 // would re-read every column; this reads the two it keys on).
 func (s *Store) entryHash(id int64) (string, int64, error) {
@@ -136,5 +125,3 @@ func (s *Store) tombstonePurge(before int64) (int64, error) {
 	}
 	return res.RowsAffected()
 }
-
-var _ = strings.TrimSpace

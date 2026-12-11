@@ -34,7 +34,9 @@ func TestFitWithin(t *testing.T) {
 		{800, 1000, 320, 256, 320},
 		{100, 50, 320, 100, 50},
 		{320, 320, 320, 320, 320},
-		{0, 0, 320, 0, 0},
+		// A zero edge clamps to 1px: callers divide by the width, and a
+		// zero-stride bitmap breaks the layout.
+		{0, 0, 320, 1, 1},
 	}
 	for _, c := range cases {
 		gw, gh := FitWithin(c.w, c.h, c.max)

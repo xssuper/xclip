@@ -3,6 +3,7 @@ package clipops
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // SensitiveInfo is the privacy-protection configuration the pipeline reads
@@ -69,22 +70,27 @@ func ContainsSensitiveInfo(text string, cfg SensitiveInfo) bool {
 // looksLikePassword is the XClip password heuristic: 8–64 characters, no
 // spaces or newlines, upper + lower + digit + special all present.
 func looksLikePassword(text string) bool {
-	if len(text) < 8 || len(text) > 64 {
-		return false
-	}
-	if strings.ContainsAny(text, " \n") {
+	// 8–64 CHARACTERS (runes): counting bytes rejected a 30-character Chinese
+	// password (90 bytes) the comment says is fine.
+	runes := []rune(text)
+	if len(runes) < 8 || len(runes) > 64 {
 		return false
 	}
 	var upper, lower, digit, special bool
-	for _, r := range text {
+	for _, r := range runes {
 		switch {
+		case unicode.IsSpace(r):
+			// Whitespace of ANY kind disqualifies (the old check missed tab).
+			return false
 		case r >= 'A' && r <= 'Z':
 			upper = true
 		case r >= 'a' && r <= 'z':
 			lower = true
 		case r >= '0' && r <= '9':
 			digit = true
-		default:
+		case r < unicode.MaxASCII && (!unicode.IsLetter(r) && !unicode.IsDigit(r)):
+			// "Special" is ASCII punctuation only: every CJK rune used to count
+			// as one, so a pure Chinese+digit string read as a password.
 			special = true
 		}
 	}

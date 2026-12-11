@@ -56,7 +56,6 @@ type Watcher struct {
 
 	read     Reader
 	seq      Sequence
-	seqMu    sync.Mutex
 	lastSeq  int64
 	ownWrite bool
 
@@ -112,6 +111,16 @@ func (w *Watcher) MarkOwnWrite() {
 // Start registers the platform clipboard listener and captures the current
 // clipboard once. Calling Start after Stop restarts the worker.
 func (w *Watcher) Start() error {
+	w.mu.Lock()
+	// Retire a live loop first: Start->Start without Stop left the old worker
+	// blocked on its own (now unreachable) done channel, so Stop's wg.Wait only
+	// returned once the NEXT event woke it.
+	if !w.stopped {
+		close(w.done)
+		w.stopped = true
+	}
+	w.mu.Unlock()
+	w.wg.Wait()
 	w.mu.Lock()
 	w.stopped = false
 	w.done = make(chan struct{})
@@ -209,6 +218,10 @@ func (w *Watcher) capture() {
 		return
 	}
 
+	// One clipboard read per event: the dedup check below and the capture that
+	// follows used to each call read(), decoding a large image twice.
+	state := read()
+
 	// Sequence dedup: an event queued while a slow capture ran carries the
 	// same sequence number as the one already captured. A platform without a
 	// counter (seqFn returns 0) never dedups — every event is a real change.
@@ -225,7 +238,7 @@ func (w *Watcher) capture() {
 			// change the payload without the platform counter moving, so a
 			// changed payload always captures (XClip drops genuine duplicates
 			// by payload hash in the pipeline's dedup stage).
-			if same && w.lastPayload == payloadOf(read()) {
+			if same && w.lastPayload == payloadOf(state) {
 				// The review's minor #17: keep lastPayload fresh on this
 				// path too — a programmatic payload change without the
 				// platform counter moving must not leave it stale.
@@ -238,7 +251,6 @@ func (w *Watcher) capture() {
 		return
 	}
 
-	state := read()
 	w.mu.Lock()
 	w.lastPayload = payloadOf(state)
 	w.mu.Unlock()
@@ -281,7 +293,12 @@ func payloadOf(state ClipState) string {
 		body = state.Files[0]
 	}
 	if body == "" && len(state.ImageBytes) > 0 {
-		body = string(state.ImageBytes[:min(len(state.ImageBytes), 64)])
+		// The fingerprint must distinguish two large images that share a header:
+		// hash the WHOLE payload's length (and a tail sample), not the length of
+		// the 64-byte prefix — otherwise every big GIF looks identical.
+		body = itoaPayload(len(state.ImageBytes)) + ":" +
+			string(state.ImageBytes[:min(len(state.ImageBytes), 64)]) + ":" +
+			string(tailBytes(state.ImageBytes, 32))
 	}
 	return string(rune(state.Kind)) + ":" + itoaPayload(len(body)) + ":" + body
 }
@@ -298,4 +315,12 @@ func itoaPayload(n int) string {
 		n /= 10
 	}
 	return string(b[i:])
+}
+
+// tailBytes returns the last n bytes (fewer when the slice is shorter).
+func tailBytes(b []byte, n int) []byte {
+	if len(b) <= n {
+		return b
+	}
+	return b[len(b)-n:]
 }

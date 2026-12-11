@@ -15,9 +15,6 @@ import (
 const (
 	TextPreviewMaxChars  = 500
 	TextPreviewTruncated = TextPreviewMaxChars - 3
-	HTMLPreviewMaxChars  = 5000
-	HTMLPreviewMaxRows   = 10
-	RemoteImageMaxBytes  = 8 * 1024 * 1024
 )
 
 const richTextPreviewFallback = "[Rich Text Content]"

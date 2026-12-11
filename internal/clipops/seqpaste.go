@@ -75,5 +75,3 @@ func QuickPasteIndex(modifier, key string) (int, bool) {
 	}
 	return -1, false
 }
-
-var _ = store.Entry{}

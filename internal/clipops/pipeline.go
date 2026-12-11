@@ -1,6 +1,7 @@
 package clipops
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,7 +148,11 @@ func (p *Pipeline) transform(e *store.Entry, in CaptureInput) {
 			ext = normaliseImageExt(in.ImagesExt)
 		}
 		path, err := store.WriteAttachment(filepath.Join(storageRoot, "attachments"), in.ImageBytes, ext)
-		if err == nil {
+		if err != nil {
+			// Without this the entry is stored with Content="" and IsExternal=true:
+			// every later paste and thumbnail fails silently.
+			log.Printf("clipops: write image attachment: %v", err)
+		} else {
 			e.Content = path
 			e.IsExternal = true
 			e.ImageHash = int64(stablehash.Bytes(in.ImageBytes))
