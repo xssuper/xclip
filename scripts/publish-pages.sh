@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# publish-pages.sh — publish build/ (the signed feed + archives) to the
+# gh-pages branch, which GitHub serves as the project's Pages site.
+#
+# The feed's asset URLs are absolute (viva feed -base-url), so the base URL in
+# make-feed.sh must match where this branch is served:
+#   https://<user>.github.io/<repo>/
+#
+# Usage: scripts/publish-pages.sh
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+PAGES_DIR="$REPO_ROOT/.pages-build"
+
+rm -rf "$PAGES_DIR"
+mkdir -p "$PAGES_DIR"
+
+# Copy the feed and the archives (not the exe or stray files).
+cp build/latest.json build/latest.json.sig "$PAGES_DIR/"
+cp build/*.zip "$PAGES_DIR/" 2>/dev/null || true
+cp build/*.exe "$PAGES_DIR/" 2>/dev/null || true
+
+# Publish via a temporary worktree on gh-pages (orphan, no history churn).
+GIT_DIR="$(cd "$(git rev-parse --git-dir)" && pwd -P)"
+BRANCH="gh-pages"
+
+if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+  git worktree add "$PAGES_DIR/wt" "$BRANCH" 2>/dev/null || \
+    git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
+else
+  git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
+fi
+
+# Replace the worktree's content with the fresh build output.
+find "$PAGES_DIR/wt" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+cp "$PAGES_DIR"/latest.json "$PAGES_DIR"/latest.json.sig "$PAGES_DIR/wt/"
+cp "$PAGES_DIR"/wt/../latest.json "$PAGES_DIR/wt/" 2>/dev/null || true
+for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe; do
+  [[ -e "$f" ]] && cp "$f" "$PAGES_DIR/wt/"
+done
+
+cd "$PAGES_DIR/wt"
+git add -A
+if ! git diff --cached --quiet; then
+  git -c user.name=shrs -c user.email=shrs@local commit -m "pages: feed + archives ($(date -u +%Y-%m-%dT%H:%MZ))"
+  git push origin "$BRANCH"
+  echo "published gh-pages: $(ls *.json *.sig *.zip 2>/dev/null | tr '\n' ' ')"
+else
+  echo "gh-pages unchanged"
+fi
+
+cd "$REPO_ROOT"
+git worktree remove "$PAGES_DIR/wt" --force 2>/dev/null || true
+rm -rf "$PAGES_DIR"

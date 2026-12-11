@@ -37,16 +37,21 @@ icon 为 `assets/icon.png`（128×128 RGB PNG；若出现 `bad filter type` 警�
 go tool viva update-keygen
 
 # 为 build/ 下的归档签名生成 latest.json + latest.json.sig：
-go tool viva feed -base-url https://xssuper.github.io/xclip/ -key update.key
+go tool viva feed -base-url https://xssuper.github.io/xclip -key update.key
 
 # 或一键（package + feed）：
 bash scripts/make-feed.sh          # nsis+zip
 bash scripts/make-feed.sh --zip    # 仅 zip（无 NSIS 时）
+
+# 发布到 GitHub Pages（gh-pages 分支 = feed + 归档）：
+bash scripts/make-feed.sh --zip --pages
+#   或单独：bash scripts/publish-pages.sh
+# Pages 站点 = https://xssuper.github.io/xclip/（feedURL 常量指向其 latest.json）。
 ```
 
 feed 的公钥（`viva update-keygen` 输出的 public 一行）写进
 `internal/uiapp/update.go` 的 `feedPublicKey`；feed URL 是 `feedURL` 常量
-（`https://xssuper.github.io/xclip/api/v1/latest.json`，GitHub Pages；换域名时改 `feedURL` 常量与脚本 `BASE_URL`）。`update.New` 要求至少一把
+（`https://xssuper.github.io/xclip/latest.json`，GitHub Pages 的 gh-pages 分支；换域名时改 `feedURL` 常量与 `make-feed.sh` 的 `BASE_URL`）。`update.New` 要求至少一把
 公钥并总是验签——公钥与 feed 不匹配时 `Check` 记日志并保持静默，不崩溃。
 
 ## 质量门（提交前必跑）

@@ -16,7 +16,7 @@ import (
 // Ed25519-signed latest.json + .sig, produced by `viva feed`. It defaults to
 // the project's GitHub Pages; change it (and re-run scripts/make-feed.sh) when
 // the feed moves to another domain.
-const feedURL = "https://xssuper.github.io/xclip/api/v1/latest.json"
+const feedURL = "https://xssuper.github.io/xclip/latest.json"
 
 // feedPublicKey is the feed's Ed25519 public key (base64 or hex). update.New
 // requires at least one key, so a development build (Task 11 has not deployed

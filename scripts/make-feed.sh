@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/d/Hermeswork/go/bin:$PATH"
 
-BASE_URL="${TIEZ_FEED_BASE_URL:-https://xssuper.github.io/xclip/api/v1}"
+BASE_URL="${XCLIP_FEED_BASE_URL:-https://xssuper.github.io/xclip}"
 KEY_FILE="${VIVA_UPDATE_KEY:-update.key}"
 FORMATS="nsis,zip"
 
@@ -40,3 +40,9 @@ ls -la build/latest.json build/latest.json.sig 2>/dev/null || true
 echo "public key (put into feedPublicKey):"
 go tool viva update-keygen -show-public 2>/dev/null || \
   grep -o 'public.*' <<<"$(go tool viva update-keygen 2>&1 | tail -3)" || true
+
+# --pages: publish build/ (feed + archives) to the gh-pages branch.
+if [[ "${1:-}" == "--pages" || "${2:-}" == "--pages" ]]; then
+  echo "== pages =="
+  ./scripts/publish-pages.sh
+fi
