@@ -323,7 +323,9 @@ func (m *MainModel) TimeLabel(e store.Entry) string {
 	now := time.Now()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	if ts.After(today) {
-		return ts.Format("15:04")
+		// Seconds matter for a clipboard: two copies minutes apart are
+		// different records, and "15:04" twice in a row reads like a duplicate.
+		return ts.Format("15:04:05")
 	}
 	yesterday := today.AddDate(0, 0, -1)
 	if ts.After(yesterday) {

@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -345,8 +346,8 @@ func TestTimeLabel(t *testing.T) {
 	m, _ := newMain(t)
 	now := nowMillis()
 	today := store.Entry{SortAt: now}
-	if got := m.TimeLabel(today); !strings.Contains(got, ":") {
-		t.Fatalf("today label = %q, want HH:MM", got)
+	if got := m.TimeLabel(today); !regexp.MustCompile(`^\d{2}:\d{2}:\d{2}$`).MatchString(got) {
+		t.Fatalf("today label = %q, want HH:MM:SS", got)
 	}
 	// "Yesterday" is a calendar day, not a 24h window: pick midday of the
 	// previous day so the label does not depend on the hour the test runs
