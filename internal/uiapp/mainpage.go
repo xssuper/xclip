@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"xclip/internal/i18n"
@@ -179,10 +180,12 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 			// Content: the preview, ellipsised to one line.
 			ui.Text(c, preview).Ellipsis().FontSize(13)
 		})
-		// Per-row actions: copy, pin, delete. Ghost icon buttons; the tooltips
-		// name them. Each fires the model's action and repaints.
-		ui.Row(c).Gap(4).Items(ui.Center).Children(func() {
-			if ui.Button(c, "⧉").Ghost().Tooltip(i18nT("copy")).Clicked() {
+		// Per-row actions: copy, pin, delete — Lucide vector glyphs (not emoji,
+		// which render as clashing coloured blobs). Each icon is a Hit so it is
+		// clickable and carries the tooltip naming the action; the muted tint
+		// keeps them quiet until the row is the focus.
+		ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
+			if iconAction(c, iconCopy, "copy", theme) {
 				_ = m.CopyEntry(e)
 				if m.Notify != nil {
 					m.Notify(i18nT("app_name"), i18nT("copied_to_clipboard"))
@@ -195,13 +198,13 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 			if e.IsPinned {
 				pinLabel = i18nT("unpin")
 			}
-			if ui.Button(c, "📌").Ghost().Tooltip(pinLabel).Clicked() {
+			if iconAction(c, iconPin, pinLabel, theme) {
 				m.TogglePin(e)
 				if m.OnChange != nil {
 					m.OnChange()
 				}
 			}
-			if ui.Button(c, "🗑").Ghost().Tooltip(i18nT("delete")).Clicked() {
+			if iconAction(c, iconTrash, "delete", theme) {
 				m.DeleteEntry(e)
 				if m.OnChange != nil {
 					m.OnChange()
@@ -273,6 +276,17 @@ func typeName(t string) string {
 func i18nT(key string) string { return i18n.T(key) }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// iconAction paints one row action glyph (a Lucide vector icon) as a clickable,
+// tooltip-bearing control, and reports whether it was clicked this frame. The
+// glyph is muted at rest and takes the foreground tint on hover so the row's
+// actions stay quiet until reached for.
+func iconAction(c ui.C, icon gfx.Icon, tooltip string, theme ui.Theme) bool {
+	box := ui.Icon(c, icon).Size(15, 15).Color(theme.MutedForeground)
+	box = box.Hit(ui.ID(c), tooltip).Tooltip(tooltip)
+	box = box.Hover(ui.Look{}.Color(theme.Foreground))
+	return box.Clicked()
+}
 
 func typeSearchPlaceholder() string { return i18n.T("search_placeholder") }
 
