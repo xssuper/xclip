@@ -38,6 +38,8 @@ type CaptureInput struct {
 // endings, image externalisation) → Dedup (merge into an existing entry) →
 // Persistence (DB row, or session history when persistence is off).
 type Pipeline struct {
+	// MaxHistory caps the persisted history (0 = unbounded); trim() applies it.
+	MaxHistory int
 	Store      *store.Store
 	DataDir    string
 	Dedup      bool
@@ -406,7 +408,19 @@ func (p *Pipeline) persist(e *store.Entry, merged bool, in CaptureInput) error {
 		return err
 	}
 	e.ID = id
+	p.trim()
 	return nil
+}
+
+// trim enforces MaxHistory: the oldest entries go first, and pinned or tagged
+// ones survive (they are the ones a user marked as worth keeping). MaxHistory
+// was read, saved and reset but never APPLIED, so the history grew without
+// bound — XClip's max_history is a real cap.
+func (p *Pipeline) trim() {
+	if p.MaxHistory <= 0 {
+		return
+	}
+	_, _ = p.Store.TrimTo(p.MaxHistory)
 }
 
 // SweepSession deletes session attachments no session entry references.

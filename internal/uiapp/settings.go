@@ -664,6 +664,11 @@ func (m *SettingsModel) Page(c ui.C) {
 				changed = true
 			}
 			switchWithHint(c, &m.Store.Persistence, i18n.T("persistent_storage"), i18n.T("persistent_storage_hint"))
+			// The history cap: it was stored and reset but had no control, so a
+			// user could not see or change how much history is kept.
+			if m.numberSetting(c, &m.Store.MaxHistory, i18n.T("max_history"), 0, 100000, i18n.T("max_history_hint")) {
+				changed = true
+			}
 			if m.toggle("captureFiles", &m.Store.CaptureFiles, nil) {
 				changed = true
 			}

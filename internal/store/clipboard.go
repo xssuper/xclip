@@ -290,6 +290,50 @@ func (s *Store) SetTags(id int64, tags []string) error {
 	return tx.Commit()
 }
 
+// TrimTo deletes the oldest entries until at most `keep` remain, sparing the
+// pinned and tagged ones (a user marked those as worth keeping). It returns
+// how many rows went. Called after every insert with the configured cap: the
+// history otherwise grew without bound.
+func (s *Store) TrimTo(keep int) (int, error) {
+	if keep <= 0 {
+		return 0, nil
+	}
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM clipboard_history`).Scan(&total); err != nil {
+		return 0, err
+	}
+	if total <= keep {
+		return 0, nil
+	}
+	rows, err := s.db.Query(`SELECT id FROM clipboard_history
+		WHERE is_pinned = 0 AND (tags = '' OR tags = '[]')
+		ORDER BY sort_at ASC, id ASC LIMIT ?`, total-keep)
+	if err != nil {
+		return 0, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, id := range ids {
+		if err := s.Delete(id); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
+}
+
 // TagEditsSince returns the entries whose tags were edited at or after the
 // given time, oldest tag edit first. The sync cursor needs them: SetTags does
 // not move sort_at, so a pure tag edit falls outside a time-window query and

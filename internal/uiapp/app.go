@@ -757,6 +757,16 @@ func (a *App) openEmojiPanel() {
 		return app.SetClipboardImage(data)
 	}
 	model.RemoveFavourite = func(path string) { model.RemoveFavorite(path) }
+	// Favourite the image currently on the clipboard: the only way IN to the
+	// favourites page (AddFavorite had no production caller).
+	model.AddFromClipboard = func() error {
+		data, err := app.ClipboardImagePNG()
+		if err != nil || len(data) == 0 {
+			return fmt.Errorf("uiapp: no image on the clipboard")
+		}
+		_, err = model.AddFavorite(data, "png")
+		return err
+	}
 	model.OnChange = func() { a.invalidate() }
 	if a.emojiWindow != nil {
 		a.emojiWindow.Show()
@@ -934,6 +944,9 @@ func (a *App) applyPipelineSettings() {
 	}
 	a.Pipeline.Dedup = a.settings.Dedup
 	a.Pipeline.Persistent = a.settings.Persistence
+	// The history cap: read, saved and reset by the settings, never applied
+	// until now — the persisted history grew without bound.
+	a.Pipeline.MaxHistory = a.settings.MaxHistory
 	a.Pipeline.Privacy = clipops.SensitiveInfo{
 		Enabled:     a.settings.PrivacyProtection,
 		Kinds:       a.settings.PrivacyKinds,

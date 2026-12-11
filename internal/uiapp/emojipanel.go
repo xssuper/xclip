@@ -30,6 +30,10 @@ type EmojiPanelModel struct {
 	// RemoveFavourite drops a favourite cell (the app wires it to the
 	// model's RemoveFavorite); nil hides the remove button.
 	RemoveFavourite func(path string)
+
+	// AddFromClipboard favours whatever image is on the clipboard now (the app
+	// wires it); without it the favourites page could only remove.
+	AddFromClipboard func() error
 	// OnChange repaints.
 	OnChange func()
 }
@@ -148,8 +152,22 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 	if len(m.Favorites) == 0 {
 		ui.Column(c).Fill().Items(ui.Center).Children(func() {
 			ui.Text(c, i18n.T("emoji_favorites_empty")).Muted()
+			// AddFavorite had no production caller, so a new user's favourites
+			// page stayed empty forever: give them a way to add one.
+			if m.AddFromClipboard != nil && ui.Button(c, i18n.T("emoji_favourite_clipboard")).Ghost().Clicked() {
+				if err := m.AddFromClipboard(); err == nil && m.OnChange != nil {
+					m.OnChange()
+				}
+			}
 		})
 		return
+	}
+	// With favourites present, the same action stays reachable from the header.
+	if m.AddFromClipboard != nil &&
+		ui.Button(c, i18n.T("emoji_favourite_clipboard")).Ghost().Clicked() {
+		if err := m.AddFromClipboard(); err == nil && m.OnChange != nil {
+			m.OnChange()
+		}
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Grid(c, 64).Gap(6).Children(func() {
