@@ -19,6 +19,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/d/Hermeswork/go/bin:$PATH"
 
+# NSIS (for the --format nsis installer). viva finds makensis on PATH or via
+# NSIS_HOME; point it at a local install when the system has none.
+if [[ -z "${NSIS_HOME:-}" ]]; then
+  for cand in "/d/Program Files (x86)/NSIS" "/c/Program Files (x86)/NSIS" "/c/Program Files/NSIS"; do
+    [[ -x "$cand/makensis.exe" ]] && export NSIS_HOME="$cand" && break
+  done
+fi
+[[ -n "${NSIS_HOME:-}" ]] && export PATH="$NSIS_HOME:$PATH"
+
 BASE_URL="${XCLIP_FEED_BASE_URL:-https://xssuper.github.io/xclip}"
 KEY_FILE="${VIVA_UPDATE_KEY:-update.key}"
 FORMATS="nsis,zip"

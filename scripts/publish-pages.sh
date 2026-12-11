@@ -27,8 +27,7 @@ mkdir -p "$PAGES_DIR"
 
 # Copy the feed, the archives and the icon (not the exe or stray files).
 cp build/latest.json build/latest.json.sig "$PAGES_DIR/"
-cp build/*.zip "$PAGES_DIR/" 2>/dev/null || true
-cp build/*.exe "$PAGES_DIR/" 2>/dev/null || true
+cp build/*.zip build/*.exe build/*setup.exe "$PAGES_DIR/" 2>/dev/null || true
 cp assets/icon.png assets/icon-256.png "$PAGES_DIR/" 2>/dev/null || true
 
 # Publish via a temporary worktree on gh-pages (orphan, no history churn).
@@ -48,7 +47,7 @@ git -C "$PAGES_DIR/wt" symbolic-ref "HEAD" "refs/heads/$BRANCH"
 find "$PAGES_DIR/wt" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp "$PAGES_DIR"/latest.json "$PAGES_DIR"/latest.json.sig "$PAGES_DIR/wt/"
 cp "$PAGES_DIR"/icon.png "$PAGES_DIR"/icon-256.png "$PAGES_DIR/wt/" 2>/dev/null || true
-for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe; do
+for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe "$PAGES_DIR"/*setup.exe; do
   [[ -e "$f" ]] && cp "$f" "$PAGES_DIR/wt/"
 done
 
@@ -64,14 +63,25 @@ try:
 except Exception:
     pass
 zips = sorted(os.path.basename(p) for p in glob.glob(os.path.join(pages, "*.zip")))
-zip_href = zips[0] if zips else "latest.json"
-zip_name = zips[0] if zips else ""
+installers = sorted(os.path.basename(p) for p in glob.glob(os.path.join(pages, "*setup.exe")))
 base = "https://xssuper.github.io/xclip/"
+# The hero CTA and the download list: the installer first when present, else the
+# portable zip; both are listed when both exist.
+primary = installers[0] if installers else (zips[0] if zips else "latest.json")
+items = []
+if installers:
+    items.append('      <a href="%s"><span>Windows 安装版（NSIS）</span><span class="meta">%s · v%s</span></a>'
+                 % (installers[0], installers[0], version))
+for z in zips:
+    label = "Windows 安装版（NSIS）" if z in installers else "Windows 便携版（zip）"
+    items.append('      <a href="%s"><span>%s</span><span class="meta">%s · v%s</span></a>'
+                 % (z, label, z, version))
+download_items = "\n".join(items) if items else '      <a href="latest.json"><span>下载</span><span class="meta">v%s</span></a>' % version
 with open("web/index.html", encoding="utf-8") as f:
     html = f.read()
 html = html.replace("@@VERSION@@", version)
-html = html.replace("@@ZIP_HREF@@", zip_href)
-html = html.replace("@@ZIP_NAME@@", zip_name)
+html = html.replace("@@DOWNLOAD_HREF@@", primary)
+html = html.replace("@@DOWNLOAD_ITEMS@@", download_items)
 with open(os.path.join(pages, "wt", "index.html"), "w", encoding="utf-8") as f:
     f.write(html)
 
@@ -85,8 +95,11 @@ if os.path.exists(readme_src):
     with open(readme_src, encoding="utf-8") as f:
         readme = f.read()
     readme = readme.replace("@@VERSION@@", version)
-    readme = readme.replace("@@ZIP_NAME@@", zip_name)
-    readme = readme.replace("@@ZIP_URL@@", base + zip_href)
+    readme = readme.replace("@@ZIP_NAME@@", zips[0] if zips else "latest.json")
+    readme = readme.replace("@@ZIP_URL@@", base + (zips[0] if zips else "latest.json"))
+    inst = installers[0] if installers else ""
+    readme = readme.replace("@@INSTALLER_NAME@@", inst)
+    readme = readme.replace("@@INSTALLER_URL@@", base + inst)
     with open(os.path.join(pages, "wt", "README.md"), "w", encoding="utf-8") as f:
         f.write(readme)
     with open(os.path.join(pages, "readme.rendered.md"), "w", encoding="utf-8") as f:
