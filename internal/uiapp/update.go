@@ -37,13 +37,19 @@ func (a *App) updateClient() *update.Client {
 }
 
 // updateClientWith builds a client against an explicit feed URL (tests point
-// it at an httptest server).
+// it at an httptest server). A checkout build reports "devel", which is not a
+// semver the update client accepts: fall back to the lowest version so the
+// client builds and simply never reports an update for a development build.
 func (a *App) updateClientWith(url string) *update.Client {
+	current := a.Version()
+	if current == "" || current == "devel" {
+		current = "v0.0.0"
+	}
 	cfg := update.Config{
 		FeedURL: url,
 		App:     appID,
 		Channel: updateChannel,
-		Current: a.Version(),
+		Current: current,
 	}
 	// A test feed server speaks TLS with a self-signed certificate; trust it
 	// so Check can reach it (production uses the default HTTPS client).

@@ -417,9 +417,12 @@ func (a *App) notify(title, body string) {
 // onCaptured runs on the watcher's worker goroutine: hand the entry to the
 // window thread, then repaint.
 func (a *App) onCaptured(entry store.Entry, merged bool) {
-	// The copy feedback (XClip's play_ui_sound on a captured copy).
-	a.playCopySound()
+	// The copy feedback (XClip's play_ui_sound on a captured copy) runs on the
+	// window thread with the update: onCaptured is the watcher's worker
+	// goroutine, and keeping every UI touch there removes the one cross-thread
+	// path that could re-enter a paint mid-declaration.
 	update := func() {
+		a.playCopySound()
 		a.main.Refresh()
 		a.invalidate()
 	}
