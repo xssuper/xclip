@@ -587,6 +587,7 @@ var packen = map[string]string{
 	"native_palette_saturation":              "Saturation",
 	"new_tag_name":                           "Enter new tag name",
 	"new_version_found":                      "New Version Found",
+	"update_up_to_date":                      "Up to date",
 	"no_items":                               "No items",
 	"no_matching_apps":                       "No matching applications found",
 	"no_records":                             "No records found",

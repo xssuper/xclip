@@ -1,0 +1,131 @@
+package uiapp
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"log"
+	"os"
+
+	"github.com/vivaui/viva/update"
+
+	"tiez/internal/i18n"
+)
+
+// feedURL is the signed update feed (spec ruling #6: name666.top serves an
+// Ed25519-signed latest.json + .sig, produced by `viva feed`).
+const feedURL = "https://tiez.name666.top/api/v1/latest.json"
+
+// feedPublicKey is the feed's Ed25519 public key (base64 or hex). update.New
+// requires at least one key, so a development build (Task 11 has not deployed
+// the feed yet) carries a placeholder the real feed will not match — Check
+// then logs and stays quiet rather than crashing. Task 11 replaces it with the
+// deployed feed's key.
+const feedPublicKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
+// appID is the feed's application identifier (viva.toml [app] id).
+const appID = "name.tiez.tiez"
+
+// updateChannel is the release channel the app follows.
+const updateChannel = "stable"
+
+// updateClient builds the viva update client for this install.
+func (a *App) updateClient() *update.Client {
+	return a.updateClientWith(feedURL)
+}
+
+// updateClientWith builds a client against an explicit feed URL (tests point
+// it at an httptest server).
+func (a *App) updateClientWith(url string) *update.Client {
+	cfg := update.Config{
+		FeedURL: url,
+		App:     appID,
+		Channel: updateChannel,
+		Current: a.Version(),
+	}
+	// A test feed server speaks TLS with a self-signed certificate; trust it
+	// so Check can reach it (production uses the default HTTPS client).
+	if a.testFeedHTTP != nil {
+		cfg.HTTP = a.testFeedHTTP
+	}
+	if a.testPublicKey != nil {
+		cfg.PublicKeys = []ed25519.PublicKey{a.testPublicKey}
+	} else if feedPublicKey != "" {
+		if key, err := update.ParsePublicKey(feedPublicKey); err == nil {
+			cfg.PublicKeys = []ed25519.PublicKey{key}
+		} else {
+			log.Printf("tiez: update key: %v", err)
+		}
+	}
+	client, err := update.New(cfg)
+	if err != nil {
+		log.Printf("tiez: update client: %v", err)
+		return nil
+	}
+	return client
+}
+
+// checkForUpdate is the tray's 检查更新: fetch the feed, and when a newer
+// release exists, download its Windows NSIS archive and install it (quitting
+// into the installer). A feed that is not newer, unreachable, or unsigned for
+// this app is silent or a hint — never a crash.
+func (a *App) checkForUpdate() {
+	client := a.updateClient()
+	if client == nil {
+		return
+	}
+	feed, err := client.Check(context.Background())
+	if err != nil {
+		// Unreachable feed / bad signature / wrong app: log, stay quiet.
+		log.Printf("tiez: check update: %v", err)
+		return
+	}
+	if feed == nil {
+		a.notify(i18n.T("app_name"), i18n.T("update_up_to_date"))
+		return
+	}
+	asset, err := feed.Asset("windows", "amd64")
+	if err != nil {
+		log.Printf("tiez: update asset: %v", err)
+		return
+	}
+	a.notify(i18n.T("app_name"), i18n.T("new_version_found")+": "+feed.Latest.Version)
+	if err := a.installUpdate(asset, feed.Latest.Version, a.quit); err != nil {
+		if errors.Is(err, update.ErrManagedExternally) || errors.Is(err, update.ErrNotWritable) {
+			// A portable/managed install: point at the manual download.
+			a.notify(i18n.T("app_name"), i18n.T("update_error_message"))
+			return
+		}
+		log.Printf("tiez: install update: %v", err)
+	}
+}
+
+// installUpdate downloads the asset and installs it, quitting through quit.
+// It is a method so tests drive the ErrManagedExternally path without a real
+// download.
+func (a *App) installUpdate(asset update.Asset, version string, quit func()) error {
+	dir, err := os.MkdirTemp("", "tiez-update")
+	if err != nil {
+		return err
+	}
+	client := a.updateClient()
+	if client == nil {
+		return errors.New("uiapp: no update client")
+	}
+	// A portable (ZIP) install is owned by the package manager or the user:
+	// there is nothing to run an installer on, so report it as managed and let
+	// the caller fall back to a manual-download hint.
+	if asset.Format == update.FormatZIP {
+		return update.ErrManagedExternally
+	}
+	artifact, err := client.Download(context.Background(), asset, dir, nil)
+	if err != nil {
+		return err
+	}
+	return update.Install(update.InstallOptions{
+		Artifact: artifact,
+		Asset:    asset,
+		Version:  version,
+		App:      appID,
+	}, quit)
+}

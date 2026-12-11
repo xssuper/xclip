@@ -13,6 +13,8 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"crypto/ed25519"
+	"net/http"
 	"sync"
 	"tiez/internal/clipops"
 	"tiez/internal/clipwatch"
@@ -103,6 +105,14 @@ type App struct {
 	// outcome and error (P5), shown by the settings data group.
 	transferReport *xfer.Report
 	transferWarn   string
+	// notifyFn overrides the notification sink (P5 tests record updates'
+	// notifications); nil uses app.SendNotification.
+	notifyFn func(title, body string)
+	// testFeedHTTP is the HTTP client the update tests inject (a TLS-trusting
+	// client for the httptest feed server); nil uses the default.
+	testFeedHTTP *http.Client
+	// testPublicKey overrides the feed's verification key in the update tests.
+	testPublicKey ed25519.PublicKey
 }
 
 // Version reports the running version: the injected release version, or
@@ -381,6 +391,10 @@ func (a *App) invalidate() {
 }
 
 func (a *App) notify(title, body string) {
+	if a.notifyFn != nil {
+		a.notifyFn(title, body)
+		return
+	}
 	_ = app.SendNotification(app.Notification{Title: title, Body: body})
 }
 
@@ -463,7 +477,7 @@ func (a *App) trayConfig() app.StatusItemConfig {
 				{Title: i18n.T("tray_pause"), ID: "pause", Checked: a.paused, OnSelect: func() { a.togglePause() }},
 				{Title: i18n.T("clear_history"), ID: "clear", OnSelect: func() { a.clearFromTray() }},
 				{Separator: true},
-				{Title: i18n.T("tray_check_update"), ID: "update", Disabled: true},
+				{Title: i18n.T("tray_check_update"), ID: "update", OnSelect: func() { a.checkForUpdate() }},
 				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://tiez.name666.top/") }},
 				{Separator: true},
 				{Title: i18n.T("tray_quit"), ID: "quit", OnSelect: func() { a.quit() }},

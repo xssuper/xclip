@@ -587,6 +587,7 @@ var packtw = map[string]string{
 	"native_palette_saturation":              "濃淡",
 	"new_tag_name":                           "輸入新標籤名",
 	"new_version_found":                      "有新版本",
+	"update_up_to_date":                      "已是最新版本",
 	"no_items":                               "暫無紀錄",
 	"no_matching_apps":                       "沒找到應用，換個名稱試試",
 	"no_records":                             "沒找到紀錄，換個關鍵詞試試。",

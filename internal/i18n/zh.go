@@ -587,6 +587,7 @@ var packzh = map[string]string{
 	"native_palette_saturation":              "浓淡",
 	"new_tag_name":                           "输入新标签名",
 	"new_version_found":                      "有新版本",
+	"update_up_to_date":                      "已是最新版本",
 	"no_items":                               "暂无记录",
 	"no_matching_apps":                       "没找到应用，换个名称试试",
 	"no_records":                             "没找到记录，换个关键词试试。",
