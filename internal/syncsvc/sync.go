@@ -1,6 +1,7 @@
 package syncsvc
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -724,8 +725,20 @@ func (e *Engine) hydrateItemBlobs(item *Item) error {
 		}
 		if item.ContentType == "image" {
 			// Save as an attachment file and reference the path (XClip's
-			// save_image_to_file): the list renders images by path.
-			path, err := store.WriteAttachment(filepath.Join(e.cfg.DataDir, "attachments"), opened, imageMime(opened))
+			// save_image_to_file): the list renders images by path. The blob
+			// may hold either raw image bytes or the data URL the upload side
+			// built — decoding only the former wrote the base64 TEXT into an
+			// img_*.png, so the peer's "picture" was a text file and every
+			// image entry rendered blank. Decode the data URL first (TieZ's
+			// save_image_to_file does the same).
+			blob := opened
+			if text, isData := dataURLPayload(blob); isData {
+				decoded, derr := decodeBase64Any(text)
+				if derr == nil {
+					blob = decoded
+				}
+			}
+			path, err := store.WriteAttachment(filepath.Join(e.cfg.DataDir, "attachments"), blob, imageMime(blob))
 			if err != nil {
 				item.Content = string(opened) // fallback: the data URL itself
 			} else {
@@ -1478,6 +1491,19 @@ func sha256Hex(data []byte) string {
 		b[2*i+1] = hexDigits[v&0xf]
 	}
 	return string(b[:])
+}
+
+// dataURLPayload splits a "data:<mime>;base64,<payload>" blob into its payload
+// and reports whether the blob was a data URL at all.
+func dataURLPayload(blob []byte) (string, bool) {
+	if !bytes.HasPrefix(blob, []byte("data:")) {
+		return "", false
+	}
+	rest := string(blob[5:])
+	if i := strings.Index(rest, ","); i >= 0 {
+		return rest[i+1:], true
+	}
+	return rest, true
 }
 
 func imageMime(data []byte) string {

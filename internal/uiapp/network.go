@@ -103,6 +103,12 @@ func (a *App) wireNetwork() {
 			// and Run's reconnect must restore it.
 			client.OnConnect(func() {
 				_ = client.Subscribe(a.settings.MqttTopic)
+				// The sync-notice topic lives under a different MQTT root
+				// ("xclip-sync/v1/<hash>/changed"), so the clipboard topic's
+				// subscription does not cover it: without this the inbound
+				// webdav_changed notices never arrive and the realtime half of
+				// sync is dead (TieZ subscribes both).
+				_ = client.Subscribe(mqttsvc.NotificationTopic(a.settings.MqttTopic))
 			})
 			// The retained digest survives restarts (XClip's
 			// mqtt_last_retained_sha256).

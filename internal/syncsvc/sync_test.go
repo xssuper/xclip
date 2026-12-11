@@ -655,6 +655,16 @@ func TestImageHydrationWritesAttachment(t *testing.T) {
 	if _, err := os.Stat(peer.Content); err != nil {
 		t.Fatalf("hydrated image not a file: %q (%v)", peer.Content, err)
 	}
+	// The blob round-trip used to write the data URL's base64 TEXT into the
+	// img_*.png, so Stat passed while the peer's "picture" was a text file.
+	// Assert the magic bytes: the attachment must start with the PNG header.
+	got, err := os.ReadFile(peer.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) < 4 || got[0] != 0x89 || got[1] != 'P' || got[2] != 'N' || got[3] != 'G' {
+		t.Fatalf("hydrated image is not PNG bytes: %q...", string(got[:min(24, len(got))]))
+	}
 }
 
 func TestRichHTMLResourcesRewritten(t *testing.T) {

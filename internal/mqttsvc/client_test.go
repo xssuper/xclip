@@ -234,12 +234,22 @@ func TestConnectHandshake(t *testing.T) {
 	}
 	defer c.Close()
 	body := b.lastConnect(t)
-	// Spec order: flags, keepalive, client id, user, pass.
-	flags := body[0]
-	body = body[3:] // flags + keepalive
+	// Spec order: protocol name "MQTT", level 0x04, flags, keepalive, then the
+	// payload (client id, user, pass).
+	name, rest, ok := readString(body)
+	if !ok || name != "MQTT" {
+		t.Fatalf("protocol name = %q, want MQTT", name)
+	}
+	if len(rest) == 0 || rest[0] != 0x04 {
+		t.Fatalf("protocol level = %x, want 0x04 (3.1.1)", rest[0])
+	}
+	rest = rest[1:]
+	flags := rest[0]
+	rest = rest[3:] // flags (1) + keepalive (2)
 	if flags != 0xC2 {
 		t.Fatalf("connect flags = %x, want clean session + user + pass", flags)
 	}
+	body = rest
 	id, rest, ok := readString(body)
 	if !ok || id != "xclip_user" {
 		t.Fatalf("client id = %q", id)

@@ -215,8 +215,13 @@ func (c *Client) pingLoop(gen uint64) {
 
 // handshake sends CONNECT and waits for CONNACK.
 func (c *Client) handshake() error {
-	// MQTT 3.1.1 CONNECT variable header order: connect flags, keepalive,
-	// then the payload (client id, user, pass).
+	// MQTT 3.1.1 CONNECT variable header order: protocol name "MQTT",
+	// protocol level 0x04 (3.1.1), connect flags, keepalive, then the payload
+	// (client id, user, pass). The name and level were missing — conformant
+	// brokers (mosquitto/EMQX/NanoMQ) read the flags byte as the start of the
+	// protocol name, reject the packet as malformed and never answer CONNACK,
+	// so the handshake failed against every real broker while the fake broker
+	// (which parsed the same wrong layout) kept the tests green.
 	hasUser := c.cfg.User != ""
 	hasPass := c.cfg.Pass != ""
 	flags := byte(0x02) // clean session
@@ -227,6 +232,8 @@ func (c *Client) handshake() error {
 		flags |= 0x80
 	}
 	var body []byte
+	body = appendString(body, "MQTT")
+	body = appendByte(body, 0x04) // protocol level: 3.1.1
 	body = appendByte(body, flags)
 	body = appendUint16(body, uint16(keepAlive))
 	body = appendString(body, c.cfg.ClientID)
