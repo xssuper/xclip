@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"time"
 
 	"github.com/vivaui/viva/update"
 
@@ -71,6 +72,50 @@ func (a *App) updateClientWith(url string) *update.Client {
 		return nil
 	}
 	return client
+}
+
+// updateCheckDelay is how long after boot the automatic check waits: long
+// enough that startup (store open, clipboard capture, window show) is not
+// competing for the network, short enough that the user sees the notice in the
+// session they just started.
+const updateCheckDelay = 15 * time.Second
+
+// checkForUpdateAtBoot schedules one automatic check shortly after start-up.
+// It only NOTICES: a newer release raises the notification naming its version
+// and leaves the install to the tray's 检查更新 (or the next manual click), so
+// an update never restarts the app while the user is working. A check that
+// finds nothing, or a feed that is unreachable, stays silent.
+func (a *App) checkForUpdateAtBoot() {
+	if a.updateBootDone {
+		return
+	}
+	a.updateBootDone = true
+	time.AfterFunc(updateCheckDelay, func() {
+		a.notifyIfUpdate()
+	})
+}
+
+// notifyIfUpdate is the automatic (notice-only) counterpart of checkForUpdate:
+// fetch the feed and, when a newer release exists, notify with its version
+// instead of downloading and installing.
+func (a *App) notifyIfUpdate() {
+	// A checkout build reports "devel", which the client downgrades to v0.0.0 —
+	// every feed would then look newer and nag on every start. Only a released
+	// build notifies automatically (the tray's 检查更新 still works).
+	if v := a.Version(); v == "" || v == "devel" {
+		return
+	}
+	client := a.updateClient()
+	if client == nil {
+		return
+	}
+	feed, err := client.Check(context.Background())
+	if err != nil || feed == nil {
+		// Unreachable feed, bad signature or already current: say nothing at
+		// boot — a failed background check is not worth a toast.
+		return
+	}
+	a.notify(i18n.T("app_name"), i18n.T("new_version_found")+": "+feed.Latest.Version)
 }
 
 // checkForUpdate is the tray's 检查更新: fetch the feed, and when a newer

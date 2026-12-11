@@ -112,6 +112,8 @@ type App struct {
 	// notifyFn overrides the notification sink (P5 tests record updates'
 	// notifications); nil uses app.SendNotification.
 	notifyFn func(title, body string)
+	// updateBootDone says the start-up update check has been scheduled (once).
+	updateBootDone bool
 	// testFeedHTTP is the HTTP client the update tests inject (a TLS-trusting
 	// client for the httptest feed server); nil uses the default.
 	testFeedHTTP *http.Client
@@ -338,6 +340,11 @@ func (a *App) boot(opts Options) error {
 	a.Watcher.SetSequence(a.clipboardSequence)
 	// The network stack: WebDAV sync + MQTT notice/ingest + recovery.
 	a.wireNetwork()
+
+	// One automatic update notice shortly after boot (the tray's 检查更新 stays
+	// the manual, installing path). Scheduled here so a headless/test run that
+	// never reaches the window still gets exactly one.
+	a.checkForUpdateAtBoot()
 
 	// The main window: close hides it (the tray keeps the app alive).
 	a.invalid = &app.Invalidator{}
