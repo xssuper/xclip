@@ -357,8 +357,9 @@ func iconAction(c ui.C, icon gfx.Icon, tooltip string, theme ui.Theme) bool {
 const rowThumbSide = 56
 
 // rowPreviewSide is the edge of the large picture a hover popover shows over a
-// row's thumbnail: the capture at a size worth reading.
-const rowPreviewSide = 220
+// row's thumbnail: the capture at a size worth reading. The longest edge is
+// capped at this; the other follows the picture's aspect ratio.
+const rowPreviewSide = 360
 
 // imageLabel names an image entry for its row's content line: the attachment's
 // file name when there is one, else a neutral "图片" so the row is not a bare
