@@ -163,11 +163,13 @@ func (a *App) openSticker(e store.Entry) {
 	}
 	model := NewStickerModel(a.Store, e)
 	_, err := ui.OpenWindow(a.app, app.Config{
-		Title:     "XClip Sticker",
-		Width:     420,
-		Height:    320,
-		MinWidth:  160,
-		MinHeight: 120,
+		Title:          "XClip Sticker",
+		Icon:           windowIcon(),
+		OnCloseRequest: a.subWindowClose,
+		Width:          420,
+		Height:         320,
+		MinWidth:       160,
+		MinHeight:      120,
 	}, ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		return

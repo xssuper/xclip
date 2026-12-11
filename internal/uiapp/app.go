@@ -670,7 +670,7 @@ func (a *App) openEmojiPanel() {
 	}
 	model.RemoveFavourite = func(path string) { model.RemoveFavorite(path) }
 	model.OnChange = func() { a.invalidate() }
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Icon: windowIcon(), Width: 560, Height: 480},
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Icon: windowIcon(), OnCloseRequest: a.subWindowClose, Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: emoji panel: %v", err)
@@ -685,7 +685,7 @@ func (a *App) openTagManager() {
 		a.invalidate()
 	}
 	model.Notify = func(title, body string) { a.notify(title, body) }
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Icon: windowIcon(), Width: 560, Height: 480},
+	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Icon: windowIcon(), OnCloseRequest: a.subWindowClose, Width: 560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: tag manager: %v", err)
@@ -702,6 +702,17 @@ func (a *App) hideMain() {
 	if a.window != nil {
 		a.window.Hide()
 	}
+}
+
+// subWindowClose keeps a sub-window's close from ending the application: the
+// main window (hidden to the tray, or open) is revealed first, so the window
+// count never drops to zero behind the sub-window's back. Without it, closing
+// the only visible sub-window quits the app even though the tray keeps it alive.
+func (a *App) subWindowClose(allow func()) {
+	if a.window != nil {
+		a.window.Show()
+	}
+	allow()
 }
 
 func (a *App) openSettings() {
@@ -731,17 +742,8 @@ func (a *App) openSettings() {
 			}
 			return gfx.EventResult{}
 		},
-		OnCloseRequest: func(allow func()) {
-			// Closing the settings window must not end the application: the main
-			// window (hidden to the tray, or open) stays. Reveal it first so the
-			// window count never drops to zero behind the settings window's back,
-			// then let the settings window close.
-			if a.window != nil {
-				a.window.Show()
-			}
-			allow()
-		},
-		OnClosed: func() { a.settingsWindow = nil },
+		OnCloseRequest: a.subWindowClose,
+		OnClosed:       func() { a.settingsWindow = nil },
 	}, ui.PageConfig{View: a.settingsModel.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: settings window: %v", err)
@@ -761,7 +763,7 @@ func (a *App) openNoteFor(e store.Entry) {
 		}
 		a.invalidate()
 	}
-	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Icon: windowIcon(), Width: 480, Height: 320},
+	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Icon: windowIcon(), OnCloseRequest: a.subWindowClose, Width: 480, Height: 320},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: note window: %v", err)

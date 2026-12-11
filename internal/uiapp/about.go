@@ -53,6 +53,7 @@ func (a *App) openAbout() {
 	cfg := AboutSize
 	cfg.Title = i18n.T("settings_about")
 	cfg.Icon = windowIcon()
+	cfg.OnCloseRequest = a.subWindowClose
 	m := &AboutModel{Version: a.Version(), OnReset: func() { a.resetSettings() }}
 	_, err := ui.OpenWindow(a.app, cfg, ui.PageConfig{View: m.Page})
 	if err != nil {
