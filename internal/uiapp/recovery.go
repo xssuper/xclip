@@ -119,12 +119,3 @@ func (a *App) runRecovery() {
 		a.Sync.RequestSync()
 	}
 }
-
-// RequestRecovery asks for an immediate recovery check (the explicit wake
-// path: settings changed, the user reconnected).
-func (a *App) RequestRecovery() {
-	if a.recovery != nil {
-		a.recovery.Observe(true)
-	}
-	a.runRecovery()
-}

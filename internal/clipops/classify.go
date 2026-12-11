@@ -267,8 +267,3 @@ func CalcTextHash(content string) int64 {
 	normalized := NormalizeLineEndings(content)
 	return int64(stablehash.Text(normalized))
 }
-
-// CalcImageHashFromBytes is calc_image_hash_from_bytes.
-func CalcImageHashFromBytes(data []byte) int64 {
-	return int64(stablehash.Bytes(data))
-}

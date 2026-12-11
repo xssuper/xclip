@@ -33,9 +33,6 @@ func ImageExtensionFromMagic(b []byte) string {
 // <data>/session, emptied at startup and swept as entries leave.
 func SessionRoot(dataDir string) string { return filepath.Join(dataDir, "session") }
 
-// AttachmentsRoot is the permanent content-addressed attachment directory.
-func AttachmentsRoot(dataDir string) string { return filepath.Join(dataDir, "attachments") }
-
 // SessionAttachmentsRoot is the session directory's attachments folder, the
 // one sweep_session_files reads.
 func SessionAttachmentsRoot(dataDir string) string {

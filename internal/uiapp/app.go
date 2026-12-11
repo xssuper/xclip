@@ -74,6 +74,18 @@ type App struct {
 	seqPaster *clipops.SeqPaster
 	// paused is the tray's 暂停记录 state (TieZ's USER_RECORDING_PAUSED).
 	paused bool
+	// version is the release version (Options.Version); empty = a development
+	// build, which Version() reports as "devel".
+	version string
+}
+
+// Version reports the running version: the injected release version, or
+// "devel" for a build from a checkout (no -ldflags injection).
+func (a *App) Version() string {
+	if a.version == "" {
+		return "devel"
+	}
+	return a.version
 }
 
 // togglePause flips recording pause (the tray's check item).
@@ -108,6 +120,9 @@ type Options struct {
 	// NoStartupCapture skips capturing the clipboard at boot (tests: the
 	// process clipboard carries the previous test's content).
 	NoStartupCapture bool
+	// Version is the release version (cmd/tiez's -ldflags -X main.version);
+	// empty means a development build, which App.Version reports as "devel".
+	Version string
 }
 
 // Run boots the application and blocks until its last window closes.
@@ -158,6 +173,7 @@ func (a *App) startWithHost(application *app.Application, host app.Host, opts Op
 
 // boot is the shared body: settings, watcher, window, tray, hotkeys.
 func (a *App) boot(opts Options) error {
+	a.version = opts.Version
 	// Settings first: the language and the hotkeys come from the store.
 	a.settings = LoadSettings(a.Store)
 	i18n.Set(i18n.Locale(a.settings.Language))

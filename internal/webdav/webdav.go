@@ -371,7 +371,4 @@ func DevicePath(device string) string { return DevicesPath + "/" + device + ".js
 // SettingsPathFor is one device's settings snapshot file.
 func SettingsPathFor(device string) string { return SettingsPath + "/" + device + ".json" }
 
-// BlobPath is a blob's file ("blobs/<name>").
-func BlobPath(name string) string { return BlobsPath + "/" + name }
-
 var _ = url.PathEscape // reserved for future encoded paths

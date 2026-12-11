@@ -184,13 +184,6 @@ func (m *MainModel) LoadMore() {
 	m.loadPage(m.Loaded)
 }
 
-// FilterChanged reports whether the search or type filter changed since the
-// last refresh; the page calls it after every paint and re-queries when it
-// did (debounced by one paint).
-func (m *MainModel) FilterChanged() bool {
-	return m.searchDebounce > 0
-}
-
 // TouchSearch marks the search text dirty; the page calls it from the
 // TextField binding's Changed().
 func (m *MainModel) TouchSearch() { m.searchDebounce++ }
