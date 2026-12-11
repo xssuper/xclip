@@ -68,9 +68,6 @@ bash scripts/make-feed.sh --zip --pages --readme --release  # 打包 + feed + �
 | `thumbs` / `emojidata` | 缩略图、Emoji 数据 |
 | `web/` | 官网页模板（`publish-pages.sh` 注入版本与下载链接后发布） |
 
-设计与分阶段计划：[`docs/superpowers/specs/`](docs/superpowers/specs/) 与
-[`docs/superpowers/plans/`](docs/superpowers/plans/)。
-
 ## 许可
 
 GPL-3.0，见 [LICENSE](LICENSE)。
