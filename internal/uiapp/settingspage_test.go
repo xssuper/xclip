@@ -12,6 +12,7 @@ import (
 	"tiez/internal/imps"
 	"tiez/internal/platwin"
 	"tiez/internal/store"
+	"tiez/internal/xfer"
 )
 
 func openSettingsPage(t *testing.T, m *SettingsModel) *app.Driver {
@@ -691,5 +692,13 @@ func TestImportReportLine(t *testing.T) {
 	rep.Warnings = []string{"lID 7: boom"}
 	if !strings.Contains(importReportLine(rep), "boom") {
 		t.Fatal("warning missing from the report line")
+	}
+}
+
+func TestTransferReportLine(t *testing.T) {
+	rep := &xfer.Report{Transferred: 7, Excluded: 2}
+	line := transferReportLine(rep)
+	if !strings.Contains(line, "7") || !strings.Contains(line, "2") {
+		t.Fatalf("transfer line %q missing counts", line)
 	}
 }

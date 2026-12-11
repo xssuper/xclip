@@ -720,6 +720,8 @@ var packtw = map[string]string{
 	"secure_transfer_file_filter":                 "TieZ 匯出檔案",
 	"secure_transfer_import":                      "加密匯入",
 	"secure_transfer_password":                    "密碼",
+	"secure_transfer_password_placeholder":        "匯出密碼",
+	"secure_transfer_desc_short":                  "已匯出 {t} 條 / 排除 {e} 條",
 	"secure_transfer_password_confirm":            "確認密碼",
 	"secure_transfer_password_mismatch":           "兩次密碼不同，請重新輸入。",
 	"secure_transfer_password_short":              "密碼至少 12 字節。\n請使用更長的密碼。",

@@ -8,6 +8,7 @@ import (
 	"tiez/internal/imps"
 	"tiez/internal/store"
 	"tiez/internal/thumbs"
+	"tiez/internal/xfer"
 )
 
 // StickerModel is the desktop sticker window: an image pinned on top of every
@@ -55,6 +56,67 @@ func stickerBitmap(e store.Entry) *ui.Bitmap {
 		return nil
 	}
 	return &bm
+}
+
+// exportData writes a password-protected TIEZXFR archive of the text history
+// (P5 data export): the password comes from the settings model's draft, the
+// destination from a save-file picker; the machine stays awake meanwhile.
+func (a *App) exportData(password string) {
+	if password == "" {
+		return
+	}
+	path, err := app.SaveFile(app.SaveFileOptions{
+		Title:            i18n.T("export_data"),
+		SuggestedName:    "tiez-transfer.tiezxfr",
+		DefaultExtension: "tiezxfr",
+		Filters:          []app.FileFilter{{Name: "TIEZXFR", Pattern: "*.tiezxfr"}},
+	})
+	if err != nil || path == "" {
+		return
+	}
+	release := a.holdAwake("transfer")
+	defer release()
+	rep, err := xfer.Export(a.Store, path, password)
+	if err != nil {
+		a.transferReport = &xfer.Report{Excluded: 0}
+		a.transferWarn = err.Error()
+	} else {
+		a.transferReport = &rep
+		a.transferWarn = ""
+	}
+	a.main.Refresh()
+	a.invalidate()
+}
+
+// importData reads a TIEZXFR archive into the library (P5 data import).
+func (a *App) importData(path, password string) {
+	if path == "" || password == "" {
+		return
+	}
+	release := a.holdAwake("transfer")
+	defer release()
+	rep, err := xfer.ImportXfer(a.Store, path, password, true)
+	if err != nil {
+		a.transferReport = &xfer.Report{}
+		a.transferWarn = err.Error()
+	} else {
+		a.transferReport = &rep
+		a.transferWarn = ""
+	}
+	a.main.Refresh()
+	a.invalidate()
+}
+
+// pickImportFile opens the file picker for a TIEZXFR archive.
+func (a *App) pickImportFile(password string) {
+	paths, err := app.OpenFiles(app.OpenFileOptions{
+		Title:   i18n.T("import_data"),
+		Filters: []app.FileFilter{{Name: "TIEZXFR", Pattern: "*.tiezxfr"}},
+	})
+	if err != nil || len(paths) == 0 {
+		return
+	}
+	a.importData(paths[0], password)
 }
 
 // openImport runs the Ditto import: it probes the known Ditto locations, and

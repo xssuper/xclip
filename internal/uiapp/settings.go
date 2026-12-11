@@ -12,6 +12,7 @@ import (
 	"tiez/internal/i18n"
 	"tiez/internal/imps"
 	"tiez/internal/store"
+	"tiez/internal/xfer"
 )
 
 // Settings keys, named as TieZ's settings table names them.
@@ -444,6 +445,15 @@ type SettingsModel struct {
 	// hides the button. ImportReport renders the last import's result.
 	OpenImport   func()
 	ImportReport func() *imps.Report
+	// ExportData/ImportData/PickImportFile drive the TIEZXFR transfer (P5);
+	// TransferPasswordDraft is the password field's buffer; TransferReport
+	// renders the last transfer's result and its error.
+	ExportData            func(password string)
+	ImportData            func(path, password string)
+	PickImportFile        func(password string)
+	TransferPasswordDraft string
+	TransferReport        func() *xfer.Report
+	TransferWarn          func() string
 }
 
 // NewSettingsModel loads the settings for a page. The declared snapshots start
@@ -617,6 +627,24 @@ func (m *SettingsModel) Page(c ui.C) {
 					ui.Text(c, importReportLine(rep)).Muted().FontSize(12)
 				}
 			}
+			// TIEZXFR transfer (export/import between devices or copies).
+			m.secretSetting(c, &m.TransferPasswordDraft, i18n.T("secure_transfer_password"), i18n.T("secure_transfer_password_placeholder"), nil)
+			if m.ExportData != nil && ui.Button(c, i18n.T("export_data")).Outline().Clicked() {
+				m.ExportData(m.TransferPasswordDraft)
+			}
+			if m.PickImportFile != nil && ui.Button(c, i18n.T("import_data")).Outline().Clicked() {
+				m.PickImportFile(m.TransferPasswordDraft)
+			}
+			if m.TransferReport != nil {
+				if rep := m.TransferReport(); rep != nil {
+					ui.Text(c, transferReportLine(rep)).Muted().FontSize(12)
+				}
+				if m.TransferWarn != nil {
+					if w := m.TransferWarn(); w != "" {
+						ui.Text(c, w).Muted().FontSize(12)
+					}
+				}
+			}
 
 			if changed {
 				m.persist()
@@ -659,6 +687,11 @@ func importReportLine(rep *imps.Report) string {
 		line += "\n" + w
 	}
 	return line
+}
+
+// transferReportLine renders the TIEZXFR transfer's outcome.
+func transferReportLine(rep *xfer.Report) string {
+	return i18n.T("secure_transfer_desc_short") + ": " + itoa(rep.Transferred) + " / " + itoa(rep.Excluded)
 }
 
 // sectionHeader is one settings section's heading: the title plus a hairline

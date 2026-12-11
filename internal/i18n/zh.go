@@ -720,6 +720,8 @@ var packzh = map[string]string{
 	"secure_transfer_file_filter":                 "TieZ 导出文件",
 	"secure_transfer_import":                      "加密导入",
 	"secure_transfer_password":                    "密码",
+	"secure_transfer_password_placeholder":        "导出密码",
+	"secure_transfer_desc_short":                  "已导出 {t} 条 / 排除 {e} 条",
 	"secure_transfer_password_confirm":            "确认密码",
 	"secure_transfer_password_mismatch":           "两次密码不同，请重新输入。",
 	"secure_transfer_password_short":              "密码至少 12 字节。\n请使用更长的密码。",

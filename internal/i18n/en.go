@@ -720,6 +720,8 @@ var packen = map[string]string{
 	"secure_transfer_file_filter":                 "TieZ export file",
 	"secure_transfer_import":                      "Import encrypted pack",
 	"secure_transfer_password":                    "Password",
+	"secure_transfer_password_placeholder":        "Export password",
+	"secure_transfer_desc_short":                  "Exported {t} / excluded {e}",
 	"secure_transfer_password_confirm":            "Confirm password for export",
 	"secure_transfer_password_mismatch":           "The passwords do not match.",
 	"secure_transfer_password_short":              "The transfer password must be at least 12 bytes. Use a longer password.",

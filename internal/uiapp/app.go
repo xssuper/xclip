@@ -23,6 +23,7 @@ import (
 	"tiez/internal/store"
 	"tiez/internal/syncsvc"
 	"tiez/internal/thumbs"
+	"tiez/internal/xfer"
 )
 
 // App wires the whole application: the store, the capture pipeline, the
@@ -98,6 +99,10 @@ type App struct {
 	// importReport is the last Ditto import's outcome (P5), shown by the
 	// settings data group's import result line.
 	importReport *imps.Report
+	// transferReport/transferWarn are the last TIEZXFR export/import's
+	// outcome and error (P5), shown by the settings data group.
+	transferReport *xfer.Report
+	transferWarn   string
 }
 
 // Version reports the running version: the injected release version, or
@@ -631,6 +636,10 @@ func (a *App) openSettings() {
 	a.settingsModel.OpenDataFolder = func() { _ = app.OpenPath(a.DataDir) }
 	a.settingsModel.OpenImport = a.openImport
 	a.settingsModel.ImportReport = func() *imps.Report { return a.importReport }
+	a.settingsModel.ExportData = a.exportData
+	a.settingsModel.PickImportFile = a.pickImportFile
+	a.settingsModel.TransferReport = func() *xfer.Report { return a.transferReport }
+	a.settingsModel.TransferWarn = func() string { return a.transferWarn }
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 720},
 		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
 	if err != nil {
