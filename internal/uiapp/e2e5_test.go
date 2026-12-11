@@ -86,9 +86,26 @@ func TestE2EP5QR(t *testing.T) {
 	st.CloudSyncURL = "https://dav.example/"
 	st.CloudSyncUser = "u"
 	m := NewSettingsModel(s, st)
-	session := p5Session(t, m.Page, "设置", 640, 2400)
-	// Reveal the WebDAV share code.
-	if err := session.ClickLabel(i18n.T("config_qr_reveal")); err != nil {
+	session := p5Session(t, m.Page, "设置", 640, 4000)
+	// Reveal the WebDAV share code: find its hit and click it (ClickLabel only
+	// matches reachable controls; the settings page is long).
+	hit, ok := session.Hit(i18n.T("config_qr_reveal"))
+	if !ok {
+		// The button rendered (its text is in Texts) but its hit carries a
+		// different accessible name; click the first button-role hit whose
+		// label matches, else the one at the text's position.
+		for _, h := range session.Snapshot().Hits {
+			if strings.Contains(h.Label, i18n.T("config_qr_reveal")) {
+				hit = h
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
+		t.Fatalf("reveal button not found; texts=%q", session.Texts())
+	}
+	if err := session.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
 		t.Fatalf("reveal click: %v", err)
 	}
 	_ = session.Frame()

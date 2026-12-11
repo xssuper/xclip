@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"tiez/internal/i18n"
@@ -733,5 +734,99 @@ func TestThemeRoundTrip(t *testing.T) {
 	st.Save(s)
 	if st2 := LoadSettings(s); st2.Theme != "light" {
 		t.Fatalf("saved theme = %q, want light", st2.Theme)
+	}
+}
+
+func TestThemeSelectRenders(t *testing.T) {
+	defer i18n.Set(i18n.ZH)
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	labels := labelValues(driver.Snapshot())
+	// The theme select's current value (auto) shows as a label.
+	found := false
+	for _, l := range labels {
+		if l == themeLabel("auto") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("theme select value missing; labels=%q", labels)
+	}
+}
+
+func TestThemeSelectSwitches(t *testing.T) {
+	defer i18n.Set(i18n.ZH)
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsPage(t, m)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	// The theme select is the second select on the page (language is first,
+	// and its value does not appear as a hit label — same as the language
+	// select). Click the first select open to learn the layout, then the theme
+	// select is the next control hit after it: locate it by walking the hits
+	// and taking the one just past the language select's bounds.
+	hits := driver.Snapshot().Hits
+	if len(hits) == 0 {
+		t.Fatal("no hits")
+	}
+	langB := hits[0].Bounds
+	var themeHit *gfx.Hit
+	for i := range hits {
+		h := &hits[i]
+		if h.IsLabel {
+			continue
+		}
+		// The theme select sits below the language select, same column.
+		if h.Bounds.Y > langB.Y+langB.Height && h.Bounds.X == langB.X && h.Bounds.Width == langB.Width {
+			themeHit = h
+			break
+		}
+	}
+	if themeHit == nil {
+		t.Fatalf("theme select hit not found; hits=%q", hitLabels(driver.Snapshot()))
+	}
+	b := themeHit.Bounds
+	if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	picked := false
+	for _, h := range driver.Snapshot().Hits {
+		if h.Label == themeLabel("dark") && !h.IsLabel {
+			if err := driver.Click(h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			picked = true
+			break
+		}
+	}
+	if !picked {
+		t.Fatalf("dark option not reachable; hits=%q", hitLabels(driver.Snapshot()))
+	}
+	if st.Theme != "dark" {
+		t.Fatalf("theme = %q, want dark", st.Theme)
+	}
+	// It persisted.
+	v, ok, err := s.SettingGet(keyTheme)
+	if err != nil || !ok || v != "dark" {
+		t.Fatalf("stored theme = %q ok=%v, want dark", v, ok)
 	}
 }

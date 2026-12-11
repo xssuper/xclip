@@ -547,6 +547,17 @@ func (m *SettingsModel) Page(c ui.C) {
 					m.OnSave()
 				}
 			}
+			ui.Text(c, i18n.T("theme")).Muted()
+			themes := []string{"auto", "light", "dark"}
+			themeMode := m.Store.Theme
+			tbox := ui.Select(c, &themeMode, themes, themeLabel)
+			if _, ok := tbox.Picked(); ok && themeMode != m.Store.Theme {
+				m.Store.Theme = themeMode
+				m.Store.Save(m.backend)
+				if m.OnSave != nil {
+					m.OnSave()
+				}
+			}
 			if m.toggle("autostart", &m.Store.Autostart, func() {
 				if m.OnAutostart != nil {
 					m.OnAutostart(m.Store.Autostart)
@@ -828,6 +839,18 @@ func (m *SettingsModel) persist() {
 	m.Store.Save(m.backend)
 	if m.OnSave != nil {
 		m.OnSave()
+	}
+}
+
+// themeLabel is a theme mode's display name (P4).
+func themeLabel(mode string) string {
+	switch mode {
+	case "light":
+		return i18n.T("theme_light")
+	case "dark":
+		return i18n.T("theme_dark")
+	default:
+		return i18n.T("theme_auto")
 	}
 }
 

@@ -315,7 +315,7 @@ func (a *App) boot(opts Options) error {
 	// The main window: close hides it (the tray keeps the app alive).
 	a.invalid = &app.Invalidator{}
 	a.main.OnChange = a.invalidate
-	page := ui.NewPage(ui.PageConfig{View: a.main.Page, FollowSystemTheme: true})
+	page := ui.NewPage(ui.PageConfig{View: a.main.Page, Theme: a.themePage(a.currentThemeMode())})
 	config := app.Config{
 		Title:       "TieZ",
 		Width:       760,
@@ -470,6 +470,14 @@ func (a *App) capturesRichText() bool {
 // clipboardSequence is the platform's change counter (GetClipboardSequenceNumber
 // on Windows); 0 when the platform has none, which disables sequence dedup.
 func (a *App) clipboardSequence() int64 { return platwin.ClipboardSequence() }
+
+// currentThemeMode is the stored theme mode, "auto" when settings are absent.
+func (a *App) currentThemeMode() string {
+	if a.settings == nil {
+		return "auto"
+	}
+	return normalizeTheme(a.settings.Theme)
+}
 
 // themePage returns the page theme for a mode: "light" and "dark" are the
 // two fixed looks, "auto" (and anything unknown) follows the system's
@@ -654,7 +662,7 @@ func (a *App) openEmojiPanel() {
 	model.RemoveFavourite = func(path string) { model.RemoveFavorite(path) }
 	model.OnChange = func() { a.invalidate() }
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Width: 560, Height: 480},
-		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+		ui.PageConfig{View: model.Page, Theme: a.themePage(a.currentThemeMode())})
 	if err != nil {
 		log.Printf("tiez: emoji panel: %v", err)
 	}
@@ -669,7 +677,7 @@ func (a *App) openTagManager() {
 	}
 	model.Notify = func(title, body string) { a.notify(title, body) }
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Width: 560, Height: 480},
-		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+		ui.PageConfig{View: model.Page, Theme: a.themePage(a.currentThemeMode())})
 	if err != nil {
 		log.Printf("tiez: tag manager: %v", err)
 	}
@@ -701,7 +709,7 @@ func (a *App) openSettings() {
 	a.settingsModel.TransferWarn = func() string { return a.transferWarn }
 	a.settingsModel.OpenAbout = a.openAbout
 	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("settings"), Width: 640, Height: 720},
-		ui.PageConfig{View: a.settingsModel.Page, FollowSystemTheme: true})
+		ui.PageConfig{View: a.settingsModel.Page, Theme: a.themePage(a.currentThemeMode())})
 	if err != nil {
 		log.Printf("tiez: settings window: %v", err)
 	}
@@ -719,7 +727,7 @@ func (a *App) openNoteFor(e store.Entry) {
 		a.invalidate()
 	}
 	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Width: 480, Height: 320},
-		ui.PageConfig{View: model.Page, FollowSystemTheme: true})
+		ui.PageConfig{View: model.Page, Theme: a.themePage(a.currentThemeMode())})
 	if err != nil {
 		log.Printf("tiez: note window: %v", err)
 		return
