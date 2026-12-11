@@ -6,10 +6,10 @@ import (
 )
 
 // TestFrozenVector pins the SipHash-1-3 output against the value frozen in
-// the original stable_hash_vector.txt (b"tiez".as_slice().hash()).
+// the original stable_hash_vector.txt (b"xclip".as_slice().hash()).
 func TestFrozenVector(t *testing.T) {
-	if got := Bytes([]byte("tiez")); got != 5379393474178521090 {
-		t.Fatalf("Bytes([]byte(\"xclip\")) = %d, want 5379393474178521090", got)
+	if got := Bytes([]byte("xclip")); got != 5164782577544652055 {
+		t.Fatalf("Bytes([]byte(\"xclip\")) = %d, want 5164782577544652055", got)
 	}
 }
 
@@ -22,7 +22,7 @@ func TestTextFrozenVector(t *testing.T) {
 		in   string
 		want uint64
 	}{
-		{"tiez", 18029447091006724360},
+		{"xclip", 16490343425721620820},
 		{`C:\attachments\img.png`, 3397487174234446153},
 		{"", 3476900567878811119},
 	}

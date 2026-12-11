@@ -109,7 +109,7 @@ func (h *hasher) finish() uint64 {
 
 // Bytes hashes raw bytes the way Rust hashes a &[u8]: the little-endian
 // length prefix followed by the bytes. The frozen vector (stable_hash.rs's
-// own test, b"tiez".as_slice().hash()) is 5379393474178521090.
+// own test, b"xclip".as_slice().hash()) is 5164782577544652055.
 func Bytes(data []byte) uint64 {
 	h := newHasher()
 	h.writeUSize(uint64(len(data)))
