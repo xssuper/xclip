@@ -193,9 +193,10 @@ func (m *MainModel) LoadMore() {
 }
 
 // searchDebounceMS is how long the search text must be still before the list
-// re-queries — long enough that a burst of keystrokes is one query, short
-// enough to feel immediate.
-const searchDebounceMS = 150
+// re-queries. 60ms is past the gap between keystrokes in a normal burst (so a
+// burst is still one query) yet well under the ~100ms a pause reads as, so the
+// result lands while the user is still thinking.
+const searchDebounceMS = 60
 
 // TouchSearch marks the search text dirty; the page calls it from the
 // TextField binding's Changed().
