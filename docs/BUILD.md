@@ -43,9 +43,11 @@ go tool viva feed -base-url https://xssuper.github.io/xclip -key update.key
 bash scripts/make-feed.sh          # nsis+zip
 bash scripts/make-feed.sh --zip    # 仅 zip（无 NSIS 时）
 
-# 发布到 GitHub Pages（gh-pages 分支 = feed + 归档）：
+# 发布到 GitHub Pages（gh-pages 分支 = feed + 归档 + 官网页）：
 bash scripts/make-feed.sh --zip --pages
 #   或单独：bash scripts/publish-pages.sh
+# 加 --readme 同时按标记渲染仓库 README（模板 README.tpl.md）并提交：
+bash scripts/make-feed.sh --zip --pages --readme
 # Pages 站点 = https://xssuper.github.io/xclip/（feedURL 常量指向其 latest.json）。
 ```
 
