@@ -75,9 +75,13 @@ func (d *DetailModel) DetailPane(c ui.C) {
 			if d.Delete != nil && ui.Button(c, i18n.T("delete")).Ghost().Destructive().Clicked() {
 				d.Delete(*e)
 			}
+			// The sticker is its own native window: opening it here would
+			// pump messages and repaint this page mid-declaration. Defer it
+			// to AfterPaint like the settings and about windows.
 			if d.Sticker != nil && e.ContentType == "image" &&
 				ui.Button(c, i18n.T("pin_sticker")).Ghost().Tooltip(i18n.T("pin_sticker_desc")).Clicked() {
-				d.Sticker(*e)
+				entry := *e
+				c.After(func() { d.Sticker(entry) })
 			}
 		})
 		ui.Divider(c)

@@ -365,6 +365,48 @@ func TestSettingsDataGroup(t *testing.T) {
 	}
 }
 
+// TestSettingsAboutOpensAfterPaint: the about window is native, so opening
+// it from this page's button during the paint would nest a repaint and re-run
+// the click. It must run after the event pass, exactly once.
+func TestSettingsAboutOpensAfterPaint(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	var canvas *gfx.Canvas
+	calls, duringPaint := 0, false
+	m.OpenAbout = func() {
+		calls++
+		if _, delivering := canvas.ClickInfo(); delivering {
+			duringPaint = true
+		}
+	}
+	page := ui.NewPage(ui.PageConfig{View: func(c ui.C) {
+		canvas = c.Canvas()
+		m.Page(c)
+	}})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Width: 640, Height: 4000}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	if !clickHit(t, driver, i18n.T("settings_about")) {
+		t.Fatal("about button missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("about opened %d times for one click, want 1", calls)
+	}
+	if duringPaint {
+		t.Fatal("about opened during the paint; a nested repaint re-runs the click")
+	}
+}
+
 func TestSettingsHotkeyDisplay(t *testing.T) {
 	s, err := store.Open("")
 	if err != nil {

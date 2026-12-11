@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"xclip/internal/clipops"
@@ -161,6 +162,41 @@ func TestClickCopiesAndBumps(t *testing.T) {
 	}
 	if back.UseCount != 1 || back.SortAt == 0 {
 		t.Fatalf("use not recorded: count=%d sort=%d", back.UseCount, back.SortAt)
+	}
+}
+
+// TestSettingsOpensAfterPaint: opening a native window from the declaration
+// pumps messages, and the nested repaint re-runs the click (Clicked stays true
+// for the pass), so one click opened two settings windows and ended the outer
+// frame under it. The handler must run outside the paint, exactly once.
+func TestSettingsOpensAfterPaint(t *testing.T) {
+	m, _ := newMain(t)
+	var canvas *gfx.Canvas
+	calls, duringPaint := 0, false
+	m.OpenSettings = func() {
+		calls++
+		if _, delivering := canvas.ClickInfo(); delivering {
+			duringPaint = true
+		}
+	}
+	page := ui.NewPage(ui.PageConfig{View: func(c ui.C) {
+		canvas = c.Canvas()
+		m.Page(c)
+	}})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 720, Height: 480}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	clickLabel(t, driver, i18n.T("settings"))
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("settings opened %d times for one click, want 1", calls)
+	}
+	if duringPaint {
+		t.Fatal("settings opened during the paint; a nested repaint re-runs the click")
 	}
 }
 

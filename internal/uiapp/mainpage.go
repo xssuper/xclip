@@ -76,8 +76,16 @@ func (m *MainModel) Page(c ui.C) {
 		}
 		// Clear-history moved to the settings data group: a destructive action
 		// does not belong beside the search box.
+		//
+		// Open the settings window after this paint, not in it: OpenWindow
+		// creates a native window, whose message loop repaints this window
+		// while the declaration is still running. That nested paint re-runs
+		// this click (Clicked stays true for the pass), so one click opened two
+		// settings windows, and it ended the outer frame — the "declared after
+		// the page was laid out" fault. AfterPaint defers the window to the end
+		// of the event pass, outside any paint.
 		if ui.Button(c, i18nT("settings")).Ghost().Clicked() && m.OpenSettings != nil {
-			m.OpenSettings()
+			c.After(m.OpenSettings)
 		}
 	})
 	// The category tabs under the search box (TieZ's layout): 全部 plus one tab

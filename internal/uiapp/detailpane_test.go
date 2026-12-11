@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"xclip/internal/i18n"
@@ -43,6 +44,50 @@ func TestDetailShowsSelected(t *testing.T) {
 	}
 	if e.Content != "detail content" {
 		t.Fatalf("seed wrong")
+	}
+}
+
+// TestDetailStickerOpensAfterPaint: the sticker is a native window, so
+// opening it from the pane's button during the paint pumps messages and
+// repaints the page under the declaration. It must run after the event pass,
+// exactly once.
+func TestDetailStickerOpensAfterPaint(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{ContentType: "image", Content: `C:\nonexistent\capture.png`, Preview: "capture"})
+	m.Refresh()
+	m.SplitView = true
+	m.WindowWide = true
+	m.Detail.Store = s
+	e := m.Entries[0]
+	m.Detail.Selected = &e
+	var canvas *gfx.Canvas
+	calls, duringPaint := 0, false
+	m.Detail.Sticker = func(store.Entry) {
+		calls++
+		if _, delivering := canvas.ClickInfo(); delivering {
+			duringPaint = true
+		}
+	}
+	page := ui.NewPage(ui.PageConfig{View: func(c ui.C) {
+		canvas = c.Canvas()
+		m.Page(c)
+	}})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 960, Height: 560}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	if !clickHit(t, driver, i18n.T("pin_sticker")) {
+		t.Fatal("sticker button missing from the detail pane")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("sticker opened %d times for one click, want 1", calls)
+	}
+	if duringPaint {
+		t.Fatal("sticker opened during the paint; a nested repaint re-runs the click")
 	}
 }
 

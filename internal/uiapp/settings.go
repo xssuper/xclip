@@ -676,11 +676,15 @@ func (m *SettingsModel) Page(c ui.C) {
 
 			// ---- Data ----
 			sectionHeader(c, i18n.T("data_management"))
+			// Handlers that block or open a native window (a shell folder, a
+			// file picker, the about window) run after the paint: a native
+			// window pumps messages, and a nested repaint during declaration
+			// re-runs the click and ends the frame under this paint.
 			if m.OpenDataFolder != nil && ui.Button(c, i18n.T("open_data_folder")).Outline().Clicked() {
-				m.OpenDataFolder()
+				c.After(m.OpenDataFolder)
 			}
 			if m.OpenImport != nil && ui.Button(c, i18n.T("third_party_import")).Outline().Clicked() {
-				m.OpenImport()
+				c.After(m.OpenImport)
 			}
 			if m.ImportReport != nil {
 				if rep := m.ImportReport(); rep != nil {
@@ -690,10 +694,12 @@ func (m *SettingsModel) Page(c ui.C) {
 			// XCLIPFR transfer (export/import between devices or copies).
 			m.secretSetting(c, &m.TransferPasswordDraft, i18n.T("secure_transfer_password"), i18n.T("secure_transfer_password_placeholder"), nil, i18n.T("secure_transfer_password_hint"))
 			if m.ExportData != nil && ui.Button(c, i18n.T("export_data")).Outline().Clicked() {
-				m.ExportData(m.TransferPasswordDraft)
+				password := m.TransferPasswordDraft
+				c.After(func() { m.ExportData(password) })
 			}
 			if m.PickImportFile != nil && ui.Button(c, i18n.T("import_data")).Outline().Clicked() {
-				m.PickImportFile(m.TransferPasswordDraft)
+				password := m.TransferPasswordDraft
+				c.After(func() { m.PickImportFile(password) })
 			}
 			if m.TransferReport != nil {
 				if rep := m.TransferReport(); rep != nil {
@@ -717,7 +723,7 @@ func (m *SettingsModel) Page(c ui.C) {
 			}
 			// 关于 (about): version + links + reset defaults.
 			if m.OpenAbout != nil && ui.Button(c, i18n.T("settings_about")).Outline().Clicked() {
-				m.OpenAbout()
+				c.After(m.OpenAbout)
 			}
 
 			if changed {
