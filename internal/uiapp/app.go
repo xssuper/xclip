@@ -168,6 +168,10 @@ type Options struct {
 	// Version is the release version (cmd/xclip's -ldflags -X main.version);
 	// empty means a development build, which App.Version reports as "devel".
 	Version string
+	// FirstInstance overrides platwin.SingleInstance (tests run many processes'
+	// worth of Runs in one test binary, where the named mutex would always say
+	// "second instance" after the first). Nil means ask the platform.
+	FirstInstance *bool
 }
 
 // Run boots the application and blocks until its last window closes.
@@ -184,6 +188,17 @@ func Run(opts Options) error {
 	if err != nil {
 		return fmt.Errorf("xclip: open store: %w", err)
 	}
+	// Single instance: a second launch wakes the first window and exits rather
+	// than fighting it for the clipboard and the global hotkeys.
+	first := opts.FirstInstance
+	if first == nil {
+		v := platwin.SingleInstance()
+		first = &v
+	}
+	if !*first {
+		return nil
+	}
+
 	plat := platwin.Current()
 	if opts.Platform != nil {
 		plat = *opts.Platform

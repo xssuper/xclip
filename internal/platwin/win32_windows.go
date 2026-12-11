@@ -36,6 +36,11 @@ var (
 	globalLock             func(handle uintptr) unsafe.Pointer
 	globalUnlock           func(handle uintptr) uintptr
 	globalSize             func(handle uintptr) uintptr
+	createMutexW           func(mutexAttrs uintptr, initiallyOwned int32, name *uint16, createdOut *uint32) uintptr
+	findWindowW            func(class, title *uint16) uintptr
+	showWindow             func(hwnd uintptr, cmd int32) int32
+	setForegroundWindow    func(hwnd uintptr) int32
+	getLastError           func() uint32
 )
 
 const (
@@ -77,7 +82,50 @@ func init() {
 	bind(&globalSize, kernel32, "GlobalSize")
 	bind(&getClipboardSequence, user32, "GetClipboardSequenceNumber")
 	bind(&getClipboardOwner, user32, "GetClipboardOwner")
+	bind(&createMutexW, kernel32, "CreateMutexW")
+	bind(&findWindowW, user32, "FindWindowW")
+	bind(&showWindow, user32, "ShowWindow")
+	bind(&setForegroundWindow, user32, "SetForegroundWindow")
+	bind(&getLastError, kernel32, "GetLastError")
 }
+
+// errorAlreadyExists is what GetLastError reports when CreateMutexW finds the
+// named mutex already held by another process.
+const errorAlreadyExists = 183
+
+// singleInstanceClassName is the window class viva registers every native
+// window under; FindWindowW uses it to locate the first instance's window.
+const singleInstanceClassName = "VivaNativeWindow"
+
+// singleInstanceMutexName is the named mutex that marks "an XClip is running".
+const singleInstanceMutexName = "Local\\XClipSingleInstance"
+
+// SingleInstance reports whether this process is the first XClip. When another
+// instance already holds the named mutex, the existing window is brought to the
+// front (un-minimised and foregrounded) and SingleInstance returns false, so
+// Run can exit without opening a second window: two clipboard managers sharing
+// one clipboard and one set of global hotkeys fight over both.
+func SingleInstance() bool {
+	// Probe for an existing window FIRST: the named mutex alone is unreliable
+	// here because purego's RegisterFunc thunk can reset the thread's last-error
+	// before GetLastError reads it (ERROR_ALREADY_EXISTS never surfaced). A live
+	// VivaNativeWindow from another process is the ground truth.
+	class, _ := syscall.UTF16PtrFromString(singleInstanceClassName)
+	if hwnd := findWindowW(class, nil); hwnd != 0 {
+		showWindow(hwnd, 9) // SW_RESTORE
+		setForegroundWindow(hwnd)
+		return false
+	}
+	name, _ := syscall.UTF16PtrFromString(singleInstanceMutexName)
+	// The handle is kept for the process's life (a collected mutex could be
+	// released and let a third instance in); storing it package-wide does that.
+	singleInstanceMutex = createMutexW(0, 0, name, nil)
+	return true
+}
+
+// singleInstanceMutex keeps the named mutex's handle alive for the process's
+// life; without it the mutex could be collected and a third instance admitted.
+var singleInstanceMutex uintptr
 
 // ClipboardSequence reports the platform's clipboard change counter (XClip's
 // GetClipboardSequenceNumber dedup). 0 when unavailable.
