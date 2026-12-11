@@ -36,10 +36,34 @@ fi
 # Replace the worktree's content with the fresh build output.
 find "$PAGES_DIR/wt" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp "$PAGES_DIR"/latest.json "$PAGES_DIR"/latest.json.sig "$PAGES_DIR/wt/"
-cp "$PAGES_DIR"/wt/../latest.json "$PAGES_DIR/wt/" 2>/dev/null || true
 for f in "$PAGES_DIR"/*.zip "$PAGES_DIR"/*.exe; do
   [[ -e "$f" ]] && cp "$f" "$PAGES_DIR/wt/"
 done
+
+# An index page: the site root is a human landing, the feed lives beside it.
+cat > "$PAGES_DIR/wt/index.html" <<HTML
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>XClip</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; color: #1a1a1a; }
+  a { color: #0969da; }
+  code { background: #f3f4f6; padding: .1rem .3rem; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>XClip</h1>
+<p>剪贴板管理器（Go × Viva）。</p>
+<ul>
+  <li><a href="latest.json">更新 feed</a>（<code>latest.json</code> + <code>latest.json.sig</code>）</li>
+  <li><a href="xclip-0.1.1-windows-amd64.zip">Windows 便携版 zip</a></li>
+  <li><a href="https://github.com/xssuper/xclip">源码仓库</a></li>
+</ul>
+</body>
+</html>
+HTML
 
 cd "$PAGES_DIR/wt"
 git add -A
