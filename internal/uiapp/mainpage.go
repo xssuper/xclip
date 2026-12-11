@@ -117,16 +117,19 @@ func (m *MainModel) Page(c ui.C) {
 	})
 }
 
-// row is one entry: preview text, type and time on the left, a pin marker and
-// the row's context menu on the right. A click chooses; Enter/double-click
-// copies; the context menu carries pin/delete/note.
+// row is one entry as a card (the layout TieZ's list uses): a header line with
+// the source app and the time, the content preview beneath it, and per-row
+// action icons (copy, pin, delete) on the right. A click chooses; Enter or
+// double-click copies; the context menu carries the rest (note, tags, file
+// actions). The source line is what makes the list read as a history of where
+// each copy came from rather than a wall of text.
 func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 	e, ok := m.EntryAt(row.Index)
 	if !ok {
 		return
 	}
 	c := row.C
-	row.Element.Pad(8).PadX(14).Gap(8).Items(ui.Center).Hover(ui.Look{}.Background(theme.Hover))
+	row.Element.Pad(8).PadX(14).Gap(10).Items(ui.Center).Hover(ui.Look{}.Background(theme.Hover))
 	if row.Current() {
 		// The selected row: the selection colour fills it, so the detail pane's
 		// subject is obvious in the list (viva's Border is all-sides; a left
@@ -138,80 +141,70 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 	if preview == "" {
 		preview = typeName(e.ContentType)
 	}
+	source := e.SourceApp
+	if source == "" {
+		source = i18nT("source_unknown")
+	}
 	row.Element.Children(func() {
 		// The row's Element is a Row: a Divider declared with its C paints
 		// vertical (1px wide) at the row's end, not a hairline between rows.
 		// Wrap the content in a Column so the hairline under it is horizontal
 		// and spans the row — a dense list of near-identical rows otherwise
 		// reads as one blob.
-		ui.Column(c).Grow(1).Children(func() {
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			// Header: source app + type tag on the left, time on the right.
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 				if lead := m.RowLead(e); lead != nil {
 					ui.Image(c, *lead)
 				}
-				ui.Text(c, preview).Ellipsis().Grow(1)
-				// The type tag and the time keep their widths: a long preview
-				// otherwise squeezes them (the tag clipped to one glyph).
-				ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11).Width(44)
-				// A fixed-width time column: the widest form is a full date
-				// (2006-01-02), and without a reserved width it clips against the
-				// divider on the rows that fall outside today/yesterday.
+				// The source name is capped so a long process name cannot push the
+				// type tag and time out of the row; the time keeps a fixed width
+				// (Grow(1) let the icon column clip it).
+				ui.Text(c, source).Muted().FontSize(11).Ellipsis().MaxWidth(150)
+				ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
 				ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11).Width(86)
 				if e.IsPinned {
-					// The pin marker is icon-only; Text is an identity-less
-					// leaf, so the tooltip lives on a Row given an identity.
-					ui.Row(c).Hit(ui.ID(c), i18nT("pinned")).
-						Tooltip(i18nT("pinned")).Children(func() {
-						ui.Text(c, "📌")
-					})
-
+					ui.Text(c, "📌").FontSize(11)
 				}
 			})
-			if row.Index < len(m.Entries)-1 {
-				ui.Divider(c)
+			// Content: the preview, ellipsised to one line.
+			ui.Text(c, preview).Ellipsis().FontSize(13)
+		})
+		// Per-row actions: copy, pin, delete. Ghost icon buttons; the tooltips
+		// name them. Each fires the model's action and repaints.
+		ui.Row(c).Gap(4).Items(ui.Center).Children(func() {
+			if ui.Button(c, "⧉").Ghost().Tooltip(i18nT("copy")).Clicked() {
+				_ = m.CopyEntry(e)
+				if m.Notify != nil {
+					m.Notify(i18nT("app_name"), i18nT("copied_to_clipboard"))
+				}
+				if m.OnChange != nil {
+					m.OnChange()
+				}
+			}
+			pinLabel := i18nT("pin")
+			if e.IsPinned {
+				pinLabel = i18nT("unpin")
+			}
+			if ui.Button(c, "📌").Ghost().Tooltip(pinLabel).Clicked() {
+				m.TogglePin(e)
+				if m.OnChange != nil {
+					m.OnChange()
+				}
+			}
+			if ui.Button(c, "🗑").Ghost().Tooltip(i18nT("delete")).Clicked() {
+				m.DeleteEntry(e)
+				if m.OnChange != nil {
+					m.OnChange()
+				}
 			}
 		})
-	})
-
-	// Context menu: copy, pin toggle, tags, note, delete. The menu body runs
-	// while the menu is open, inside the paint that declared it; viva vet
-	// flags any C kept in a closure, so the open functions go through the
-	// model instead.
-	ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
-		if menu.Item(i18nT("copy")).Clicked() {
-			m.activate(row.Index)
-		}
-		if menu.Item(pinLabel(e.IsPinned)).Clicked() {
-			m.TogglePin(e)
-			notifyPin(m, e)
-		}
-		if m.TagMenu != nil {
-			menu.Sub(i18nT("tags"), func(sub *ui.MenuItems) {
-				m.TagMenu(sub, e)
-			})
-		}
-		if isFileEntry(e) {
-			if menu.Item(i18nT("open_file_location")).Clicked() && m.OpenEntry != nil {
-				m.OpenEntry(e)
-			}
-			if menu.Item(i18nT("reveal_in_folder")).Clicked() && m.RevealEntry != nil {
-				m.RevealEntry(e)
-			}
-			if menu.Item(i18nT("copy_path")).Clicked() {
-				copyEntryPath(m, e)
-			}
-		}
-		if menu.Item(i18nT("edit_note")).Clicked() && m.OpenNote != nil {
-			m.OpenNote(e)
-		}
-		if menu.Item(i18nT("delete")).Destructive().Clicked() {
-			m.DeleteEntry(e)
+		if row.Index < len(m.Entries)-1 {
+			ui.Divider(c)
 		}
 	})
 }
 
-// handleSubmitted runs after the paint: Enter or a double click on a row
-// copies that entry.
 func (m *MainModel) handleSubmitted() {
 	if row, ok := m.List.Submitted(); ok {
 		m.activate(row)

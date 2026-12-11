@@ -1,6 +1,6 @@
 # XClip
 
-**让复制与粘贴，保持有序。**
+**复制更多，粘贴更快。**
 
 剪贴板管理器：采集、管理、同步剪贴板历史。用 [Viva](https://github.com/vivaui/viva)
 （Go-first GPU 原生桌面框架，无 WebView）构建的单一 Go 代码库——小二进制、低空闲占用、

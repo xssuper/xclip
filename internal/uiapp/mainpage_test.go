@@ -526,15 +526,28 @@ func TestRowHasDividerAndPinTooltip(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := driver.Snapshot()
-	// The pinned row's tooltip target carries the "pinned" label.
-	found := false
+	// The card layout: the pinned row's pin action carries the "unpin" tooltip
+	// (it is pinned, so the button offers to unpin), and the source line names
+	// the entry's origin. Both are the card's identity markers now.
+	// The pin action's tooltip names it (取消固定 for a pinned entry); the
+	// source line renders the entry's SourceApp ("test" from the seed).
+	hasUnpin := false
+	hasSource := false
 	for _, h := range snap.Hits {
-		if h.Label == i18n.T("pinned") {
-			found = true
+		if h.Hint == i18n.T("unpin") {
+			hasUnpin = true
 		}
 	}
-	if !found {
-		t.Fatal("pinned marker has no tooltip identity")
+	for _, l := range snap.Labels {
+		if l.Value == "test" {
+			hasSource = true
+		}
+	}
+	if !hasUnpin {
+		t.Fatal("pinned row has no unpin action")
+	}
+	if !hasSource {
+		t.Fatal("no source line rendered")
 	}
 	// Dividers rendered (the hairlines between rows).
 	dividers := 0
