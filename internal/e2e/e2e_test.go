@@ -197,3 +197,35 @@ func TestAADLabels(t *testing.T) {
 		}
 	}
 }
+
+// TestLegacySaltBoxesOpen pins the rename compatibility: a box sealed under the
+// pre-rename "tiez-e2e-v1" salt still opens with the same master key, so an
+// existing cloud sync needs no migration. New boxes seal under the current salt.
+func TestLegacySaltBoxesOpen(t *testing.T) {
+	master := [32]byte{}
+	for i := range master {
+		master[i] = byte(i)
+	}
+	keys := FromMaster(master)
+	plain := []byte(`{"hello":"legacy"}`)
+	// A box sealed under the legacy salt (what the cloud holds today).
+	gcmLegacy := newGCM(keys.keyFor(KindSnapshot))
+	legacyNonce := bytes.Repeat([]byte{3}, nonceLen)
+	legacyBox := append(append([]byte{}, magicByte...), legacyNonce...)
+	legacyBox = gcmLegacy.Seal(legacyBox, legacyNonce, plain, []byte(legacySalt+"/snapshot"))
+	got, ok := keys.Open(KindSnapshot, legacyBox)
+	if !ok {
+		t.Fatal("legacy-salt box did not open")
+	}
+	if !bytes.Equal(got, plain) {
+		t.Fatalf("legacy box plaintext = %q", got)
+	}
+	// A current-salt box opens too, and a wrong-kind box still does not.
+	cur := keys.SealWithNonce(KindSnapshot, plain, bytes.Repeat([]byte{4}, nonceLen))
+	if got, ok := keys.Open(KindSnapshot, cur); !ok || !bytes.Equal(got, plain) {
+		t.Fatal("current-salt box did not open")
+	}
+	if _, ok := keys.Open(KindOps, legacyBox); ok {
+		t.Fatal("legacy snapshot box opened as an ops box")
+	}
+}
