@@ -1,7 +1,7 @@
 # XClip（Go × Viva 重写）
 
-剪贴板管理器：采集、管理、同步剪贴板历史。`tiez-clipboard`（Tauri 2 + React + Rust）的
-整体重写——功能不打折，换掉整个技术栈为 [Viva](https://github.com/vivaui/viva)（Go-first
+剪贴板管理器：采集、管理、同步剪贴板历史。由一个 Tauri 2 + React + Rust 实现整体重写——
+功能不打折，换掉整个技术栈为 [Viva](https://github.com/vivaui/viva)（Go-first
 GPU 原生桌面框架，无 WebView）。
 
 ## 特性
@@ -45,4 +45,4 @@ P5 打磨打包 → P4 主题）。
 
 ## 许可
 
-GPL-3.0（与上游 tiez-clipboard 一致）。
+GPL-3.0（与上游实现一致）。

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Rich-text display decisions, ported from tiez-clipboard's
+// Rich-text display decisions, ported from the original's
 // src/features/clipboard/lib/richPreview.ts: when the source app's bitmap
 // stands in for rich content instead of its text.
 

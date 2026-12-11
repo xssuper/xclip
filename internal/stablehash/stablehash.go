@@ -3,7 +3,7 @@
 // computes today, frozen here so existing content hashes and attachment file
 // names (img_<hash>.png) keep matching across app updates.
 //
-// Ported line-by-line from tiez-clipboard's src-tauri/src/infrastructure/
+// Ported line-by-line from the original src-tauri/src/infrastructure/
 // stable_hash.rs. Rust hashes a &[u8] as write_usize(len) followed by the
 // bytes (the length prefix goes through write as little-endian bytes, as
 // std's SipHasher13 does on little-endian targets); Bytes reproduces exactly

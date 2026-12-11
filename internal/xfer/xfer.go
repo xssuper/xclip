@@ -1,7 +1,7 @@
 // Package xfer moves the text history between devices or between an installed
 // and a portable copy: a password-protected TIEZXFR archive (AES-256-GCM with
 // a pbkdf2-derived key, the header as authenticated additional data), byte
-// for byte the shape of tiez-clipboard's secure_transfer.rs. Settings, image
+// for byte the shape of the original secure_transfer.rs. Settings, image
 // bytes, files and local rich-text attachments do not travel — only the text
 // records (text/code/url/rich_text) that are not external; everything else is
 // counted as excluded.

@@ -1,6 +1,6 @@
 package i18n
 
-// en language pack, ported from tiez-clipboard src/locales.ts (+ tray.rs Labels).
+// en language pack, ported from the original src/locales.ts (+ tray.rs Labels).
 var packen = map[string]string{
 	"abort":                                  "ABORT",
 	"about_description":                      "Save clipboard history, find and organize it, and paste it again.",

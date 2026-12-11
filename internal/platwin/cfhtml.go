@@ -9,7 +9,7 @@ import (
 // ParseCFHTML extracts the fragment from a CF_HTML block, the format Windows
 // clipboard readers find under the registered "HTML Format": header lines of
 // byte offsets (StartHTML/EndHTML/StartFragment/EndFragment) followed by the
-// HTML itself. Ported from tiez-clipboard's utils.rs parse_cf_html:
+// HTML itself. Ported from the original utils.rs parse_cf_html:
 //   - the block may be UTF-16LE (BOM or the every-other-NUL heuristic);
 //   - full-document offsets (StartHTML/EndHTML) win over fragment offsets;
 //   - offsets that fall outside the data or split a character fall back to

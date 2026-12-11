@@ -6,7 +6,7 @@ import (
 )
 
 // TestFrozenVector pins the SipHash-1-3 output against the value frozen in
-// tiez-clipboard's stable_hash_vector.txt (b"tiez".as_slice().hash()).
+// the original stable_hash_vector.txt (b"tiez".as_slice().hash()).
 func TestFrozenVector(t *testing.T) {
 	if got := Bytes([]byte("tiez")); got != 5379393474178521090 {
 		t.Fatalf("Bytes([]byte(\"xclip\")) = %d, want 5379393474178521090", got)

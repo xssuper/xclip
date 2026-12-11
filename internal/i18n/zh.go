@@ -1,6 +1,6 @@
 package i18n
 
-// zh language pack, ported from tiez-clipboard src/locales.ts (+ tray.rs Labels).
+// zh language pack, ported from the original src/locales.ts (+ tray.rs Labels).
 var packzh = map[string]string{
 	"abort":                                  "取消",
 	"about_description":                      "保存复制的内容，随时查找和粘贴。",

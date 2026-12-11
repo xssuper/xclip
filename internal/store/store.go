@@ -1,6 +1,6 @@
 // Package store is the SQLite storage layer: the clipboard history, settings,
 // tags and cloud-sync bookkeeping, on a schema byte-compatible with
-// tiez-clipboard's (same tables, columns and migration versions, so an old
+// the original (same tables, columns and migration versions, so an old
 // XClip database opens in the rewrite and vice versa).
 package store
 

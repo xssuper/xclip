@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5、modernc/sqlite、`github.com/skip2/go-qrcode`（二维码）、`golang.org/x/crypto/pbkdf2`（导出密钥派生）、viva `app`（PlaySystemSound/PreventSleep/OnFrameChange/Hide/Show/OpenFiles/SaveFile/Monitors）、viva `update`（Check/Download/Install/Compare/ParsePublicKey）、viva `headless`（Open/Session/Expect/Screenshot/WaitFor）、viva `cmd/viva`（package/feed/build）。
 
-**Spec:** `docs/superpowers/specs/2026-12-10-xclip-rewrite-design.md`（P5 行 + 平台能力映射表 + 缺口 #3 `Window.MoveTo` + 裁定 #6 更新 feed）；上游参考 `D:/Hermeswork/githubs/tiez-clipboard`（`services/importers/`、`app/commands/secure_transfer.rs`、`app/window_manager.rs` 边缘停靠、`services/ui_sound.rs` + `infrastructure/bundled_sound.rs`、`features/settings/components/ConfigShareQr.tsx`）。
+**Spec:** `docs/superpowers/specs/2026-12-10-xclip-rewrite-design.md`（P5 行 + 平台能力映射表 + 缺口 #3 `Window.MoveTo` + 裁定 #6 更新 feed）；上游参考 `D:/Hermeswork/githubs/the original`（`services/importers/`、`app/commands/secure_transfer.rs`、`app/window_manager.rs` 边缘停靠、`services/ui_sound.rs` + `infrastructure/bundled_sound.rs`、`features/settings/components/ConfigShareQr.tsx`）。
 
 ## Global Constraints
 

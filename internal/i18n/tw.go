@@ -1,6 +1,6 @@
 package i18n
 
-// tw language pack, ported from tiez-clipboard src/locales.ts (+ tray.rs Labels).
+// tw language pack, ported from the original src/locales.ts (+ tray.rs Labels).
 var packtw = map[string]string{
 	"abort":                                  "取消",
 	"about_description":                      "儲存複製的內容，隨時尋找和貼上。",

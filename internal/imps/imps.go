@@ -2,7 +2,7 @@
 // Ditto on Windows (its Main table), Maccy on macOS (ZHISTORYITEM, P6). It
 // reads the source read-only, detects each row's content type with the same
 // classifier the capture pipeline uses, dedups against the existing library
-// by content, and inserts what is new. Ported from tiez-clipboard's
+// by content, and inserts what is new. Ported from the original's
 // services/importers (ditto.rs + mod.rs) minus the group/sticky/shortcut
 // machinery the rewrite does not model.
 package imps

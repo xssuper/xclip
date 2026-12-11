@@ -1,6 +1,6 @@
 // Package clipops is the capture pipeline: classify clipboard content, build
 // its preview, dedup against history, and persist — ported from
-// tiez-clipboard's src-tauri/src/services/clipboard/{pipeline,utils}.rs.
+// the original src-tauri/src/services/clipboard/{pipeline,utils}.rs.
 package clipops
 
 import (

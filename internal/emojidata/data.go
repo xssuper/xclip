@@ -1,5 +1,5 @@
 // Package emojidata is the built-in emoji library: grouped emojis and their
-// names in three languages, ported from tiez-clipboard's public/emoji-data.json
+// names in three languages, ported from the original public/emoji-data.json
 // and src/features/emoji/lib/emojiNames.ts.
 package emojidata
 

@@ -1,5 +1,5 @@
 // Package i18n is the three-language string table (zh/en/tw), ported from
-// tiez-clipboard's src/locales.ts (929 keys per language, identical key sets)
+// the original src/locales.ts (929 keys per language, identical key sets)
 // plus the tray labels from src-tauri/src/app/tray.rs.
 //
 // T(key) looks up the current locale's pack, falling back to zh, then to the

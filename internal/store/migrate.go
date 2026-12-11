@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// migration is one schema step, ported from tiez-clipboard's
+// migration is one schema step, ported from the original's
 // src-tauri/src/infrastructure/repository/migrations.rs. Version numbers and
 // effects match so both apps read the same schema_migrations.
 type migration struct {

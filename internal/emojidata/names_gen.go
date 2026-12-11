@@ -1,6 +1,6 @@
 package emojidata
 
-// names_gen.go: emoji names in three languages, ported from tiez-clipboard's
+// names_gen.go: emoji names in three languages, ported from the original's
 // src/features/emoji/lib/emojiNames.ts. Generated file.
 
 // emojiNames maps an emoji to its zh / zh-TW / en names.

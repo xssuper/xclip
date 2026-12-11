@@ -11,7 +11,7 @@ import (
 )
 
 // ImageExtensionFromMagic names an image's extension from its magic bytes,
-// ported from tiez-clipboard's database.rs. Empty string when unrecognised.
+// ported from the original database.rs. Empty string when unrecognised.
 func ImageExtensionFromMagic(b []byte) string {
 	switch {
 	case len(b) >= 4 && string(b[:4]) == "GIF8":

@@ -2,7 +2,7 @@
 
 ## 意图
 
-把 tiez-clipboard（Tauri 2 + React + Rust，~9 万行）用 Viva（Go-first GPU 原生桌面框架，无 WebView）整体重写：
+把 the original（Tauri 2 + React + Rust，~9 万行）用 Viva（Go-first GPU 原生桌面框架，无 WebView）整体重写：
 **功能不打折**，换掉整个技术栈。用户已确认：全功能、Windows 优先、先设计文档再分阶段实现。
 
 ## 为什么
