@@ -205,6 +205,15 @@ func (a *App) installUpdate(asset update.Asset, version string, quit func()) err
 	if err != nil {
 		return err
 	}
+	// Every path below that does not reach Install leaves `dir` behind — the
+	// portable install hits it on EVERY check — so clean it up unless the
+	// installer takes the artifact over.
+	installed := false
+	defer func() {
+		if !installed {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	client := a.updateClient()
 	if client == nil {
 		return errors.New("uiapp: no update client")
@@ -219,10 +228,13 @@ func (a *App) installUpdate(asset update.Asset, version string, quit func()) err
 	if err != nil {
 		return err
 	}
-	return update.Install(update.InstallOptions{
+	err = update.Install(update.InstallOptions{
 		Artifact: artifact,
 		Asset:    asset,
 		Version:  version,
 		App:      appID,
 	}, quit)
+	// Install moved the artifact out of dir; removing dir afterwards is safe.
+	installed = true
+	return err
 }

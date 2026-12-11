@@ -159,6 +159,12 @@ func (d *DetailModel) contentPane(c ui.C, e store.Entry) {
 			if ui.Button(c, i18n.T("open_file_location")).Ghost().Clicked() {
 				d.Open(e)
 			}
+			// Reveal was wired (app.go) but no button called it, so the
+			// reveal_in_folder string sat unused: selecting the file in its
+			// folder is a different action from opening it.
+			if d.Reveal != nil && ui.Button(c, i18n.T("reveal_in_folder")).Ghost().Clicked() {
+				d.Reveal(e)
+			}
 		} else {
 			ui.Text(c, e.Content).Muted()
 		}

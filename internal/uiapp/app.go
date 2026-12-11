@@ -121,6 +121,11 @@ type App struct {
 	testFeedHTTP *http.Client
 	// settingsWindow is the settings window while it is open (nil otherwise).
 	settingsWindow *app.Window
+	// The other secondary windows dedup the same way: a repeated tray click
+	// used to stack another window on top of the existing one.
+	emojiWindow *app.Window
+	tagWindow   *app.Window
+	aboutWindow *app.Window
 	// settingsInvalid repaints that window (invalidate calls it so a sync
 	// status change refreshes the settings page's counters).
 	settingsInvalid *app.Invalidator
@@ -255,17 +260,20 @@ func (a *App) boot(opts Options) error {
 			a.refreshTheme()
 		}
 	})
+	// Calibrate the autostart setting from the OS BEFORE the settings model is
+	// built: the registry/startup list is the truth and the settings row can
+	// drift, and seeding the model first froze the pre-calibration value in its
+	// change snapshots — so opening the settings page reported one phantom
+	// autostart edit whenever the two disagreed.
+	if enabled, err := app.AutostartEnabled("name.xclip"); err == nil && enabled != a.settings.Autostart {
+		a.settings.Autostart = enabled
+		a.settings.Save(a.Store)
+	}
 	a.settingsModel = NewSettingsModel(a.Store, a.settings)
 	a.settingsModel.OnSave = a.onSettingsSaved
 	a.settingsModel.SyncStatus = a.syncStatusView
 	a.settingsModel.OnAutostart = func(enabled bool) {
 		_ = app.SetAutostart(app.Autostart{ID: "name.xclip", Name: "XClip"}, enabled)
-	}
-	// Calibrate the autostart setting from the OS: the registry/startup list
-	// is the truth, the settings row can drift.
-	if enabled, err := app.AutostartEnabled("name.xclip"); err == nil && enabled != a.settings.Autostart {
-		a.settings.Autostart = enabled
-		a.settings.Save(a.Store)
 	}
 	a.applyPipelineSettings()
 
@@ -750,11 +758,19 @@ func (a *App) openEmojiPanel() {
 	}
 	model.RemoveFavourite = func(path string) { model.RemoveFavorite(path) }
 	model.OnChange = func() { a.invalidate() }
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Icon: windowIcon(), OnCloseRequest: a.subWindowClose, Width: 560, Height: 480},
+	if a.emojiWindow != nil {
+		a.emojiWindow.Show()
+		return
+	}
+	win, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("emoji_panel"), Icon: windowIcon(),
+		OnCloseRequest: func(allow func()) { a.emojiWindow = nil; a.subWindowClose(allow) },
+		Width:          560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: emoji panel: %v", err)
+		return
 	}
+	a.emojiWindow = win
 }
 
 // openTagManager opens the tag manager window.
@@ -765,11 +781,19 @@ func (a *App) openTagManager() {
 		a.invalidate()
 	}
 	model.Notify = func(title, body string) { a.notify(title, body) }
-	_, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Icon: windowIcon(), OnCloseRequest: a.subWindowClose, Width: 560, Height: 480},
+	if a.tagWindow != nil {
+		a.tagWindow.Show()
+		return
+	}
+	win, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("tag_manager"), Icon: windowIcon(),
+		OnCloseRequest: func(allow func()) { a.tagWindow = nil; a.subWindowClose(allow) },
+		Width:          560, Height: 480},
 		ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: tag manager: %v", err)
+		return
 	}
+	a.tagWindow = win
 }
 
 // hideMain hides the main window (both window paths).

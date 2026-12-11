@@ -53,14 +53,19 @@ func (a *App) openAbout() {
 	cfg := AboutSize
 	cfg.Title = i18n.T("settings_about")
 	cfg.Icon = windowIcon()
-	cfg.OnCloseRequest = a.subWindowClose
 	m := &AboutModel{Version: a.Version(), OnReset: func() { a.resetSettings() }}
+	if a.aboutWindow != nil {
+		a.aboutWindow.Show()
+		return
+	}
+	cfg.OnCloseRequest = func(allow func()) { a.aboutWindow = nil; a.subWindowClose(allow) }
 	// Every other window passes the app theme; without it viva falls back to
 	// the SYSTEM appearance, so a manually dark app showed a light about box.
-	_, err := ui.OpenWindow(a.app, cfg, ui.PageConfig{View: m.Page, Theme: a.theme})
+	win, err := ui.OpenWindow(a.app, cfg, ui.PageConfig{View: m.Page, Theme: a.theme})
 	if err != nil {
 		return
 	}
+	a.aboutWindow = win
 	a.invalidate()
 }
 

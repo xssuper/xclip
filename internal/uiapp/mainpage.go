@@ -319,6 +319,21 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 			ui.Divider(c)
 		}
 	})
+
+	// Right-click menu: tags, note, sticker, open and reveal live in the detail
+	// pane, which only renders when the split view is on — with it off (the
+	// default) those actions were unreachable from the list. MenuOpen/MenuRow/
+	// OpenNote/TagMenu existed for exactly this menu and nothing declared it.
+	if m.TagMenu != nil || m.OpenNote != nil {
+		ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
+			if m.OpenNote != nil && menu.Item(i18nT("edit_note")).Clicked() {
+				m.OpenNote(e)
+			}
+			if m.TagMenu != nil {
+				m.TagMenu(menu, e)
+			}
+		})
+	}
 }
 
 func (m *MainModel) handleSubmitted() {
