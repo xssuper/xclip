@@ -42,11 +42,6 @@ const (
 	KindBlob
 )
 
-// legacySalt is the AAD/derivation salt before the project rename: boxes sealed
-// under it (the "tiez" era) still open, so an existing cloud sync needs no
-// migration. New boxes seal under the current salt.
-const legacySalt = "tiez-e2e-v1"
-
 // AAD is the associated-data string of the kind (XClip's Kind::aad).
 func (k Kind) AAD() string {
 	switch k {
@@ -64,23 +59,6 @@ func (k Kind) AAD() string {
 	return ""
 }
 
-// aad returns the kind's AAD under a salt.
-func aad(kind Kind, salt string) string {
-	switch kind {
-	case KindMqtt:
-		return salt + "/mqtt"
-	case KindSnapshot:
-		return salt + "/snapshot"
-	case KindOps:
-		return salt + "/ops"
-	case KindSettings:
-		return salt + "/settings"
-	case KindBlob:
-		return salt + "/blob"
-	}
-	return ""
-}
-
 // Keys are the purpose keys derived from the shared 32-byte master key, so
 // one key never serves two jobs.
 type Keys struct {
@@ -93,11 +71,6 @@ type Keys struct {
 	mu   sync.Mutex
 	seen []string
 }
-
-// aadFor returns the kind's AAD under the current salt; aADLegacy the pre-rename
-// salt, so Open can retry boxes sealed before the rename.
-func (k *Keys) aadFor(kind Kind) string    { return aad(kind, "xclip-e2e-v1") }
-func (k *Keys) aADLegacy(kind Kind) string { return aad(kind, legacySalt) }
 
 // FromMaster derives the purpose keys and the fingerprint
 // (SHA-256(master)'s first 4 bytes, uppercase hex, as XXXX-XXXX).
@@ -185,13 +158,9 @@ func (k *Keys) Open(kind Kind, sealed []byte) ([]byte, bool) {
 	nonce := rest[:nonceLen]
 	body := rest[nonceLen:]
 	gcm := newGCM(k.keyFor(kind))
-	plain, err := gcm.Open(nil, nonce, body, []byte(k.aadFor(kind)))
+	plain, err := gcm.Open(nil, nonce, body, []byte(kind.AAD()))
 	if err != nil {
-		// A box sealed before the salt rename: retry under the legacy AAD.
-		plain, err = gcm.Open(nil, nonce, body, []byte(k.aADLegacy(kind)))
-		if err != nil {
-			return nil, false
-		}
+		return nil, false
 	}
 	return plain, true
 }
