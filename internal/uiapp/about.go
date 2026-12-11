@@ -26,16 +26,13 @@ func (m *AboutModel) Page(c ui.C) {
 	ui.Text(c, m.Version).Weight(gfx.WeightMedium)
 	ui.Text(c, " ").Muted().FontSize(6)
 
-	// Links (opened in the browser).
+	// Links (opened in the browser): the project's GitHub home and issues.
 	ui.Text(c, i18n.T("about_links")).Muted().FontSize(12)
-	if ui.Button(c, i18n.T("official_website")).Ghost().Clicked() {
-		_ = app.OpenURL("https://xclip.name666.top/")
-	}
 	if ui.Button(c, "GitHub").Ghost().Clicked() {
-		_ = app.OpenURL("https://github.com/jimuzhe/tiez-clipboard")
+		_ = app.OpenURL("https://github.com/xssuper/xclip")
 	}
 	if ui.Button(c, i18n.T("feedback")).Ghost().Clicked() {
-		_ = app.OpenURL("mailto:xclip@name666.top")
+		_ = app.OpenURL("https://github.com/xssuper/xclip/issues")
 	}
 	ui.Text(c, " ").Muted().FontSize(10)
 

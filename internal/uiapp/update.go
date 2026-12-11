@@ -12,9 +12,11 @@ import (
 	"xclip/internal/i18n"
 )
 
-// feedURL is the signed update feed (spec ruling #6: name666.top serves an
-// Ed25519-signed latest.json + .sig, produced by `viva feed`).
-const feedURL = "https://xclip.name666.top/api/v1/latest.json"
+// feedURL is the signed update feed (spec ruling #6): an HTTPS host serves an
+// Ed25519-signed latest.json + .sig, produced by `viva feed`. It defaults to
+// the project's GitHub Pages; change it (and re-run scripts/make-feed.sh) when
+// the feed moves to another domain.
+const feedURL = "https://xssuper.github.io/xclip/api/v1/latest.json"
 
 // feedPublicKey is the feed's Ed25519 public key (base64 or hex). update.New
 // requires at least one key, so a development build (Task 11 has not deployed

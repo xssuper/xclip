@@ -529,7 +529,7 @@ func (a *App) trayConfig() app.StatusItemConfig {
 				{Title: i18n.T("clear_history"), ID: "clear", OnSelect: func() { a.clearFromTray() }},
 				{Separator: true},
 				{Title: i18n.T("tray_check_update"), ID: "update", OnSelect: func() { a.checkForUpdate() }},
-				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://xclip.name666.top/") }},
+				{Title: i18n.T("tray_help"), ID: "help", OnSelect: func() { _ = app.OpenURL("https://github.com/xssuper/xclip") }},
 				{Title: i18n.T("settings_about"), ID: "about", OnSelect: func() { a.openAbout() }},
 				{Separator: true},
 				{Title: i18n.T("tray_quit"), ID: "quit", OnSelect: func() { a.quit() }},

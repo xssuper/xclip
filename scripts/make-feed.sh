@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/d/Hermeswork/go/bin:$PATH"
 
-BASE_URL="${TIEZ_FEED_BASE_URL:-https://xclip.name666.top/api/v1}"
+BASE_URL="${TIEZ_FEED_BASE_URL:-https://xssuper.github.io/xclip/api/v1}"
 KEY_FILE="${VIVA_UPDATE_KEY:-update.key}"
 FORMATS="nsis,zip"
 
