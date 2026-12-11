@@ -96,3 +96,46 @@ func TestImageHoverShowsLargePreview(t *testing.T) {
 		t.Fatalf("hover popover did not open: hits = %d", len(snap.Hits))
 	}
 }
+
+// TestThumbnailClickSelectsRow: clicking an image row's thumbnail selects that
+// row. The thumbnail's hit sits over the row's, so without an explicit select
+// the click would never reach the list and the row would stay unchosen.
+func TestThumbnailClickSelectsRow(t *testing.T) {
+	png := writeTinyPNG(t)
+	m, s := newMain(t)
+	seed(t, s,
+		store.Entry{Content: "text one", ContentType: "text"},
+		store.Entry{Content: png, Preview: "[Image Content]", ContentType: "image"},
+	)
+	m.Refresh()
+
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 760, Height: 520}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+
+	driver.Paint()
+	thumbIdx := -1
+	for i, h := range driver.Snapshot().Hits {
+		if strings.HasSuffix(h.Label, ".png") {
+			thumbIdx = i
+			break
+		}
+	}
+	if thumbIdx < 0 {
+		t.Fatal("image thumbnail hit not found")
+	}
+	thumb := driver.Snapshot().Hits[thumbIdx]
+	if err := driver.Click(thumb.Bounds.X+thumb.Bounds.Width/2, thumb.Bounds.Y+thumb.Bounds.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	driver.Paint()
+
+	// The list is newest-first and the image was inserted last, so it is row 0;
+	// clicking its thumbnail must have made it the list's choice.
+	if got := m.List.Selected(); got != 0 {
+		t.Fatalf("thumbnail click did not select the row: selected = %d, want 0", got)
+	}
+}

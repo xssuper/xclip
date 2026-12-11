@@ -206,6 +206,14 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 						tw, th := thumbs.FitWithin(lead.Width, lead.Height, rowThumbSide)
 						ui.Image(c, *lead).Size(float32(tw), float32(th))
 					})
+					// The thumbnail's hit sits over the row's, so a click on it
+					// would not reach the row and the row would not select. Select
+					// the row here so clicking the picture chooses it, as clicking
+					// the rest of the row does.
+					if c.Canvas().Clicked(thumbID) {
+						m.List.Select(row.Index)
+						m.syncSelection()
+					}
 					hover = c.Canvas().Hovered() == thumbID
 					if hover {
 						open := true
