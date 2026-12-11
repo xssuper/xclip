@@ -6,10 +6,18 @@
 # make-feed.sh must match where this branch is served:
 #   https://<user>.github.io/<repo>/
 #
-# Usage: scripts/publish-pages.sh
+# Usage: scripts/publish-pages.sh [--readme]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+README=0
+for arg in "$@"; do
+  case "$arg" in
+    --readme) README=1 ;;
+    *) echo "publish-pages: unknown flag $arg" >&2; exit 1 ;;
+  esac
+done
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 PAGES_DIR="$REPO_ROOT/.pages-build"
@@ -29,7 +37,12 @@ BRANCH="gh-pages"
 
 git worktree prune 2>/dev/null || true
 git worktree remove "$PAGES_DIR/wt" --force 2>/dev/null || true
-git worktree add -B "$BRANCH" "$PAGES_DIR/wt"
+# A true orphan: gh-pages holds build outputs only, no parent from master.
+# An unborn worktree branch has no commits, so --orphan leaves it parentless.
+git branch -D "$BRANCH" >/dev/null 2>&1 || true
+git worktree add --detach "$PAGES_DIR/wt" >/dev/null
+# An unborn branch: no commits, so the first commit here is parentless.
+git -C "$PAGES_DIR/wt" symbolic-ref "HEAD" "refs/heads/$BRANCH"
 
 # Replace the worktree's content with the fresh build output.
 find "$PAGES_DIR/wt" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
@@ -95,7 +108,7 @@ cd "$REPO_ROOT"
 
 # --readme: the rendered README replaces the repo copy (the template moves to
 # README.tpl.md so the next run still has markers to fill).
-if [[ "${1:-}" == "--readme" || "${2:-}" == "--readme" ]]; then
+if [[ "$README" == "1" ]]; then
   if [[ -f "$PAGES_DIR/readme.rendered.md" ]]; then
     if [[ ! -f README.tpl.md ]]; then
       git mv README.md README.tpl.md 2>/dev/null || mv README.md README.tpl.md
