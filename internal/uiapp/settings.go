@@ -551,8 +551,8 @@ func (m *SettingsModel) Page(c ui.C) {
 			ui.Text(c, i18n.T("language")).Muted()
 			langs := []string{"zh", "en", "tw"}
 			lang := m.Store.Language
-			box := ui.Select(c, &lang, langs, languageLabel)
-			applyHint(box, ui.ID(c), languageLabel(lang), []string{i18n.T("language_hint")})
+			box := ui.Select(c, &lang, langs, languageLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|900)))
+			applyHint(box, gfx.IDFromBits(uint64(1)<<32|900), languageLabel(lang), []string{i18n.T("language_hint")})
 			if _, ok := box.Picked(); ok && lang != m.Store.Language {
 				m.Store.Language = lang
 				i18n.Set(i18n.Locale(lang))
@@ -564,8 +564,8 @@ func (m *SettingsModel) Page(c ui.C) {
 			ui.Text(c, i18n.T("theme")).Muted()
 			themes := []string{"auto", "light", "dark"}
 			themeMode := m.Store.Theme
-			tbox := ui.Select(c, &themeMode, themes, themeLabel)
-			applyHint(tbox, ui.ID(c), themeLabel(themeMode), []string{i18n.T("theme_hint")})
+			tbox := ui.Select(c, &themeMode, themes, themeLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|901)))
+			applyHint(tbox, gfx.IDFromBits(uint64(1)<<32|901), themeLabel(themeMode), []string{i18n.T("theme_hint")})
 			if _, ok := tbox.Picked(); ok && themeMode != m.Store.Theme {
 				m.Store.Theme = themeMode
 				m.Store.Save(m.backend)
@@ -759,11 +759,17 @@ func transferReportLine(rep *xfer.Report) string {
 // Tooltip needs an element with an identity, and a bare control has none.
 func applyHint(box ui.Box, id gfx.ID, label string, hint []string) {
 	if len(hint) > 0 && hint[0] != "" {
+		// Hit gives the control an identity (viva's Tooltip needs one); the
+		// label keeps its accessible name. Switches already carry a boundID,
+		// so re-Hit-ing one would re-declare it after layout — switchWithHint
+		// tooltips those without a Hit.
 		box.Hit(id, label).Tooltip(hint[0])
 	}
 }
 
-// switchWithHint is a labelled switch with an optional tooltip hint.
+// switchWithHint is a labelled switch with an optional tooltip hint. The switch
+// already carries an identity (its boundID) and a hit flag, so the tooltip goes
+// straight on it — re-Hit-ing it would re-declare the element after layout.
 func switchWithHint(c ui.C, value *bool, label string, hint ...string) {
 	applyHint(ui.Switch(c, value, label), ui.ID(c), label, hint)
 }
