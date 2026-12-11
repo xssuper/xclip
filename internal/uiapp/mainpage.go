@@ -3,6 +3,7 @@ package uiapp
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -19,9 +20,21 @@ import (
 func (m *MainModel) Page(c ui.C) {
 	theme := *c.Theme()
 
-	// Search debounce: a changed search re-queries on the next paint.
-	if m.searchDebounce > 0 {
-		m.ApplySearch()
+	// Search debounce: re-query once the search text has been still for
+	// searchDebounceMS, so a burst of keystrokes is a single store query. While
+	// the text is still changing, ask for a paint after the remaining delay so
+	// the query fires when typing pauses (a frame that does not ask leaves the
+	// app idle, so this must be repeated each frame).
+	if m.searchChangedAt != 0 {
+		if m.SearchSettled() {
+			m.Refresh()
+		} else if canvas := c.Canvas(); canvas != nil {
+			left := time.Duration(searchDebounceMS-int64(millisNow()-m.searchChangedAt)) * time.Millisecond
+			if left < 0 {
+				left = 0
+			}
+			canvas.RequestFrameIn(left)
+		}
 	}
 	// Enter / double-click activation from the previous paint.
 	m.handleSubmitted()
@@ -30,7 +43,10 @@ func (m *MainModel) Page(c ui.C) {
 
 	// Top bar: the search field with the history actions beside it.
 	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-		search := ui.TextField(c, &m.Search, "", typeSearchPlaceholder()).Grow(1)
+		// AutoFocus puts the cursor in the search field when the window opens,
+		// so the first thing typed lands in it (the field needs an identity for
+		// AutoFocus to name; TextField provides one).
+		search := ui.TextField(c, &m.Search, "", typeSearchPlaceholder()).Grow(1).AutoFocus()
 		if search.Changed() {
 			m.TouchSearch()
 		}

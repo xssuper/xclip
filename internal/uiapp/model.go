@@ -106,9 +106,10 @@ type MainModel struct {
 	// Detail is the right-hand pane's model (selected entry + actions).
 	Detail DetailModel
 
-	// searchDebounce counts paints since the last search change; the page
-	// re-queries when it reaches the debounce threshold.
-	searchDebounce int
+	// searchChangedAt is when the search text last changed (UnixMilli). The page
+	// re-queries only once the text has been still for searchDebounceMS, so
+	// typing does not re-query the store on every keystroke.
+	searchChangedAt int64
 }
 
 // rowKey names list row i by its entry id, so focus survives list changes
@@ -191,13 +192,31 @@ func (m *MainModel) LoadMore() {
 	m.loadPage(m.Loaded)
 }
 
+// searchDebounceMS is how long the search text must be still before the list
+// re-queries — long enough that a burst of keystrokes is one query, short
+// enough to feel immediate.
+const searchDebounceMS = 150
+
 // TouchSearch marks the search text dirty; the page calls it from the
 // TextField binding's Changed().
-func (m *MainModel) TouchSearch() { m.searchDebounce++ }
+func (m *MainModel) TouchSearch() { m.searchChangedAt = millisNow() }
 
-// ApplySearch re-queries after the debounce settles.
+// SearchSettled reports whether the search text has been still long enough to
+// re-query, and clears the pending change.
+func (m *MainModel) SearchSettled() bool {
+	if m.searchChangedAt == 0 {
+		return false
+	}
+	if millisNow()-m.searchChangedAt < searchDebounceMS {
+		return false
+	}
+	m.searchChangedAt = 0
+	return true
+}
+
+// ApplySearch re-queries now, ignoring the debounce.
 func (m *MainModel) ApplySearch() {
-	m.searchDebounce = 0
+	m.searchChangedAt = 0
 	m.Refresh()
 }
 

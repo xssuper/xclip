@@ -127,7 +127,10 @@ func TestDetailActions(t *testing.T) {
 		{i18n.T("pin"), &pinned},
 		{i18n.T("delete"), &deleted},
 	} {
-		if !clickHit(t, driver, c.label) {
+		// The detail pane is declared after the list; its copy/pin/delete buttons
+		// are the LAST hits bearing those labels (the row's action icons share
+		// them), so click the last match to hit the pane's button.
+		if !clickHitFrom(t, driver, c.label, false) {
 			t.Fatalf("button %q missing", c.label)
 		}
 		if err := driver.Paint(); err != nil {

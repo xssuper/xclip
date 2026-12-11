@@ -22,18 +22,37 @@ func openTagManager(t *testing.T, m *TagManagerModel) *app.Driver {
 	return driver
 }
 
+// clickHit clicks the first hit bearing the label.
 func clickHit(t *testing.T, driver *app.Driver, label string) bool {
 	t.Helper()
-	for _, hit := range driver.Snapshot().Hits {
+	return clickHitFrom(t, driver, label, true)
+}
+
+// clickHitFrom clicks the first (first=true) or last (first=false) hit bearing
+// the label. The detail pane is declared after the list, so when a row's action
+// icon and a detail button share a label (both "固定"), the detail button is
+// the last match.
+func clickHitFrom(t *testing.T, driver *app.Driver, label string, first bool) bool {
+	t.Helper()
+	snap := driver.Snapshot()
+	idx := -1
+	for i, hit := range snap.Hits {
 		if hit.Label == label && !hit.IsLabel {
-			b := hit.Bounds
-			if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
-				t.Fatal(err)
+			if first {
+				idx = i
+				break
 			}
-			return true
+			idx = i
 		}
 	}
-	return false
+	if idx < 0 {
+		return false
+	}
+	b := snap.Hits[idx].Bounds
+	if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	return true
 }
 
 func TestTagManagerRenders(t *testing.T) {

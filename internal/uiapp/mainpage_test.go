@@ -126,7 +126,9 @@ func TestTypeFilter(t *testing.T) {
 	m.Type = "image"
 	m.Refresh()
 	driver := openMain(t, m)
-	if !shows(driver, "[Image Content]") {
+	// An image row's content line shows the attachment's file name (the
+	// "[Image Content]" placeholder was replaced), so match on that.
+	if !shows(driver, "pic.png") {
 		t.Fatal("image row missing under its filter")
 	}
 	if shows(driver, "plain text") {
@@ -322,6 +324,9 @@ func typeInto(t *testing.T, driver *app.Driver, text string) {
 	if err := driver.Type(text); err != nil {
 		t.Fatal(err)
 	}
+	// Let the search debounce settle: SearchSettled reads the wall clock, so
+	// wait it out for real, then repaint so the filtered list shows.
+	time.Sleep(time.Duration(2*searchDebounceMS) * time.Millisecond)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
