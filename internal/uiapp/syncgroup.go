@@ -35,8 +35,12 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	ui.Switch(c, &m.Store.CloudSyncEnabled, i18nT("cloud_sync_enable"))
-	m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://", i18nT("cloud_sync_webdav_url_hint"))
-	m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), "", i18nT("cloud_sync_webdav_username_hint"))
+	if m.textSetting(c, &m.Store.CloudSyncURL, i18nT("cloud_sync_webdav_url"), "https://", i18nT("cloud_sync_webdav_url_hint")) {
+		changed = true
+	}
+	if m.textSetting(c, &m.Store.CloudSyncUser, i18nT("cloud_sync_webdav_username"), "", i18nT("cloud_sync_webdav_username_hint")) {
+		changed = true
+	}
 	// The WebDAV password: a secret field (the value never reaches the
 	// accessibility tree or the snapshot); a change persists through
 	// SaveSecrets and rebuilds the engine.
@@ -47,9 +51,15 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 			sec.SaveSecrets()
 			changed = true
 		}, i18nT("cloud_sync_webdav_password_hint"))
-	m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "xclip-sync", i18nT("cloud_sync_webdav_base_path_hint"))
-	m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600, i18nT("cloud_sync_interval_hint"))
-	m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440, i18nT("cloud_sync_snapshot_interval_hint"))
+	if m.textSetting(c, &m.Store.CloudSyncBasePath, i18nT("cloud_sync_webdav_base_path"), "xclip-sync", i18nT("cloud_sync_webdav_base_path_hint")) {
+		changed = true
+	}
+	if m.numberSetting(c, &m.Store.CloudSyncIntervalSec, i18nT("cloud_sync_interval"), 5, 3600, i18nT("cloud_sync_interval_hint")) {
+		changed = true
+	}
+	if m.numberSetting(c, &m.Store.CloudSyncSnapshotInterval, i18nT("cloud_sync_snapshot_interval"), 5, 1440, i18nT("cloud_sync_snapshot_interval_hint")) {
+		changed = true
+	}
 	if m.contentPrefsRow(c) {
 		changed = true
 	}
@@ -62,16 +72,24 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 		changed = true
 	}
 	ui.Switch(c, &m.Store.MqttEnabled, i18nT("mqtt_enable"))
-	m.textSetting(c, &m.Store.MqttServer, i18nT("mqtt_server"), "mqtt.example.com", i18nT("mqtt_server_hint"))
-	m.numberSetting(c, &m.Store.MqttPort, i18nT("mqtt_port"), 1, 65535, i18nT("mqtt_port_hint"))
-	m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), "", i18nT("mqtt_username_hint"))
+	if m.textSetting(c, &m.Store.MqttServer, i18nT("mqtt_server"), "mqtt.example.com", i18nT("mqtt_server_hint")) {
+		changed = true
+	}
+	if m.numberSetting(c, &m.Store.MqttPort, i18nT("mqtt_port"), 1, 65535, i18nT("mqtt_port_hint")) {
+		changed = true
+	}
+	if m.textSetting(c, &m.Store.MqttUser, i18nT("mqtt_username"), "", i18nT("mqtt_username_hint")) {
+		changed = true
+	}
 	m.secretSetting(c, &m.mqttPassDraft, i18nT("mqtt_password"), "", func(v string) {
 		sec := LoadSecrets()
 		sec.MqttPassword = v
 		sec.SaveSecrets()
 		changed = true
 	}, i18nT("mqtt_password_hint"))
-	m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "xclip/xclip_…", i18nT("mqtt_topic_hint"))
+	if m.textSetting(c, &m.Store.MqttTopic, i18nT("mqtt_topic"), "xclip/xclip_…", i18nT("mqtt_topic_hint")) {
+		changed = true
+	}
 	if m.toggle("mqttNotification", &m.Store.MqttNotification, nil) {
 		changed = true
 	}
@@ -93,9 +111,23 @@ func (m *SettingsModel) syncGroup(c ui.C) bool {
 }
 
 // textSetting is one labelled text field (the label rides the field).
-func (m *SettingsModel) textSetting(c ui.C, value *string, label, placeholder string, hint ...string) {
+// textSetting is one labelled text field bound straight to the store. It
+// reports whether the value changed THIS paint (the declared-snapshot pattern
+// the toggles use): without that report the edit never reaches persist() nor
+// the engine rebuild, so a URL/username/base-path edit was lost on restart
+// and the sync engine kept the old value until something else triggered a
+// rebuild. The snapshot lives on the model keyed by the field's label, which
+// is unique per field on this page.
+func (m *SettingsModel) textSetting(c ui.C, value *string, label, placeholder string, hint ...string) bool {
 	box := ui.TextField(c, value, label, placeholder)
 	applyHint(box, ui.ID(c), label, hint)
+	if m.textDeclared == nil {
+		m.textDeclared = map[string]string{}
+	}
+	key := "text:" + label
+	prev, seen := m.textDeclared[key]
+	m.textDeclared[key] = *value
+	return seen && prev != *value
 }
 
 // secretSetting is a password field: Secure (bullets, no accessibility
@@ -110,8 +142,12 @@ func (m *SettingsModel) secretSetting(c ui.C, value *string, label, placeholder 
 	}
 }
 
-// numberSetting is one labelled integer field (clamped on blur).
-func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi int, hint ...string) {
+// numberSetting is one labelled integer field. It reports whether the value
+// changed THIS paint (declared-snapshot pattern), so an interval/port edit
+// reaches persist() and rebuilds the engine like the toggles do. The clamp is
+// applied on write-back only when the parsed value differs from the store, so
+// a half-typed number (e.g. "3" on the way to "30") is not yanked mid-typing.
+func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi int, hint ...string) bool {
 	text := itoaP3(*value)
 	box := ui.TextField(c, &text, label, "")
 	applyHint(box, ui.ID(c), label, hint)
@@ -124,8 +160,10 @@ func (m *SettingsModel) numberSetting(c ui.C, value *int, label string, lo, hi i
 		}
 		if n != *value {
 			*value = n
+			return true
 		}
 	}
+	return false
 }
 
 // contentPrefsRow is the 同步内容 type filter: four switches. Each

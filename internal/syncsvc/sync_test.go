@@ -865,3 +865,41 @@ func TestCleanupLocalOpsDeletesOldBatches(t *testing.T) {
 	// A missing collection is a no-op, not an error.
 	engine.cleanupLocalOps("nosuch", 5)
 }
+
+// TestFetchSyncableIncludesTagEdits: a tag edit leaves sort_at alone, so the
+// cursor window used to miss it until the next periodic snapshot (up to 12h on
+// another device). SetTags stamps tags_updated_at; fetchSyncable must treat a
+// tag edit newer than the cursor as syncable.
+func TestFetchSyncableIncludesTagEdits(t *testing.T) {
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-a")
+	old := seedEntry(t, s, &store.Entry{
+		ContentType: "text", Content: "old", Preview: "old",
+		Timestamp: 1000, CreatedAt: 1000, SortAt: 1000,
+	})
+	// Tag it long after its sort_at — the cursor is past SortAt.
+	if err := s.SetTags(old.ID, []string{"urgent"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TagsUpdatedAt == 0 {
+		t.Fatal("SetTags did not stamp tags_updated_at")
+	}
+	// Cursor strictly after SortAt/Timestamp but at-or-before the tag edit.
+	list, err := e.fetchSyncable(got.TagsUpdatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range list {
+		if it.ID == old.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("tag-edited entry missed by the cursor window")
+	}
+}

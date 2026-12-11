@@ -473,6 +473,10 @@ type SettingsModel struct {
 	// so a click that flips one is detected exactly once (Switch writes the
 	// bound value; there is no Changed() on it).
 	declared map[string]bool
+	// textDeclared snapshots the text fields' last-seen values, keyed by
+	// "text:<label>", so textSetting can report an edit the way the toggles
+	// report theirs (declared is a bool map and cannot hold strings).
+	textDeclared map[string]string
 	// DataDir is shown by the data group's open-folder button.
 	DataDir string
 	// OpenDataFolder opens the data directory (the app wires app.OpenPath).

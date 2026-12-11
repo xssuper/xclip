@@ -607,7 +607,12 @@ func (e *Engine) fetchSyncable(since int64) ([]store.Entry, error) {
 		if ts == 0 {
 			ts = entry.Timestamp
 		}
-		if ts >= since {
+		// A tag edit (or any edit that leaves sort_at alone) would otherwise
+		// stay outside the cursor window until the next periodic snapshot — up
+		// to 12h on another device. SetTags stamps tags_updated_at, so treat a
+		// tag edit newer than the cursor as syncable too (TieZ compensates with
+		// edited_ids + tag_edit_times for exactly this).
+		if ts >= since || entry.TagsUpdatedAt >= since {
 			out = append(out, entry)
 		}
 	}
