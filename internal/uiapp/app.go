@@ -86,6 +86,11 @@ type App struct {
 	// awakeSync is the sync cycle's sleep-prevention release (held while a
 	// cycle runs, released when it ends); nil when no cycle is running.
 	awakeSync func()
+	// docked is the screen edge the main window is tucked into (P5 edge
+	// docking); dockWindow lets a test drive onFrameChanged without a real
+	// window (nil in production until the main window opens).
+	docked     dockEdge
+	dockWindow dockWindow
 }
 
 // Version reports the running version: the injected release version, or
@@ -289,7 +294,8 @@ func (a *App) boot(opts Options) error {
 			// TieZ semantics: closing hides to the tray; Quit is the tray's.
 			a.toggleMain()
 		},
-		OnClosed: func() { a.window = nil },
+		OnClosed:      func() { a.window = nil },
+		OnFrameChange: func(frame gfx.Rect) { a.onFrameChanged(frame) },
 	}
 	declared := ui.Configure(page, config)
 	if a.testHost != nil {

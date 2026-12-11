@@ -43,6 +43,7 @@ const (
 	keySoundEnabled        = "app.sound_enabled"
 	keySoundPasteEnabled   = "app.sound_paste_enabled"
 	keySoundVolume         = "app.sound_volume"
+	keyEdgeDocking         = "app.edge_docking"
 
 	// P3 sync keys, named as TieZ's settings table names them. Passwords and
 	// the E2E key live in the OS secret store, not here.
@@ -160,6 +161,9 @@ type Settings struct {
 	SoundEnabled      bool
 	SoundPasteEnabled bool
 	SoundVolume       float64
+	// EdgeDocking tucks the main window past a screen edge and reveals it
+	// again when it comes back (P5; app.edge_docking, default off).
+	EdgeDocking bool
 
 	// P3 sync surface. Passwords and the E2E key are secrets (see Secrets),
 	// never fields here.
@@ -252,6 +256,9 @@ func LoadSettings(s *store.Store) *Settings {
 	}
 	if v, ok, err := s.SettingGet(keySoundVolume); err == nil && ok && v != "" {
 		st.SoundVolume = soundVolumeFromSetting(v)
+	}
+	if v, ok, err := s.SettingGet(keyEdgeDocking); err == nil && ok {
+		st.EdgeDocking = v == "true" || v == "1"
 	}
 	if v, ok, err := s.SettingGet(keyAutoPaste); err == nil && ok {
 		st.AutoPaste = v == "true" || v == "1"
@@ -353,6 +360,7 @@ func (st *Settings) Save(s *store.Store) {
 	_ = s.SettingSet(keySoundEnabled, boolText(st.SoundEnabled))
 	_ = s.SettingSet(keySoundPasteEnabled, boolText(st.SoundPasteEnabled))
 	_ = s.SettingSet(keySoundVolume, strconv.FormatFloat(st.SoundVolume, 'f', -1, 64))
+	_ = s.SettingSet(keyEdgeDocking, boolText(st.EdgeDocking))
 	_ = s.SettingSet(keyCloudSyncEnabled, boolText(st.CloudSyncEnabled))
 	_ = s.SettingSet(keyCloudSyncURL, st.CloudSyncURL)
 	_ = s.SettingSet(keyCloudSyncUser, st.CloudSyncUser)
@@ -451,6 +459,7 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 			"syncText":  settings.CloudSyncContent.Text, "syncImage": settings.CloudSyncContent.Image,
 			"syncFile": settings.CloudSyncContent.FilePath, "syncEmoji": settings.CloudSyncContent.Emoji,
 			"soundEnabled": settings.SoundEnabled, "soundPaste": settings.SoundPasteEnabled,
+			"edgeDocking": settings.EdgeDocking,
 		},
 	}
 	for _, k := range settings.PrivacyKinds {
@@ -506,6 +515,10 @@ func (m *SettingsModel) Page(c ui.C) {
 				changed = true
 			}
 			ui.Switch(c, &m.Store.Autostart, i18n.T("autostart"))
+			if m.toggle("edgeDocking", &m.Store.EdgeDocking, nil) {
+				changed = true
+			}
+			ui.Switch(c, &m.Store.EdgeDocking, i18n.T("edge_docking"))
 
 			// ---- Clipboard ----
 			sectionHeader(c, i18n.T("clipboard_settings"))
