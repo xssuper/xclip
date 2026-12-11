@@ -669,3 +669,28 @@ func TestRowHasDividerAndPinTooltip(t *testing.T) {
 		t.Fatal("no row dividers rendered")
 	}
 }
+
+// TestRowLeadFileVideoDoesNotPanicOnNilCache: a list whose first lead-bearing
+// entry is a file or video must not panic on "assignment to entry in nil map" —
+// the installed release build crashed on first paint exactly this way, because
+// only the image branch of RowLead initialised the cache.
+func TestRowLeadFileVideoDoesNotPanicOnNilCache(t *testing.T) {
+	m, s := newMain(t)
+	seed(t, s, store.Entry{Content: "C:\\some\\file.pdf", Preview: "file.pdf", ContentType: "file"})
+	m.Refresh()
+	// RowLead on a file entry with a cold cache must not panic.
+	if m.Entries[0].ContentType != "file" {
+		t.Fatalf("seed wrong: %q", m.Entries[0].ContentType)
+	}
+	_ = m.RowLead(m.Entries[0]) // must not panic
+
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "XClip", Width: 760, Height: 520}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+}

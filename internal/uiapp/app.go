@@ -194,10 +194,13 @@ func Run(opts Options) error {
 	if first == nil {
 		v := platwin.SingleInstance()
 		first = &v
+		log.Printf("xclip: single-instance check: first=%v", v)
 	}
 	if !*first {
+		log.Printf("xclip: another instance is running; waking it and exiting")
 		return nil
 	}
+	log.Printf("xclip: first instance; data dir %s", dataDir)
 
 	plat := platwin.Current()
 	if opts.Platform != nil {

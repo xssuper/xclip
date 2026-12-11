@@ -366,13 +366,18 @@ var millisNow = func() int64 { return time.Now().UnixMilli() }
 // — the row falls back to its text). Results are cached by the thumbs package;
 // the model memoises per entry id so a repaint does not re-decode.
 func (m *MainModel) RowLead(e store.Entry) *ui.Bitmap {
+	// Initialise the cache once for every branch: the file/video path used to
+	// write to it without a nil check, so a list whose first lead-bearing entry
+	// was a file or video panicked on "assignment to entry in nil map" (the
+	// installed release build hit this on first paint; the dev data happened to
+	// render an image first, which initialises the map).
+	if m.leadCache == nil {
+		m.leadCache = map[int64]*ui.Bitmap{}
+	}
 	switch e.ContentType {
 	case "image":
 		if e.Content == "" || strings.HasPrefix(e.Content, "data:") {
 			return nil
-		}
-		if m.leadCache == nil {
-			m.leadCache = map[int64]*ui.Bitmap{}
 		}
 		if bm, ok := m.leadCache[e.ID]; ok {
 			return bm

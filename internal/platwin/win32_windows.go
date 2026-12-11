@@ -40,6 +40,7 @@ var (
 	findWindowW            func(class, title *uint16) uintptr
 	showWindow             func(hwnd uintptr, cmd int32) int32
 	setForegroundWindow    func(hwnd uintptr) int32
+	isIconic               func(hwnd uintptr) int32
 	getLastError           func() uint32
 )
 
@@ -86,6 +87,7 @@ func init() {
 	bind(&findWindowW, user32, "FindWindowW")
 	bind(&showWindow, user32, "ShowWindow")
 	bind(&setForegroundWindow, user32, "SetForegroundWindow")
+	bind(&isIconic, user32, "IsIconic")
 	bind(&getLastError, kernel32, "GetLastError")
 }
 
@@ -112,7 +114,14 @@ func SingleInstance() bool {
 	// VivaNativeWindow from another process is the ground truth.
 	class, _ := syscall.UTF16PtrFromString(singleInstanceClassName)
 	if hwnd := findWindowW(class, nil); hwnd != 0 {
-		showWindow(hwnd, 9) // SW_RESTORE
+		// The first instance hides to the tray on close, so its window is often
+		// HIDDEN, not merely minimised: SW_RESTORE alone leaves a hidden window
+		// hidden (the "shortcut does nothing" symptom). Show it explicitly, and
+		// restore it too when it was minimised, then bring it to the front.
+		showWindow(hwnd, 5) // SW_SHOW
+		if isIconic(hwnd) != 0 {
+			showWindow(hwnd, 9) // SW_RESTORE
+		}
 		setForegroundWindow(hwnd)
 		return false
 	}
