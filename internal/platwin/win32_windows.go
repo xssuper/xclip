@@ -42,6 +42,9 @@ var (
 	setForegroundWindow    func(hwnd uintptr) int32
 	isIconic               func(hwnd uintptr) int32
 	getLastError           func() uint32
+	getCurrentThreadID     func() uint32
+	attachThreadInput      func(idAttach, idAttachTo uint32, attach int32) int32
+	bringWindowToTop       func(hwnd uintptr) int32
 )
 
 const (
@@ -89,6 +92,9 @@ func init() {
 	bind(&setForegroundWindow, user32, "SetForegroundWindow")
 	bind(&isIconic, user32, "IsIconic")
 	bind(&getLastError, kernel32, "GetLastError")
+	bind(&getCurrentThreadID, kernel32, "GetCurrentThreadId")
+	bind(&attachThreadInput, user32, "AttachThreadInput")
+	bind(&bringWindowToTop, user32, "BringWindowToTop")
 }
 
 // errorAlreadyExists is what GetLastError reports when CreateMutexW finds the
@@ -117,12 +123,27 @@ func SingleInstance() bool {
 		// The first instance hides to the tray on close, so its window is often
 		// HIDDEN, not merely minimised: SW_RESTORE alone leaves a hidden window
 		// hidden (the "shortcut does nothing" symptom). Show it explicitly, and
-		// restore it too when it was minimised, then bring it to the front.
+		// restore it too when it was minimised.
 		showWindow(hwnd, 5) // SW_SHOW
 		if isIconic(hwnd) != 0 {
 			showWindow(hwnd, 9) // SW_RESTORE
 		}
+		// SetForegroundWindow alone is refused by the foreground lock when this
+		// process is in the background (the second instance always is): the old
+		// window gets shown but never raised, so the shortcut still looks dead.
+		// Attach this thread's input queue to the window's thread, take the
+		// foreground, then detach — the standard force-raise.
+		myThread := getCurrentThreadID()
+		targetThread := getWindowThreadProcID(hwnd, 0)
+		attached := targetThread != 0 && targetThread != myThread
+		if attached {
+			attachThreadInput(myThread, targetThread, 1)
+		}
 		setForegroundWindow(hwnd)
+		bringWindowToTop(hwnd)
+		if attached {
+			attachThreadInput(myThread, targetThread, 0)
+		}
 		return false
 	}
 	name, _ := syscall.UTF16PtrFromString(singleInstanceMutexName)
