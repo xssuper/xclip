@@ -69,7 +69,7 @@ func (m *MainModel) Page(c ui.C) {
 		// Clear the search box, shown only while there is something to clear so
 		// the toolbar does not carry a dead button on an empty search.
 		if m.Search != "" {
-			if iconAction(c, iconClearSearch, i18nT("clear_search"), theme) {
+			if iconAction(c, iconClearSearch, i18nT("clear_search"), theme.MutedForeground, theme.Foreground) {
 				m.Search = ""
 				m.ApplySearch()
 			}
@@ -223,9 +223,6 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 				ui.Text(c, source).Muted().FontSize(11).Ellipsis().MaxWidth(150)
 				ui.Text(c, TypeLabel(e.ContentType)).Muted().FontSize(11)
 				ui.Text(c, m.TimeLabel(e)).Muted().FontSize(11).Width(86)
-				if e.IsPinned {
-					ui.Text(c, "📌").FontSize(11)
-				}
 			})
 			// Content: the preview, ellipsised to one line. A picture (or file /
 			// video) entry leads its content with a real thumbnail at a viewable
@@ -281,9 +278,15 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 		// Per-row actions: copy, pin, delete — Lucide vector glyphs (not emoji,
 		// which render as clashing coloured blobs). Each icon is a Hit so it is
 		// clickable and carries the tooltip naming the action; the muted tint
-		// keeps them quiet until the row is the focus.
-		ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
-			if iconAction(c, iconCopy, "copy", theme) {
+		// keeps them quiet until the pointer reaches for one.
+		//
+		// Shrink(0): a row whose preview is longer than the flexible text can
+		// squeeze hands its shortage to this row too, crushing the three 26px
+		// boxes into a few pixels apiece — the icons overlapped into one blob
+		// on exactly the rows with long content. The action group keeps its
+		// width; the preview text ellipsises instead.
+		ui.Row(c).Gap(2).Items(ui.Center).Shrink(0).Children(func() {
+			if iconAction(c, iconCopy, i18nT("copy"), theme.MutedForeground, theme.Foreground) {
 				_ = m.CopyEntry(e)
 				if m.Notify != nil {
 					m.Notify(i18nT("app_name"), i18nT("copied_to_clipboard"))
@@ -292,17 +295,20 @@ func (m *MainModel) row(row ui.ListRow, theme ui.Theme) {
 					m.OnChange()
 				}
 			}
-			pinLabel := i18nT("pin")
+			pinLabel, pinTint, pinHot := i18nT("pin"), theme.MutedForeground, theme.Foreground
 			if e.IsPinned {
+				// The pinned state lives on the icon itself (an amber pin),
+				// not in a second 📌 next to the time.
 				pinLabel = i18nT("unpin")
+				pinTint, pinHot = theme.Warning, theme.Warning
 			}
-			if iconAction(c, iconPin, pinLabel, theme) {
+			if iconAction(c, iconPin, pinLabel, pinTint, pinHot) {
 				m.TogglePin(e)
 				if m.OnChange != nil {
 					m.OnChange()
 				}
 			}
-			if iconAction(c, iconTrash, "delete", theme) {
+			if iconAction(c, iconTrash, i18nT("delete"), theme.MutedForeground, theme.Danger) {
 				m.DeleteEntry(e)
 				if m.OnChange != nil {
 					m.OnChange()
@@ -376,21 +382,25 @@ func i18nT(key string) string { return i18n.T(key) }
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // iconAction paints one row action glyph (a Lucide vector icon) as a clickable,
-// tooltip-bearing control, and reports whether it was clicked this frame. The
-// glyph is muted at rest and takes the foreground tint on hover so the row's
-// actions stay quiet until reached for.
-func iconAction(c ui.C, icon gfx.Icon, tooltip string, theme ui.Theme) bool {
-	// Wrap the glyph in a fixed-height, vertically centred box so the three
-	// icons share one baseline: their paths sit at different heights inside the
-	// 24-unit viewBox (copy's sheet is high, trash's lid low), and drawing them
-	// bare lets those offsets show as a ragged row. The wrapper is the hit
-	// target and carries the tooltip; the glyph itself stays non-interactive.
-	wrapper := ui.Column(c).Size(22, 22).Items(ui.Center).Justify(ui.Center)
-	wrapper = wrapper.Hit(ui.ID(c), tooltip).Tooltip(tooltip)
-	wrapper = wrapper.Hover(ui.Look{}.Background(theme.Hover))
+// tooltip-bearing control, and reports whether it was clicked this frame. tint
+// is the glyph at rest, hot the tint while the pointer is on it, so the actions
+// stay quiet until reached for (and delete can warm to the danger colour).
+func iconAction(c ui.C, icon gfx.Icon, tooltip string, tint, hot gfx.Color) bool {
+	// Wrap the glyph in a fixed 26px box so the three icons share one baseline
+	// and one spacing: their paths sit at different heights inside the 24-unit
+	// viewBox (copy's sheet is high, trash's lid low), and drawing them bare
+	// lets those offsets show as a ragged row. The wrapper is the hit target
+	// and carries the tooltip; the glyph itself stays non-interactive.
+	id := ui.ID(c)
+	wrapper := ui.Column(c).Size(26, 26).Items(ui.Center).Justify(ui.Center).Shrink(0)
+	wrapper = wrapper.Hit(id, tooltip).Tooltip(tooltip)
 	clicked := wrapper.Clicked()
+	color := tint
+	if clicked || c.Canvas().Hovered() == id {
+		color = hot
+	}
 	wrapper.Children(func() {
-		ui.Icon(c, icon).Size(15, 15).Color(theme.MutedForeground)
+		ui.Icon(c, icon).Size(18, 18).Color(color)
 	})
 	return clicked
 }

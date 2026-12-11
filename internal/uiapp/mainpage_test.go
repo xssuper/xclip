@@ -99,6 +99,50 @@ func TestListShowsEntries(t *testing.T) {
 	}
 }
 
+// TestRowActionsStaySeparatedOnLongPreview guards the row's copy/pin/delete
+// icons against flex squeezing. The row's preview text is a Grow column whose
+// minimum width can exceed the leftover room on a long entry; before the
+// action row carried Shrink(0), the shortage was shared with the icons and the
+// three 26px boxes collapsed to ~2px each, overlapping into one blob. The
+// actions must keep their boxes and spacing on exactly such a row.
+func TestRowActionsStaySeparatedOnLongPreview(t *testing.T) {
+	m, s := newMain(t)
+	long := strings.Repeat("一段很长的剪贴板内容，用来把预览撑到极限，看看右侧三个图标会不会被挤在一起。", 6)
+	seed(t, s, store.Entry{Content: long, Preview: long})
+	m.Refresh()
+	driver := openMain(t, m)
+
+	want := []string{i18n.T("copy"), i18n.T("pin"), i18n.T("delete")}
+	hits := make([]gfx.Hit, 0, len(want))
+	snap := driver.Snapshot()
+	for _, label := range want {
+		var found gfx.Hit
+		ok := false
+		for _, h := range snap.Hits {
+			if h.Label == label {
+				found, ok = h, true
+				break
+			}
+		}
+		if !ok {
+			t.Fatalf("action %q not found on a long row; hits=%q", label, hitLabels(snap))
+		}
+		hits = append(hits, found)
+	}
+	for i, h := range hits {
+		if h.Bounds.Width < 24 || h.Bounds.Height < 24 {
+			t.Errorf("%s box = %.0fx%.0f, want its 26px target", want[i], h.Bounds.Width, h.Bounds.Height)
+		}
+		if y := hits[0].Bounds.Y; h.Bounds.Y != y {
+			t.Errorf("%s Y = %.1f, want all actions sharing %.1f", want[i], h.Bounds.Y, y)
+		}
+		if i > 0 && h.Bounds.X < hits[i-1].Bounds.X+hits[i-1].Bounds.Width {
+			t.Errorf("%s at x=%.1f overlaps previous action ending at %.1f",
+				want[i], h.Bounds.X, hits[i-1].Bounds.X+hits[i-1].Bounds.Width)
+		}
+	}
+}
+
 func TestSearchFilters(t *testing.T) {
 	m, s := newMain(t)
 	seed(t, s,

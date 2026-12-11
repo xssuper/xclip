@@ -7,31 +7,36 @@ import "github.com/vivaui/viva/gfx"
 // system's whim and read as clashing coloured blobs next to the text. Each is
 // stroked in the row's foreground tint by ui.Icon's Color.
 //
-// Paths are the Lucide originals (copy, pin, trash-2), trimmed to the contours
-// that matter at 14-16px.
+// Paths are the Lucide originals (copy, arrow-up-to-line, trash-2), trimmed to
+// the contours that matter at 16-18px.
 
 var iconCopy = gfx.Icon{
 	ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{
-		// The back sheet.
-		gfx.MoveTo(8, 8), gfx.LineTo(20, 8), gfx.LineTo(20, 20),
-		gfx.LineTo(8, 20), gfx.ClosePath(),
-		// The front sheet, offset up-left.
-		gfx.MoveTo(4, 16), gfx.LineTo(4, 4), gfx.LineTo(16, 4),
+		// The back sheet: Lucide's copy rectangle with rounded corners.
+		gfx.MoveTo(10, 8), gfx.LineTo(20, 8),
+		gfx.QuadTo(22, 8, 22, 10), gfx.LineTo(22, 20),
+		gfx.QuadTo(22, 22, 20, 22), gfx.LineTo(10, 22),
+		gfx.QuadTo(8, 22, 8, 20), gfx.LineTo(8, 10),
+		gfx.QuadTo(8, 8, 10, 8),
+		gfx.ClosePath(),
+		// The front sheet, offset up-left: only its free edges are drawn, as
+		// the back sheet supplies the shared corner.
+		gfx.MoveTo(4, 16),
+		gfx.QuadTo(2, 16, 2, 14), gfx.LineTo(2, 4),
+		gfx.QuadTo(2, 2, 4, 2), gfx.LineTo(14, 2),
+		gfx.QuadTo(16, 2, 16, 4),
 	},
 }
 
 var iconPin = gfx.Icon{
 	ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{
-		// Lucide's "pin": a head circle, the shaft, and the base line.
-		gfx.MoveTo(12, 17), gfx.LineTo(12, 22),
-		gfx.MoveTo(5, 9), gfx.LineTo(19, 9),
-		gfx.MoveTo(7, 9), gfx.LineTo(7, 4),
-		gfx.QuadTo(7, 3, 8, 3), gfx.LineTo(16, 3),
-		gfx.QuadTo(17, 3, 17, 4), gfx.LineTo(17, 9),
-		gfx.LineTo(19, 9), gfx.LineTo(17, 12), gfx.LineTo(7, 12),
-		gfx.ClosePath(),
+		// "Pin to top": an up arrow under a rail. A thumbtack silhouette
+		// turned into a bell at 18px; the arrow is unmistakable at that size.
+		gfx.MoveTo(4, 4), gfx.LineTo(20, 4),
+		gfx.MoveTo(12, 21), gfx.LineTo(12, 8),
+		gfx.MoveTo(6.5, 13.5), gfx.LineTo(12, 8), gfx.LineTo(17.5, 13.5),
 	},
 }
 
