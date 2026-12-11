@@ -873,12 +873,27 @@ func (a *App) quit() {
 		a.awakeSync = nil
 	}
 	a.Watcher.Stop()
+	// Stop the network stack before the window goes: the update hand-off runs
+	// this quit and then waits for the process to exit so the installer can
+	// overwrite xclip.exe, and an in-flight sync cycle or a live MQTT session
+	// torn down mid-write is best avoided. Both are idempotent.
+	if a.Sync != nil {
+		a.Sync.Stop()
+		a.Sync = nil
+	}
+	if a.MQTT != nil {
+		_ = a.MQTT.Close()
+		a.MQTT = nil
+	}
 	for _, stop := range a.hotkeys {
 		stop()
 	}
 	if a.app != nil {
 		a.app.Quit()
 	}
+	// The recovery loop re-arms itself through a.app.PostAfter; nil the handle
+	// so a tick already queued finds nothing to re-arm.
+	a.app = nil
 }
 
 // registerHotkeys binds the global shortcuts from the settings.
