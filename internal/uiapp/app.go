@@ -467,13 +467,27 @@ func (a *App) releaseProcess() {
 		stop()
 	}
 	a.hotkeys = nil
+	// Close the windows this app opened: app.Quit ends the message loop but a
+	// window the host still holds keeps the CLIPBOARD open, and the next test's
+	// paste then failed with "access is denied" (running the same test twice in
+	// one process was enough to show it).
+	if a.window != nil {
+		a.window.Close()
+		a.window = nil
+	}
+	for _, w := range []*app.Window{a.settingsWindow, a.emojiWindow, a.tagWindow, a.aboutWindow} {
+		if w != nil {
+			w.Close()
+		}
+	}
+	a.settingsWindow, a.emojiWindow, a.tagWindow, a.aboutWindow = nil, nil, nil, nil
 	if a.app != nil {
 		a.app.Quit()
 	}
-	// The watcher and the engines stay: the headless tests drive the watcher
-	// (Trigger/SetClipboard) and inspect the engines AFTER boot, so stopping
-	// them here broke every e2e flow. What leaked was the hotkey registrations
-	// and the live window — both released above.
+	// The watcher stays: the headless tests drive it after boot (Trigger and
+	// SetClipboard), and stopping it broke every e2e flow. Its clipboard handle
+	// is opened and closed per read, so it does not hold the clipboard between
+	// events.
 }
 
 func (a *App) mainWindow() *app.Window {

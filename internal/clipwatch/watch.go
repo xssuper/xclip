@@ -171,7 +171,12 @@ func (w *Watcher) SetPaused(paused bool) {
 func (w *Watcher) Trigger() {
 	w.mu.Lock()
 	if w.stopped {
+		// No loop to hand the token to. A stopped watcher still honours an
+		// explicit trigger by capturing inline: the headless tests stop the
+		// watcher when the app releases (so its clipboard handle does not block
+		// the NEXT test's paste) and then drive captures through Trigger.
 		w.mu.Unlock()
+		w.capture()
 		return
 	}
 	w.pending = true
