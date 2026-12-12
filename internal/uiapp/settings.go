@@ -49,6 +49,7 @@ const (
 	keySoundVolume         = "app.sound_volume"
 	keyEdgeDocking         = "app.edge_docking"
 	keyTheme               = "app.theme"
+	keySettingsTab         = "app.settings_tab"
 
 	// P3 sync keys, named as XClip's settings table names them. Passwords and
 	// the E2E key live in the OS secret store, not here.
@@ -145,6 +146,10 @@ type Settings struct {
 	// SplitView shows the detail pane beside the list (the review's critical
 	// #1: the pane existed but nothing turned it on).
 	SplitView bool
+	// Tab is the settings page the strip shows (settingsTab*). The settings are
+	// one page per group now, so which one the window opens on is worth
+	// remembering: reopening Settings should land where the user left it.
+	Tab string
 
 	// P2 behaviour flags and values (XClip key names in the const block).
 	DeleteAfterPaste    bool     // delete a plain entry after pasting it
@@ -230,6 +235,9 @@ func LoadSettings(s *store.Store) *Settings {
 	}
 	if v, ok, err := s.SettingGet(keyLanguage); err == nil && ok && v != "" {
 		st.Language = v
+	}
+	if v, ok, err := s.SettingGet(keySettingsTab); err == nil && ok && v != "" {
+		st.Tab = settingsTabOf(v)
 	}
 	st.CloudSyncEnabled = settingBool(s, keyCloudSyncEnabled)
 	st.CloudSyncURL = settingString(s, keyCloudSyncURL)
@@ -360,6 +368,7 @@ func jsonList(s *store.Store, key string) []string {
 // Save writes every field back.
 func (st *Settings) Save(s *store.Store) {
 	_ = s.SettingSet(keyLanguage, st.Language)
+	_ = s.SettingSet(keySettingsTab, st.Tab)
 	_ = s.SettingSet(keyTheme, st.Theme)
 	_ = s.SettingSet(keyOpenHotkey, st.OpenHotkey)
 	_ = s.SettingSet(keySearchHotkey, st.SearchHotkey)
@@ -432,6 +441,10 @@ type SettingsModel struct {
 	backend     *store.Store
 	OnSave      func()           // re-register hotkeys, re-translate the UI
 	OnAutostart func(bool) error // the app wires app.SetAutostart here
+	// Tab is the settings page the strip shows (settingsTab*). Empty means the
+	// first one. The strip exists because the settings are one long page: a
+	// tab shows one group at a time instead of five viewport heights of column.
+	Tab string
 
 	// kindOn holds one switch per privacy kind, seeded from PrivacyKinds:
 	// the Switch writes the bound bool, so the widgets need model residence
@@ -546,6 +559,7 @@ type SettingsModel struct {
 func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 	m := &SettingsModel{
 		Store: settings, backend: s,
+		Tab:    settingsTabOf(settings.Tab),
 		kindOn: map[string]*bool{},
 		declared: map[string]bool{
 			"autostart": settings.Autostart, "dedup": settings.Dedup, "persistence": settings.Persistence,
@@ -628,8 +642,10 @@ func (m *SettingsModel) rebase(dropBuffers bool) {
 		m.declared["syncImage"] = st.CloudSyncContent.Image
 		m.declared["syncFile"] = st.CloudSyncContent.FilePath
 	}
-	// The mute switch mirrors the stored volume.
+	// The mute switch mirrors the stored volume, and the strip shows the page
+	// the store names.
 	m.muteSeeded = false
+	m.Tab = settingsTabOf(st.Tab)
 	// Text/number drafts and the custom-rules buffer follow the store too.
 	if dropBuffers || !m.rulesLoaded {
 		m.rulesDraft = strings.Join(st.PrivacyCustomRules, "\n")
@@ -673,10 +689,14 @@ func (m *SettingsModel) toggle(name string, value *bool, onFlip func()) bool {
 	return false
 }
 
-// Page declares the settings window: general (language, theme, layout,
-// autostart), clipboard (dedup, persistence, capture, sounds), paste
-// policies, privacy (protection + kinds + custom rules), shortcuts (hotkeys,
-// sequential paste, quick paste), the sync surface, data and about.
+// Page declares the settings window. The settings are seven pages of one
+// scrolling column (~4200px, five viewport heights at the window's 720), so
+// they are tabbed instead: every page shows on its own and fits the window.
+//
+// The whole tab strip, its pane and the modals are declared inside the column
+// that holds `changed`: a click on a tab flips the tab, which makes the strip
+// the last control to change, so the flush below is what saves the settings the
+// rest of the page just edited.
 func (m *SettingsModel) Page(c ui.C) {
 	ui.Scroll(c).Fill().Children(func() {
 		// The column is capped and centred: on a wide window the fields would
@@ -688,235 +708,42 @@ func (m *SettingsModel) Page(c ui.C) {
 
 				ui.Text(c, i18n.T("settings")).FontSize(20).Bold()
 
-				// ---- General ----
-				sectionHeader(c, i18n.T("general_settings"))
-				langs := []string{"zh", "en", "tw"}
-				lang := m.Store.Language
-				fieldRow(c, i18n.T("language"), i18n.T("language_hint"), func() {
-					box := ui.Select(c, &lang, langs, languageLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|900)))
-					if _, ok := box.Picked(); ok && lang != m.Store.Language {
-						m.Store.Language = lang
-						i18n.Set(i18n.Locale(lang))
-						m.Store.Save(m.backend)
-						if m.OnSave != nil {
-							m.OnSave()
-						}
+				// ---- The tab strip (declared first, flushed last) ----
+				if m.Tab == "" {
+					m.Tab = settingsTabGeneral
+				}
+				previous := m.Tab
+				box := ui.Tabs(c, &m.Tab, settingsTabs(), settingsTabLabel)
+				if box.Changed() {
+					// A tab the user cannot reach (one of its buttons is unwired)
+					// would leave those settings unreachable; go back to the last
+					// page that has something to show.
+					if !settingsTabReachable(m, m.Tab) {
+						m.Tab = previous
 					}
-				})
-				themes := []string{"auto", "light", "dark"}
-				themeMode := m.Store.Theme
-				fieldRow(c, i18n.T("theme"), i18n.T("theme_hint"), func() {
-					tbox := ui.Select(c, &themeMode, themes, themeLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|901)))
-					if _, ok := tbox.Picked(); ok && themeMode != m.Store.Theme {
-						m.Store.Theme = themeMode
-						m.Store.Save(m.backend)
-						if m.OnSave != nil {
-							m.OnSave()
-						}
-					}
-				})
-				// The detail pane beside the list had no control at all, so the
-				// whole pane was unreachable.
-				if m.toggle("splitView", &m.Store.SplitView, nil) {
-					changed = true
+					// The page the user is on is a setting: remember it.
+					m.Store.Tab = m.Tab
 				}
-				switchRow(c, &m.Store.SplitView, i18n.T("split_view"), i18n.T("split_view_hint"))
-				autostartChanged := false
-				m.toggle("autostart", &m.Store.Autostart, func() {
-					if m.OnAutostart == nil {
-						autostartChanged = true
-						return
-					}
-					if err := m.OnAutostart(m.Store.Autostart); err != nil {
-						// The OS refused: put the switch back the way the OS still
-						// has it and say why, instead of showing a state that will
-						// not survive a restart.
-						m.autostartError = i18n.T("autostart_failed") + err.Error()
-						m.Store.Autostart = !m.Store.Autostart
-						m.declared["autostart"] = m.Store.Autostart
-						m.saveOnly()
-						return
-					}
-					m.autostartError = ""
-					autostartChanged = true
-				})
-				if autostartChanged {
-					changed = true
-				}
-				switchRow(c, &m.Store.Autostart, i18n.T("autostart"), i18n.T("autostart_hint"))
-				if m.autostartError != "" {
-					ui.Text(c, m.autostartError).Muted().FontSize(11)
-				}
-				if m.toggle("edgeDocking", &m.Store.EdgeDocking, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.EdgeDocking, i18n.T("edge_docking"), i18n.T("edge_docking_hint"))
-
-				// ---- Clipboard ----
-				sectionHeader(c, i18n.T("clipboard_settings"))
-				if m.toggle("dedup", &m.Store.Dedup, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.Dedup, i18n.T("merge_duplicates"), i18n.T("merge_duplicates_hint"))
-				if m.toggle("persistence", &m.Store.Persistence, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.Persistence, i18n.T("persistent_storage"), i18n.T("persistent_storage_hint"))
-				// The history cap: it was stored and reset but had no control, so a
-				// user could not see or change how much history is kept.
-				m.numberSetting(c, &m.Store.MaxHistory, i18n.T("max_history"), 0, 100000, i18n.T("max_history_hint"))
-				if m.toggle("captureFiles", &m.Store.CaptureFiles, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.CaptureFiles, i18n.T("capture_files"), i18n.T("capture_files_hint"))
-				if m.toggle("captureRich", &m.Store.CaptureRichText, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.CaptureRichText, i18n.T("capture_rich_text"), i18n.T("capture_rich_text_hint"))
-				if m.toggle("autoPaste", &m.Store.AutoPaste, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.AutoPaste, i18n.T("auto_paste"), i18n.T("auto_paste_hint"))
-				if m.toggle("soundEnabled", &m.Store.SoundEnabled, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.SoundEnabled, i18n.T("sound_effects"), i18n.T("sound_effects_hint"))
-				if m.toggle("soundPaste", &m.Store.SoundPasteEnabled, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.SoundPasteEnabled, i18n.T("paste_sound"), i18n.T("paste_sound_hint"))
-				if m.soundMuteRow(c) {
-					changed = true
-				}
-
-				// ---- Paste policies ----
-				sectionHeader(c, i18n.T("settings_section_paste"))
-				if m.toggle("deleteAfterPaste", &m.Store.DeleteAfterPaste, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.DeleteAfterPaste, i18n.T("delete_after_paste"), i18n.T("delete_after_paste_hint"))
-				if m.toggle("moveToTop", &m.Store.MoveToTopAfterPaste, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.MoveToTopAfterPaste, i18n.T("move_to_top_after_paste"), i18n.T("move_to_top_after_paste_hint"))
-				if m.toggle("clickCopyOnly", &m.Store.ClickCopyOnly, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.ClickCopyOnly, i18n.T("click_copy_only"), i18n.T("click_copy_only_hint"))
-				if m.toggle("arrowKey", &m.Store.ArrowKeySelection, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.ArrowKeySelection, i18n.T("arrow_key_selection"), i18n.T("arrow_key_selection_hint"))
-
-				// ---- Privacy ----
-				sectionHeader(c, i18n.T("settings_section_privacy"))
-				if m.toggle("privacy", &m.Store.PrivacyProtection, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.PrivacyProtection, i18n.T("privacy_protection"), i18n.T("privacy_protection_hint"))
-				// With the master switch off, the type switches and the rules box do
-				// nothing: leaving them live read as "this is applying", so they go
-				// inert and dimmed until it is on again.
-				privacyOn := m.Store.PrivacyProtection
-				if m.kindsRow(c, privacyOn) {
-					changed = true
-				}
-				fieldRow(c, i18n.T("privacy_protection_custom_rules"), "", func() {
-					m.customRulesRow(c, privacyOn)
-				})
-
-				// ---- Shortcuts (editable) ----
-				sectionHeader(c, i18n.T("settings_section_shortcuts"))
-				ui.Text(c, i18n.T("hotkey_click_hint")).Muted().FontSize(12)
-				// Sequential paste had a hotkey row but no switch: the mode could
-				// only be turned on by editing the database.
-				if m.toggle("sequential", &m.Store.SequentialMode, nil) {
-					changed = true
-				}
-				switchRow(c, &m.Store.SequentialMode, i18n.T("sequential_paste_mode"),
-					strings.ReplaceAll(i18n.T("sequential_paste_hint"), "{hotkey}", m.Store.SequentialHotkey))
-				m.hotkeyRow(c, "open")
-				m.hotkeyRow(c, "search")
-				m.hotkeyRow(c, "sequential")
-				m.hotkeyRow(c, "plain")
-				// The quick-paste modifier was only displayed, never settable.
-				mods := []string{"disabled", "ctrl", "alt", "shift", "win"}
-				mod := m.Store.QuickPasteModifier
-				fieldRow(c, i18n.T("quick_paste_modifier"), i18n.T("quick_paste_modifier_hint"), func() {
-					box := ui.Select(c, &mod, mods, quickPasteModifierLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|902)))
-					if _, ok := box.Picked(); ok && mod != m.Store.QuickPasteModifier {
-						m.Store.QuickPasteModifier = mod
+				switch m.Tab {
+				case settingsTabGeneral:
+					m.generalTab(c)
+				case settingsTabClipboard:
+					m.clipboardTab(c)
+				case settingsTabPaste:
+					m.pasteTab(c)
+				case settingsTabPrivacy:
+					m.privacyTab(c)
+				case settingsTabShortcuts:
+					m.shortcutsTab(c)
+				case settingsTabSync:
+					if m.syncGroup(c) {
 						changed = true
 					}
-				})
-
-				// ---- P3 sync surface ----
-				if m.syncGroup(c) {
+				case settingsTabData:
+					m.dataTab(c)
+				}
+				if box.Changed() {
 					changed = true
-				}
-
-				// ---- Data ----
-				sectionHeader(c, i18n.T("data_management"))
-				// Handlers that block or open a native window (a shell folder, a
-				// file picker, the about window) run after the paint: a native
-				// window pumps messages, and a nested repaint during declaration
-				// re-runs the click and ends the frame under this paint.
-				ui.Row(c).Gap(8).Children(func() {
-					if m.OpenDataFolder != nil && ui.Button(c, i18n.T("open_data_folder")).Outline().Clicked() {
-						c.After(m.OpenDataFolder)
-					}
-					if m.OpenImport != nil && ui.Button(c, i18n.T("third_party_import")).Outline().Clicked() {
-						c.After(m.OpenImport)
-					}
-				})
-				if m.DataDir != "" {
-					ui.Text(c, m.DataDir).Muted().FontSize(11)
-				}
-				if m.ImportReport != nil {
-					if rep := m.ImportReport(); rep != nil {
-						reportLines(c, importReportLine(rep))
-					}
-				}
-				// XCLIPFR transfer (export/import between devices or copies).
-				m.secretSetting(c, &m.TransferPasswordDraft, i18n.T("secure_transfer_password"),
-					i18n.T("secure_transfer_password_placeholder"), "", i18n.T("secure_transfer_password_hint"))
-				ui.Row(c).Gap(8).Children(func() {
-					if m.ExportData != nil && ui.Button(c, i18n.T("export_data")).Outline().Clicked() {
-						password := m.TransferPasswordDraft
-						c.After(func() { m.ExportData(password) })
-					}
-					if m.PickImportFile != nil && ui.Button(c, i18n.T("import_data")).Outline().Clicked() {
-						password := m.TransferPasswordDraft
-						c.After(func() { m.PickImportFile(password) })
-					}
-				})
-				if m.TransferReport != nil {
-					if rep := m.TransferReport(); rep != nil {
-						reportLines(c, transferReportLine(rep))
-					}
-					if m.TransferWarn != nil {
-						if w := m.TransferWarn(); w != "" {
-							reportLines(c, w)
-						}
-					}
-				}
-				// Clear the history. Destructive, so it confirms; the count of what
-				// went is reported under the button.
-				if m.ClearHistory != nil {
-					clearBox := ui.Button(c, i18n.T("clear_history")).Outline().Destructive()
-					clearBox.Tooltip(i18n.T("clear_history_hint"))
-					if clearBox.Clicked() {
-						m.ConfirmClear = true
-					}
-					if m.ClearReport != "" {
-						ui.Text(c, m.ClearReport).Muted().FontSize(12)
-					}
-				}
-
-				// ---- About ----
-				sectionHeader(c, i18n.T("settings_about"))
-				if m.OpenAbout != nil && ui.Button(c, i18n.T("settings_about")).Outline().Clicked() {
-					c.After(m.OpenAbout)
 				}
 
 				if changed {
@@ -963,6 +790,360 @@ func (m *SettingsModel) Page(c ui.C) {
 			m.applyE2E(m.pendingE2E)
 		}
 	})
+}
+
+// generalTab is the 常规 page: the interface language, the theme, the window's
+// own layout, autostart and edge docking.
+func (m *SettingsModel) generalTab(c ui.C) {
+	changed := false
+	sectionHeader(c, i18n.T("general_settings"))
+	langs := []string{"zh", "en", "tw"}
+	lang := m.Store.Language
+	fieldRow(c, i18n.T("language"), i18n.T("language_hint"), func() {
+		box := ui.Select(c, &lang, langs, languageLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|900)))
+		if _, ok := box.Picked(); ok && lang != m.Store.Language {
+			m.Store.Language = lang
+			i18n.Set(i18n.Locale(lang))
+			m.Store.Save(m.backend)
+			if m.OnSave != nil {
+				m.OnSave()
+			}
+		}
+	})
+	themes := []string{"auto", "light", "dark"}
+	themeMode := m.Store.Theme
+	fieldRow(c, i18n.T("theme"), i18n.T("theme_hint"), func() {
+		tbox := ui.Select(c, &themeMode, themes, themeLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|901)))
+		if _, ok := tbox.Picked(); ok && themeMode != m.Store.Theme {
+			m.Store.Theme = themeMode
+			m.Store.Save(m.backend)
+			if m.OnSave != nil {
+				m.OnSave()
+			}
+		}
+	})
+	// The detail pane beside the list had no control at all, so the
+	// whole pane was unreachable.
+	if m.toggle("splitView", &m.Store.SplitView, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.SplitView, i18n.T("split_view"), i18n.T("split_view_hint"))
+	autostartChanged := false
+	m.toggle("autostart", &m.Store.Autostart, func() {
+		if m.OnAutostart == nil {
+			autostartChanged = true
+			return
+		}
+		if err := m.OnAutostart(m.Store.Autostart); err != nil {
+			// The OS refused: put the switch back the way the OS still
+			// has it and say why, instead of showing a state that will
+			// not survive a restart.
+			m.autostartError = i18n.T("autostart_failed") + err.Error()
+			m.Store.Autostart = !m.Store.Autostart
+			m.declared["autostart"] = m.Store.Autostart
+			m.saveOnly()
+			return
+		}
+		m.autostartError = ""
+		autostartChanged = true
+	})
+	if autostartChanged {
+		changed = true
+	}
+	switchRow(c, &m.Store.Autostart, i18n.T("autostart"), i18n.T("autostart_hint"))
+	if m.autostartError != "" {
+		ui.Text(c, m.autostartError).Muted().FontSize(11)
+	}
+	if m.toggle("edgeDocking", &m.Store.EdgeDocking, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.EdgeDocking, i18n.T("edge_docking"), i18n.T("edge_docking_hint"))
+
+	if changed {
+		// A control on this page changed: the fields the user was still
+		// typing in are committed with it.
+		m.flushSecrets()
+		m.persist()
+	}
+}
+
+// clipboardTab is the 剪贴板 page: what is kept, what is captured and the sounds.
+func (m *SettingsModel) clipboardTab(c ui.C) {
+	changed := false
+	// ---- Clipboard ----
+	sectionHeader(c, i18n.T("clipboard_settings"))
+	if m.toggle("dedup", &m.Store.Dedup, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.Dedup, i18n.T("merge_duplicates"), i18n.T("merge_duplicates_hint"))
+	if m.toggle("persistence", &m.Store.Persistence, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.Persistence, i18n.T("persistent_storage"), i18n.T("persistent_storage_hint"))
+	// The history cap: it was stored and reset but had no control, so a
+	// user could not see or change how much history is kept.
+	m.numberSetting(c, &m.Store.MaxHistory, i18n.T("max_history"), 0, 100000, i18n.T("max_history_hint"))
+	if m.toggle("captureFiles", &m.Store.CaptureFiles, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.CaptureFiles, i18n.T("capture_files"), i18n.T("capture_files_hint"))
+	if m.toggle("captureRich", &m.Store.CaptureRichText, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.CaptureRichText, i18n.T("capture_rich_text"), i18n.T("capture_rich_text_hint"))
+	if m.toggle("autoPaste", &m.Store.AutoPaste, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.AutoPaste, i18n.T("auto_paste"), i18n.T("auto_paste_hint"))
+	if m.toggle("soundEnabled", &m.Store.SoundEnabled, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.SoundEnabled, i18n.T("sound_effects"), i18n.T("sound_effects_hint"))
+	if m.toggle("soundPaste", &m.Store.SoundPasteEnabled, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.SoundPasteEnabled, i18n.T("paste_sound"), i18n.T("paste_sound_hint"))
+	if m.soundMuteRow(c) {
+		changed = true
+	}
+
+	if changed {
+		// A control on this page changed: the fields the user was still
+		// typing in are committed with it.
+		m.flushSecrets()
+		m.persist()
+	}
+}
+
+// pasteTab is the 粘贴 page: what pasting does to the record.
+func (m *SettingsModel) pasteTab(c ui.C) {
+	changed := false
+	// ---- Paste policies ----
+	sectionHeader(c, i18n.T("settings_section_paste"))
+	if m.toggle("deleteAfterPaste", &m.Store.DeleteAfterPaste, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.DeleteAfterPaste, i18n.T("delete_after_paste"), i18n.T("delete_after_paste_hint"))
+	if m.toggle("moveToTop", &m.Store.MoveToTopAfterPaste, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.MoveToTopAfterPaste, i18n.T("move_to_top_after_paste"), i18n.T("move_to_top_after_paste_hint"))
+	if m.toggle("clickCopyOnly", &m.Store.ClickCopyOnly, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.ClickCopyOnly, i18n.T("click_copy_only"), i18n.T("click_copy_only_hint"))
+	if m.toggle("arrowKey", &m.Store.ArrowKeySelection, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.ArrowKeySelection, i18n.T("arrow_key_selection"), i18n.T("arrow_key_selection_hint"))
+
+	if changed {
+		// A control on this page changed: the fields the user was still
+		// typing in are committed with it.
+		m.flushSecrets()
+		m.persist()
+	}
+}
+
+// privacyTab is the 隐私 page: the sensitive-content switch, its kinds and rules.
+func (m *SettingsModel) privacyTab(c ui.C) {
+	changed := false
+	// ---- Privacy ----
+	sectionHeader(c, i18n.T("settings_section_privacy"))
+	if m.toggle("privacy", &m.Store.PrivacyProtection, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.PrivacyProtection, i18n.T("privacy_protection"), i18n.T("privacy_protection_hint"))
+	// With the master switch off, the type switches and the rules box do
+	// nothing: leaving them live read as "this is applying", so they go
+	// inert and dimmed until it is on again.
+	privacyOn := m.Store.PrivacyProtection
+	if m.kindsRow(c, privacyOn) {
+		changed = true
+	}
+	fieldRow(c, i18n.T("privacy_protection_custom_rules"), "", func() {
+		m.customRulesRow(c, privacyOn)
+	})
+
+	if changed {
+		// A control on this page changed: the fields the user was still
+		// typing in are committed with it.
+		m.flushSecrets()
+		m.persist()
+	}
+}
+
+// shortcutsTab is the 快捷键 page: the hotkeys, sequential paste and quick paste.
+func (m *SettingsModel) shortcutsTab(c ui.C) {
+	changed := false
+	// ---- Shortcuts (editable) ----
+	sectionHeader(c, i18n.T("settings_section_shortcuts"))
+	ui.Text(c, i18n.T("hotkey_click_hint")).Muted().FontSize(12)
+	// Sequential paste had a hotkey row but no switch: the mode could
+	// only be turned on by editing the database.
+	if m.toggle("sequential", &m.Store.SequentialMode, nil) {
+		changed = true
+	}
+	switchRow(c, &m.Store.SequentialMode, i18n.T("sequential_paste_mode"),
+		strings.ReplaceAll(i18n.T("sequential_paste_hint"), "{hotkey}", m.Store.SequentialHotkey))
+	m.hotkeyRow(c, "open")
+	m.hotkeyRow(c, "search")
+	m.hotkeyRow(c, "sequential")
+	m.hotkeyRow(c, "plain")
+	// The quick-paste modifier was only displayed, never settable.
+	mods := []string{"disabled", "ctrl", "alt", "shift", "win"}
+	mod := m.Store.QuickPasteModifier
+	fieldRow(c, i18n.T("quick_paste_modifier"), i18n.T("quick_paste_modifier_hint"), func() {
+		box := ui.Select(c, &mod, mods, quickPasteModifierLabel, ui.WithID(gfx.IDFromBits(uint64(1)<<32|902)))
+		if _, ok := box.Picked(); ok && mod != m.Store.QuickPasteModifier {
+			m.Store.QuickPasteModifier = mod
+			changed = true
+		}
+	})
+
+	if changed {
+		// A control on this page changed: the fields the user was still
+		// typing in are committed with it.
+		m.flushSecrets()
+		m.persist()
+	}
+}
+
+// dataTab is the 数据 page: the data group and the about window's button.
+func (m *SettingsModel) dataTab(c ui.C) {
+	changed := false
+	// ---- Data ----
+	sectionHeader(c, i18n.T("data_management"))
+	// Handlers that block or open a native window (a shell folder, a
+	// file picker, the about window) run after the paint: a native
+	// window pumps messages, and a nested repaint during declaration
+	// re-runs the click and ends the frame under this paint.
+	ui.Row(c).Gap(8).Children(func() {
+		if m.OpenDataFolder != nil && ui.Button(c, i18n.T("open_data_folder")).Outline().Clicked() {
+			c.After(m.OpenDataFolder)
+		}
+		if m.OpenImport != nil && ui.Button(c, i18n.T("third_party_import")).Outline().Clicked() {
+			c.After(m.OpenImport)
+		}
+	})
+	if m.DataDir != "" {
+		ui.Text(c, m.DataDir).Muted().FontSize(11)
+	}
+	if m.ImportReport != nil {
+		if rep := m.ImportReport(); rep != nil {
+			reportLines(c, importReportLine(rep))
+		}
+	}
+	// XCLIPFR transfer (export/import between devices or copies).
+	m.secretSetting(c, &m.TransferPasswordDraft, i18n.T("secure_transfer_password"),
+		i18n.T("secure_transfer_password_placeholder"), "", i18n.T("secure_transfer_password_hint"))
+	ui.Row(c).Gap(8).Children(func() {
+		if m.ExportData != nil && ui.Button(c, i18n.T("export_data")).Outline().Clicked() {
+			password := m.TransferPasswordDraft
+			c.After(func() { m.ExportData(password) })
+		}
+		if m.PickImportFile != nil && ui.Button(c, i18n.T("import_data")).Outline().Clicked() {
+			password := m.TransferPasswordDraft
+			c.After(func() { m.PickImportFile(password) })
+		}
+	})
+	if m.TransferReport != nil {
+		if rep := m.TransferReport(); rep != nil {
+			reportLines(c, transferReportLine(rep))
+		}
+		if m.TransferWarn != nil {
+			if w := m.TransferWarn(); w != "" {
+				reportLines(c, w)
+			}
+		}
+	}
+	// Clear the history. Destructive, so it confirms; the count of what
+	// went is reported under the button.
+	if m.ClearHistory != nil {
+		clearBox := ui.Button(c, i18n.T("clear_history")).Outline().Destructive()
+		clearBox.Tooltip(i18n.T("clear_history_hint"))
+		if clearBox.Clicked() {
+			m.ConfirmClear = true
+		}
+		if m.ClearReport != "" {
+			ui.Text(c, m.ClearReport).Muted().FontSize(12)
+		}
+	}
+
+	// ---- About ----
+	sectionHeader(c, i18n.T("settings_about"))
+	if m.OpenAbout != nil && ui.Button(c, i18n.T("settings_about")).Outline().Clicked() {
+		c.After(m.OpenAbout)
+	}
+
+	if changed {
+		// A control on this page changed: the fields the user was still
+		// typing in are committed with it.
+		m.flushSecrets()
+		m.persist()
+	}
+}
+
+// The seven settings pages.
+const (
+	settingsTabGeneral   = "general"
+	settingsTabClipboard = "clipboard"
+	settingsTabPaste     = "paste"
+	settingsTabPrivacy   = "privacy"
+	settingsTabShortcuts = "shortcuts"
+	settingsTabSync      = "sync"
+	settingsTabData      = "data"
+)
+
+// settingsTabs lists the seven settings pages in strip order.
+func settingsTabs() []string {
+	return []string{
+		settingsTabGeneral, settingsTabClipboard, settingsTabPaste,
+		settingsTabPrivacy, settingsTabShortcuts, settingsTabSync,
+		settingsTabData,
+	}
+}
+
+// settingsTabOf maps a stored page id to one of the seven pages: a value this
+// build does not know (an older library, a hand-edited row) opens the first.
+func settingsTabOf(v string) string {
+	for _, tab := range settingsTabs() {
+		if v == tab {
+			return tab
+		}
+	}
+	return settingsTabGeneral
+}
+
+// settingsTabLabel names a page on the strip.
+func settingsTabLabel(tab string) string {
+	switch tab {
+	case settingsTabGeneral:
+		return i18n.T("general_settings")
+	case settingsTabClipboard:
+		return i18n.T("clipboard_settings")
+	case settingsTabPaste:
+		return i18n.T("settings_section_paste")
+	case settingsTabPrivacy:
+		return i18n.T("settings_section_privacy")
+	case settingsTabShortcuts:
+		return i18n.T("settings_section_shortcuts")
+	case settingsTabSync:
+		return i18n.T("sync_settings_group")
+	case settingsTabData:
+		return i18n.T("data_management")
+	}
+	return tab
+}
+
+// settingsTabReachable reports whether a page has something to show: the
+// data page's buttons are all optional, so an unwired build would otherwise
+// offer an empty page.
+func settingsTabReachable(m *SettingsModel, tab string) bool {
+	if tab == settingsTabData {
+		return m.OpenDataFolder != nil || m.OpenImport != nil || m.OpenAbout != nil || m.ClearHistory != nil
+	}
+	return true
 }
 
 // soundMuteRow is the mute switch. The platform sound API takes no volume, so

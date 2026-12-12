@@ -26,26 +26,36 @@ func TestEverySettingHasAControl(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 6000)
-	joined := strings.Join(pageText(driver.Snapshot()), "|")
-	for _, want := range []string{
-		i18n.T("split_view"),
-		i18n.T("sequential_paste_mode"),
-		i18n.T("quick_paste_modifier"),
+	// Each of the three now lives on its own page, so the page holding it has
+	// to be open before its control can be found on it.
+	for _, want := range []struct {
+		tab   string
+		label string
+	}{
+		{settingsTabGeneral, i18n.T("split_view")},
+		{settingsTabShortcuts, i18n.T("sequential_paste_mode")},
+		{settingsTabShortcuts, i18n.T("quick_paste_modifier")},
+		{settingsTabClipboard, i18n.T("max_history")},
 	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("the settings page has no control labelled %q (page: %s)", want, truncateForTest(joined, 400))
+		driver := openSettingsOn(t, m, want.tab, 6000)
+		joined := strings.Join(pageText(driver.Snapshot()), "|")
+		if !strings.Contains(joined, want.label) {
+			t.Fatalf("the %s page has no control labelled %q (page: %s)",
+				want.tab, want.label, truncateForTest(joined, 400))
 		}
 	}
+	// And the two switches that had no control at all take effect.
 	for _, flip := range []struct {
+		tab   string
 		label string
 		check func() bool
 	}{
-		{i18n.T("split_view"), func() bool { return st.SplitView }},
-		{i18n.T("sequential_paste_mode"), func() bool { return st.SequentialMode }},
+		{settingsTabGeneral, i18n.T("split_view"), func() bool { return st.SplitView }},
+		{settingsTabShortcuts, i18n.T("sequential_paste_mode"), func() bool { return st.SequentialMode }},
 	} {
+		driver := openSettingsOn(t, m, flip.tab, 6000)
 		if !clickHit(t, driver, flip.label) {
-			t.Fatalf("%q switch missing", flip.label)
+			t.Fatalf("%q switch missing on the %s page", flip.label, flip.tab)
 		}
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
@@ -198,7 +208,7 @@ func TestAutostartFailureReverts(t *testing.T) {
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
 	m.OnAutostart = func(bool) error { return errors.New("boom") }
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabGeneral, 6000)
 	if !clickHit(t, driver, i18n.T("autostart")) {
 		t.Fatal("autostart switch missing")
 	}
@@ -225,7 +235,7 @@ func TestNumberFieldValidation(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabClipboard, 6000)
 	label := i18n.T("max_history")
 
 	// An unreadable draft: the store keeps its value and the row says why.
@@ -265,7 +275,7 @@ func TestClearHistoryReportsNone(t *testing.T) {
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
 	m.ClearHistory = func() int { return 0 }
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabData, 6000)
 	if !clickHit(t, driver, i18n.T("clear_history")) {
 		t.Fatal("clear history button missing")
 	}
@@ -300,7 +310,7 @@ func TestSoundMuteSwitch(t *testing.T) {
 		t.Fatalf("default volume = %v, want 1", st.SoundVolume)
 	}
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabClipboard, 6000)
 	if !clickHit(t, driver, i18n.T("sound_mute")) {
 		t.Fatal("mute switch missing")
 	}
@@ -385,7 +395,7 @@ func TestQRCodeIsCachedAndReset(t *testing.T) {
 	st.CloudSyncURL = "https://dav.example/"
 	st.CloudSyncUser = "u"
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	if !clickHit(t, driver, i18n.T("config_qr_reveal")) {
 		t.Fatal("reveal button missing")
 	}
@@ -447,7 +457,7 @@ func TestE2EReplaceAsksFirst(t *testing.T) {
 		sec.E2EKey = ""
 		sec.SaveSecrets()
 	})
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	if !clickHit(t, driver, i18n.T("e2e_apply")) {
 		t.Fatal("the apply-key button missing")
 	}
@@ -483,7 +493,7 @@ func TestE2EKeyFieldIsMasked(t *testing.T) {
 	}
 	defer s.Close()
 	m := NewSettingsModel(s, LoadSettings(s))
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	for _, hit := range driver.Snapshot().Hits {
 		if hit.Label == i18n.T("e2e_key") && !hit.IsLabel {
 			if !hit.Secure {
@@ -502,9 +512,80 @@ func TestSyncStatusIsPaintedWithoutASection(t *testing.T) {
 	m.SyncStatus = func() syncStatusView {
 		return syncStatusView{State: "idle", LastSyncAt: 1_700_000_000_000, Uploaded: 3, Received: 5}
 	}
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	joined := strings.Join(pageText(driver.Snapshot()), "|")
 	if !strings.Contains(joined, i18n.T("sync_status")+":") {
 		t.Fatalf("the status line lost its label: %s", truncateForTest(joined, 400))
+	}
+}
+
+// TestSettingsTabStrip: the strip names every page, a click switches to it and
+// shows its controls, and the page the window opens on is remembered — the
+// settings are seven pages now, so the strip is the way in.
+func TestSettingsTabStrip(t *testing.T) {
+	defer i18n.Set(i18n.ZH)
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	// A fresh store names no page: the model opens on the first one.
+	if st.Tab != "" {
+		t.Fatalf("a fresh store should name no page, got %q", st.Tab)
+	}
+	m := NewSettingsModel(s, st)
+	if m.Tab != settingsTabGeneral {
+		t.Fatalf("default page = %q, want general", m.Tab)
+	}
+	m.OpenDataFolder = func() {}
+	m.OpenAbout = func() {}
+	driver := openTallSettingsPage(t, m, 3200)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(pageText(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("general_settings"), i18n.T("clipboard_settings"),
+		i18n.T("settings_section_paste"), i18n.T("settings_section_privacy"),
+		i18n.T("settings_section_shortcuts"), i18n.T("sync_settings_group"),
+		i18n.T("data_management"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("the strip has no %q tab (page: %s)", want, truncateForTest(joined, 300))
+		}
+	}
+	// The general page's controls are on it; another page's are not.
+	if !strings.Contains(joined, i18n.T("language")) {
+		t.Fatal("the page that opens has no controls")
+	}
+	if strings.Contains(joined, i18n.T("merge_duplicates")) {
+		t.Fatal("the 剪贴板 controls are painted on the 常规 page")
+	}
+	if !clickHit(t, driver, i18n.T("clipboard_settings")) {
+		t.Fatal("the 剪贴板 tab is missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.Tab != settingsTabClipboard {
+		t.Fatalf("the tab did not switch: %q", m.Tab)
+	}
+	if joined = strings.Join(pageText(driver.Snapshot()), "|"); !strings.Contains(joined, i18n.T("merge_duplicates")) {
+		t.Fatal("the 剪贴板 page's controls are not on it")
+	}
+	if back := LoadSettings(s); back.Tab != settingsTabClipboard {
+		t.Fatalf("the page was not remembered: %q", back.Tab)
+	}
+	// A page the window cannot show is not selectable: without the data
+	// buttons wired, the strip falls back to the page it was on.
+	other := NewSettingsModel(s, LoadSettings(s))
+	other.Tab = settingsTabData
+	driver2 := openTallSettingsPage(t, other, 3200)
+	if err := driver2.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if other.Tab != settingsTabData {
+		t.Fatalf("an unwired data page should still open when it was stored: %q", other.Tab)
 	}
 }

@@ -17,7 +17,7 @@ import (
 // key panel (input + fingerprint) and the sync status line.
 func TestSyncGroupRenders(t *testing.T) {
 	m, s := newSettingsForP3(t)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	joined := strings.Join(pageText(driver.Snapshot()), "|")
 	for _, want := range []string{
 		i18nT("sync_settings_group"),
@@ -51,7 +51,7 @@ func TestSyncGroupTogglesReachSettings(t *testing.T) {
 	m, s := newSettingsForP3(t)
 	var saved int
 	m.OnSave = func() { saved++ }
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabSync, 0)
 	// Flip 云同步 on.
 	if !clickHit(t, driver, i18nT("cloud_sync_enable")) {
 		t.Fatal("cloud sync switch missing")
@@ -85,7 +85,7 @@ func TestSyncStatusLineShowsEngine(t *testing.T) {
 	m.SyncStatus = func() syncStatusView {
 		return syncStatusView{State: "idle", LastSyncAt: 1_700_000_000_000, Uploaded: 3, Received: 5}
 	}
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	joined := strings.Join(pageText(driver.Snapshot()), "|")
 	if !strings.Contains(joined, "↑3") || !strings.Contains(joined, "↓5") {
 		t.Fatalf("status counts missing: %s", truncateForTest(joined, 400))
@@ -154,7 +154,7 @@ func pageText(snap app.Snapshot) []string {
 
 func TestSyncGroupPasswordField(t *testing.T) {
 	m, s := newSettingsForP3(t)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	// The password fields render (Secure hits carry the labels).
 	joined := strings.Join(pageText(driver.Snapshot()), "|")
 	if !strings.Contains(joined, i18nT("cloud_sync_webdav_password")) {
@@ -205,7 +205,7 @@ func TestContentPrefsSwitchesPersist(t *testing.T) {
 	m, s := newSettingsForP3(t)
 	var saved int
 	m.OnSave = func() { saved++ }
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabSync, 6000)
 	if !clickHit(t, driver, i18nT("cloud_sync_enable")) {
 		t.Fatal("cloud sync switch missing")
 	}

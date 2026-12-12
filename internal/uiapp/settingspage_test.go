@@ -35,15 +35,24 @@ func TestSettingsPageRenders(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabGeneral, 0)
 	snap := driver.Snapshot()
 	joined := strings.Join(labelValues(snap), "|")
 	for _, want := range []string{
+		// The strip names every page; the page the window opens on carries its
+		// own controls. What the other pages hold is checked on those pages.
 		i18n.T("general_settings"),
+		i18n.T("clipboard_settings"),
+		i18n.T("settings_section_paste"),
+		i18n.T("settings_section_privacy"),
+		i18n.T("settings_section_shortcuts"),
+		i18n.T("sync_settings_group"),
+		i18n.T("data_management"),
 		i18n.T("language"),
+		i18n.T("theme"),
+		i18n.T("split_view"),
 		i18n.T("autostart"),
-		i18n.T("merge_duplicates"),
-		i18n.T("persistent_storage"),
+		i18n.T("edge_docking"),
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("settings page missing %q (have %s)", want, joined)
@@ -65,7 +74,7 @@ func TestAutostartToggle(t *testing.T) {
 		return nil
 	}
 	autostartCalls = nil
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabGeneral, 0)
 	// Click the autostart switch: find its hit by label.
 	for _, hit := range driver.Snapshot().Hits {
 		if hit.Label == i18n.T("autostart") && !hit.IsLabel {
@@ -103,14 +112,15 @@ func TestSettingsPageLanguageSwitch(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
-	// The language Select is the first hit (its value shows as a label);
-	// click it open, then click "English" in the open list.
-	hits := driver.Snapshot().Hits
-	if len(hits) == 0 {
-		t.Fatal("no hits")
+	driver := openSettingsOn(t, m, settingsTabGeneral, 0)
+	// The language Select is the first Select on the page: the tab strip's
+	// segments are hits too, so a control's position finds nothing. Click it
+	// open, then click "English" in the open list.
+	selects := settingsSelects(driver)
+	if len(selects) == 0 {
+		t.Fatal("no select on the page")
 	}
-	b := hits[0].Bounds
+	b := selects[0].Bounds
 	if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +153,40 @@ func TestSettingsPageLanguageSwitch(t *testing.T) {
 	if got := i18n.T("settings"); got != "Settings" {
 		t.Fatalf("T(settings) after switch = %q", got)
 	}
+}
+
+// openSettingsOn opens the settings page with one of its tabs selected: the
+// strip is what a user clicks, and a test driving a control on another page has
+// to start on that page (the emoji panel's tests set m.Tab the same way).
+func openSettingsOn(t *testing.T, m *SettingsModel, tab string, height int) *app.Driver {
+	t.Helper()
+	m.Tab = tab
+	if height <= 0 {
+		// The window's own height: a page shorter than its content paints only
+		// what the viewport shows, so a test that looks for the last row of a
+		// page needs the real window.
+		height = 3200
+	}
+	page := ui.NewPage(ui.PageConfig{View: m.Page})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "设置", Width: 640, Height: height}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+	return driver
+}
+
+// settingsSelects returns the page's Select controls in declaration order (the
+// language and the theme on the 常规 page). The tab strip's segments are hits
+// too, so a control's position on the page is not enough to find one.
+func settingsSelects(driver *app.Driver) []gfx.Hit {
+	var out []gfx.Hit
+	for _, h := range driver.Snapshot().Hits {
+		if h.Role == gfx.RoleCombobox && !h.IsLabel {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func labelValues(snap app.Snapshot) []string {
@@ -298,20 +342,46 @@ func TestSettingsClipboardGroup(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabClipboard, 0)
 	joined := strings.Join(labelValues(driver.Snapshot()), "|")
 	for _, want := range []string{
 		i18n.T("clipboard_settings"),
 		i18n.T("merge_duplicates"),
 		i18n.T("persistent_storage"),
+		i18n.T("max_history"),
 		i18n.T("capture_files"),
+		i18n.T("capture_rich_text"),
+		i18n.T("auto_paste"),
+		i18n.T("sound_effects"),
+		i18n.T("paste_sound"),
+		i18n.T("sound_mute"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("clipboard group missing %q (have %s)", want, truncateForTest(joined, 600))
+		}
+	}
+}
+
+// TestSettingsPasteGroup: the paste policies are their own page now.
+func TestSettingsPasteGroup(t *testing.T) {
+	s, err := store.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st := LoadSettings(s)
+	m := NewSettingsModel(s, st)
+	driver := openSettingsOn(t, m, settingsTabPaste, 0)
+	joined := strings.Join(labelValues(driver.Snapshot()), "|")
+	for _, want := range []string{
+		i18n.T("settings_section_paste"),
 		i18n.T("delete_after_paste"),
 		i18n.T("move_to_top_after_paste"),
 		i18n.T("click_copy_only"),
 		i18n.T("arrow_key_selection"),
 	} {
 		if !strings.Contains(joined, want) {
-			t.Fatalf("clipboard group missing %q", want)
+			t.Fatalf("paste group missing %q", want)
 		}
 	}
 }
@@ -324,7 +394,7 @@ func TestSettingsPrivacyGroup(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabPrivacy, 0)
 	joined := strings.Join(labelValues(driver.Snapshot()), "|")
 	for _, want := range []string{
 		i18n.T("settings_section_privacy"),
@@ -352,7 +422,7 @@ func TestSettingsDataGroup(t *testing.T) {
 	m := NewSettingsModel(s, st)
 	var opened bool
 	m.OpenDataFolder = func() { opened = true }
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabData, 6000)
 	joined := strings.Join(labelValues(driver.Snapshot()), "|")
 	if !strings.Contains(joined, i18n.T("data_management")) {
 		t.Fatal("data group missing")
@@ -379,6 +449,7 @@ func TestSettingsAboutOpensAfterPaint(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
+	m.Tab = settingsTabData
 	var canvas *gfx.Canvas
 	calls, duringPaint := 0, false
 	m.OpenAbout = func() {
@@ -418,7 +489,7 @@ func TestSettingsHotkeyDisplay(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabShortcuts, 0)
 	joined := strings.Join(labelValues(driver.Snapshot()), "|")
 	for _, want := range []string{
 		i18n.T("global_hotkey"),
@@ -574,7 +645,7 @@ func TestPrivacyKindsPersist(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabPrivacy, 6000)
 	// The type switches are inert until 隐藏敏感内容 is on — they do nothing
 	// while it is off, so the master switch goes on first.
 	if !clickHit(t, driver, i18n.T("privacy_protection")) {
@@ -629,7 +700,7 @@ func TestCustomRulesPersistNewlineFormat(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabPrivacy, 6000)
 	// The rules area is inert while 隐藏敏感内容 is off.
 	if !clickHit(t, driver, i18n.T("privacy_protection")) {
 		t.Fatal("privacy master switch missing")
@@ -687,7 +758,7 @@ func TestAutoPasteSwitchPersists(t *testing.T) {
 		t.Fatal("auto paste should default off")
 	}
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 6000)
+	driver := openSettingsOn(t, m, settingsTabClipboard, 6000)
 	if !clickHit(t, driver, i18n.T("auto_paste")) {
 		t.Fatal("auto paste switch missing")
 	}
@@ -704,40 +775,57 @@ func TestAutoPasteSwitchPersists(t *testing.T) {
 }
 
 func TestSectionHeadersHaveDividers(t *testing.T) {
-	// The UI pass: every settings section heading is followed by a hairline
-	// divider, so the long scrolling page reads as distinct groups.
-	s, err := store.Open("")
-	if err != nil {
-		t.Fatal(err)
+	// The UI pass: every settings page's heading is followed by a hairline
+	// divider, so the pane reads as one group instead of a list. The strip's
+	// own segments carry the same words, so the heading is the LAST label with
+	// that value (the pane is declared after the strip).
+	pages := []struct{ id, heading string }{
+		{settingsTabGeneral, "general_settings"},
+		{settingsTabClipboard, "clipboard_settings"},
+		{settingsTabPaste, "settings_section_paste"},
+		{settingsTabPrivacy, "settings_section_privacy"},
+		{settingsTabShortcuts, "settings_section_shortcuts"},
+		{settingsTabSync, "sync_settings_group"},
+		{settingsTabData, "data_management"},
 	}
-	defer s.Close()
-	m := NewSettingsModel(s, LoadSettings(s))
-	driver := openTallSettingsPage(t, m, 6000)
-	if err := driver.Paint(); err != nil {
-		t.Fatal(err)
-	}
-	snap := driver.Snapshot()
-	// Count the section headings and the thin rectangle primitives (dividers).
-	heads := 0
-	for _, l := range snap.Labels {
-		switch l.Value {
-		case i18n.T("general_settings"), i18n.T("clipboard_settings"),
-			i18n.T("settings_section_paste"), i18n.T("settings_section_privacy"),
-			i18n.T("settings_section_shortcuts"), i18n.T("data_management"):
-			heads++
+	for _, page := range pages {
+		s, err := store.Open("")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if heads < 6 {
-		t.Fatalf("only %d section headings rendered", heads)
-	}
-	dividers := 0
-	for _, p := range snap.Primitives {
-		if p.Kind == app.RectanglePrimitive && p.Bounds.Height > 0 && p.Bounds.Height <= 2 {
-			dividers++
+		t.Cleanup(func() { s.Close() })
+		m := NewSettingsModel(s, LoadSettings(s))
+		// The data page's buttons are all optional; wire them so the page has
+		// something to show.
+		m.OpenDataFolder = func() {}
+		m.OpenImport = func() {}
+		m.OpenAbout = func() {}
+		m.ClearHistory = func() int { return 0 }
+		m.Tab = page.id
+		driver := openTallSettingsPage(t, m, 6000)
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if dividers < heads {
-		t.Fatalf("%d dividers for %d headings; a section lost its divider", dividers, heads)
+		snap := driver.Snapshot()
+		heading := float32(-1)
+		for _, l := range snap.Labels {
+			if l.Value == i18n.T(page.heading) {
+				heading = l.Bounds.Y + l.Bounds.Height
+			}
+		}
+		if heading < 0 {
+			t.Fatalf("the %s page has no %q heading", page.id, page.heading)
+		}
+		dividers := 0
+		for _, p := range snap.Primitives {
+			if p.Kind == app.RectanglePrimitive && p.Bounds.Height > 0 && p.Bounds.Height <= 2 &&
+				p.Bounds.Y >= heading && p.Bounds.Y < heading+40 {
+				dividers++
+			}
+		}
+		if dividers < 1 {
+			t.Fatalf("the %s page's %q heading has no divider under it", page.id, page.heading)
+		}
 	}
 }
 
@@ -815,7 +903,7 @@ func TestThemeSelectRenders(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabGeneral, 0)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
@@ -841,36 +929,18 @@ func TestThemeSelectSwitches(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabGeneral, 0)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	// The theme select is the second select on the page (language is first,
-	// and its value does not appear as a hit label — same as the language
-	// select). Click the first select open to learn the layout, then the theme
-	// select is the next control hit after it: locate it by walking the hits
-	// and taking the one just past the language select's bounds.
-	hits := driver.Snapshot().Hits
-	if len(hits) == 0 {
-		t.Fatal("no hits")
+	// The theme select is the second Select on the page (the language is the
+	// first); the tab strip's segments are hits too, so the controls are found
+	// by their role rather than by their position on the page.
+	selects := settingsSelects(driver)
+	if len(selects) < 2 {
+		t.Fatalf("theme select hit not found; selects=%d hits=%q", len(selects), hitLabels(driver.Snapshot()))
 	}
-	langB := hits[0].Bounds
-	var themeHit *gfx.Hit
-	for i := range hits {
-		h := &hits[i]
-		if h.IsLabel {
-			continue
-		}
-		// The theme select sits below the language select, same column.
-		if h.Bounds.Y > langB.Y+langB.Height && h.Bounds.X == langB.X && h.Bounds.Width == langB.Width {
-			themeHit = h
-			break
-		}
-	}
-	if themeHit == nil {
-		t.Fatalf("theme select hit not found; hits=%q", hitLabels(driver.Snapshot()))
-	}
-	b := themeHit.Bounds
+	b := selects[1].Bounds
 	if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
 		t.Fatal(err)
 	}
@@ -970,7 +1040,7 @@ func TestHotkeyRowsRender(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabShortcuts, 0)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
@@ -996,7 +1066,7 @@ func TestSettingHintsRender(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabGeneral, 0)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}

@@ -374,7 +374,7 @@ func TestClearConfirmDialog(t *testing.T) {
 	cleared := 0
 	m.ClearHistory = func() int { cleared++; return 1 }
 
-	driver := openSettingsPage(t, m)
+	driver := openSettingsOn(t, m, settingsTabData, 0)
 	// The clear button sits at the end of the data group, below the fold of the
 	// default 2400px test viewport; widen it so the button is laid out.
 	if err := driver.Resize(640, 4000); err != nil {

@@ -117,6 +117,7 @@ func (a *App) resetSettings() {
 func resetDefaults(st *Settings) {
 	st.Language = "zh"
 	st.Theme = "auto"
+	st.Tab = settingsTabGeneral
 	st.OpenHotkey = defaultOpenHotkey
 	st.SearchHotkey = defaultSearchHotkey
 	st.Autostart = false
