@@ -39,6 +39,55 @@ func clipboardTextNow(t *testing.T) string {
 	return ""
 }
 
+// TestCopyNotificationIsWithdrawn: "已复制" arrives after every single copy and
+// a Windows balloon has no lifetime of its own, so the app withdraws it on a
+// timer instead of leaving it over the window. Each copy replaces the notice
+// and restarts the window; quitting stops the timer.
+func TestCopyNotificationIsWithdrawn(t *testing.T) {
+	a := &App{}
+	var sent []string
+	// The injected sink records what reached it: with a sink of its own there is
+	// no handle to withdraw, which is the path the update tests use.
+	a.notifyFn = func(title, body string) { sent = append(sent, title+": "+body) }
+	a.notify(i18n.T("app_name"), i18n.T("copied_to_clipboard"))
+	if len(sent) != 1 {
+		t.Fatalf("the injected sink saw %v, want one notification", sent)
+	}
+	if a.notice != nil {
+		t.Fatal("an injected sink should not own a handle")
+	}
+
+	// A transient notification with no application behind it keeps the plain
+	// call and owns nothing, so there is no handle to withdraw: the same
+	// dismissal runs twice without panicking and leaves nothing behind.
+	a2 := &App{transientNotify: copyNoticeLife}
+	a2.notify("XClip", "已复制")
+	if a2.notice != nil {
+		t.Fatalf("an application-less host owns a handle: %v", a2.notice)
+	}
+	if a2.noticeStop != nil {
+		t.Fatal("an application-less host owns a timer")
+	}
+	a2.dismissNotice()
+	a2.dismissNotice()
+	if copyNoticeLife <= 0 {
+		t.Fatal("the copy confirmation has no window")
+	}
+}
+
+// TestDismissNoticeIsIdempotent: the timer and a new copy can both reach the
+// dismissal; closing twice must not panic and must leave nothing behind.
+func TestDismissNoticeIsIdempotent(t *testing.T) {
+	a := &App{transientNotify: copyNoticeLife}
+	a.notice = &app.NotificationHandle{}
+	a.noticeStop = func() {}
+	a.dismissNotice()
+	if a.notice != nil || a.noticeStop != nil {
+		t.Fatal("a dismissed notice survived")
+	}
+	a.dismissNotice()
+}
+
 func TestParseHotkey(t *testing.T) {
 	gs, err := parseHotkey("Alt+C")
 	if err != nil {

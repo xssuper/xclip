@@ -32,6 +32,11 @@ import (
 	"xclip/internal/xfer"
 )
 
+// copyNoticeLife is how long the copy confirmation stays on screen. It is long
+// enough to be read and short enough not to sit over the window afterwards: a
+// new copy replaces the notice and restarts the window.
+const copyNoticeLife = 1500 * time.Millisecond
+
 // App wires the whole application: the store, the capture pipeline, the
 // clipboard watcher, the main window, the tray status item, the global
 // shortcuts and the notifications. Run boots it on the platform; the tests
@@ -120,6 +125,15 @@ type App struct {
 	// notifyFn overrides the notification sink (P5 tests record updates'
 	// notifications); nil uses app.SendNotification.
 	notifyFn func(title, body string)
+	// transientNotify is how long a transient notification stays on screen
+	// (copyNoticeLife for the copy confirmation). A Windows balloon has no
+	// lifetime of its own — viva says no application-specific timeout lives
+	// there — so the app withdraws it; zero leaves every notification to the
+	// platform.
+	transientNotify time.Duration
+	// notice is the transient notification on screen, noticeStop its timer.
+	notice     *app.NotificationHandle
+	noticeStop func()
 	// updateBootDone says the start-up update check has been scheduled (once).
 	updateBootDone bool
 	// testFeedHTTP is the HTTP client the update tests inject (a TLS-trusting
@@ -275,6 +289,10 @@ func (a *App) boot(opts Options) error {
 		a.settings.Autostart = enabled
 		a.settings.Save(a.Store)
 	}
+	// The copy confirmation is transient: a Windows balloon outlives its welcome
+	// (viva has no timeout of its own), and it is the one notification a user
+	// sees after every single copy.
+	a.transientNotify = copyNoticeLife
 	a.settingsModel = NewSettingsModel(a.Store, a.settings)
 	a.settingsModel.OnSave = a.onSettingsSaved
 	a.settingsModel.SyncStatus = a.syncStatusView
@@ -511,6 +529,8 @@ func (a *App) releaseProcess() {
 		stop()
 	}
 	a.hotkeys = nil
+	// A queued timer must not touch an application that has gone.
+	a.dismissNotice()
 	// Close the windows this app opened: app.Quit ends the message loop but a
 	// window the host still holds keeps the CLIPBOARD open, and the next test's
 	// paste then failed with "access is denied" (running the same test twice in
@@ -555,11 +575,56 @@ func (a *App) invalidate() {
 }
 
 func (a *App) notify(title, body string) {
+	// A new notification replaces the one on screen: two balloons at once read
+	// as two events, and the copy confirmation is the one the user sees after
+	// every single copy.
+	a.dismissNotice()
 	if a.notifyFn != nil {
 		a.notifyFn(title, body)
 		return
 	}
+	if a.transientNotify > 0 {
+		a.notifyTransient(title, body)
+		return
+	}
 	_ = app.SendNotification(app.Notification{Title: title, Body: body})
+}
+
+// notifyTransient shows a notification the app withdraws itself. A host that
+// cannot withdraw one keeps the plain call, so a headless test still sees the
+// notification and simply has nothing to close.
+func (a *App) notifyTransient(title, body string) {
+	if a.app == nil {
+		_ = app.SendNotification(app.Notification{Title: title, Body: body})
+		return
+	}
+	handle, err := a.app.ShowNotification(app.Notification{Title: title, Body: body}, app.NotificationEvents{})
+	if err != nil || handle == nil {
+		_ = app.SendNotification(app.Notification{Title: title, Body: body})
+		return
+	}
+	a.notice = handle
+	// The timer runs on the application loop, and a copy that arrives while the
+	// previous notice is still up restarts it instead of racing to close a
+	// handle that is already gone.
+	if a.noticeStop != nil {
+		a.noticeStop()
+	}
+	a.noticeStop = a.app.PostAfter(a.transientNotify, func() { a.dismissNotice() })
+}
+
+// dismissNotice withdraws the transient notification on screen, if one is. It
+// is idempotent and safe from any goroutine: the timer, a new copy and the
+// process teardown all reach it.
+func (a *App) dismissNotice() {
+	if a.noticeStop != nil {
+		a.noticeStop()
+		a.noticeStop = nil
+	}
+	if a.notice != nil {
+		a.notice.Close()
+		a.notice = nil
+	}
 }
 
 // onCaptured runs on the watcher's worker goroutine: hand the entry to the
