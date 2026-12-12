@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "app": "name.xclip.xclip",
+  "channel": "stable",
+  "latest": {
+    "version": "0.2.6",
+    "date": "2026-12-12T05:49:42Z",
+    "assets": [
+      {
+        "os": "windows",
+        "arch": "amd64",
+        "format": "nsis",
+        "url": "https://xssuper.github.io/xclip/xclip-0.2.6-windows-amd64-setup.exe",
+        "size": 6337685,
+        "sha256": "c2a2debcb1195ef806ff33ee00e824a22bd2475239929154a5eb885e5b9fc1ab"
+      },
+      {
+        "os": "windows",
+        "arch": "amd64",
+        "format": "zip",
+        "url": "https://xssuper.github.io/xclip/xclip-0.2.6-windows-amd64.zip",
+        "size": 8033420,
+        "sha256": "c4575d043715d0fa6a754b500be812f6eaac10984fc854600551e2557304cd83"
+      }
+    ]
+  }
+}
