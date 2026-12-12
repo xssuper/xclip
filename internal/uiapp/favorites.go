@@ -24,11 +24,13 @@ func saveFavoriteBytes(dataDir string, data []byte, ext string) (string, error) 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	ext = normaliseFavExt(ext)
-	if ext == "" {
+	normalised := normaliseFavExt(ext)
+	if normalised == "" {
+		// The message names the extension the caller passed, not the empty
+		// string normalisation returned.
 		return "", fmt.Errorf("favorites: unsupported image type %q", ext)
 	}
-	name := "fav_" + hexOf(stablehash.Bytes(data)) + "." + ext
+	name := "fav_" + hexOf(stablehash.Bytes(data)) + "." + normalised
 	path := filepath.Join(dir, name)
 	if _, err := os.Stat(path); err == nil {
 		return path, nil

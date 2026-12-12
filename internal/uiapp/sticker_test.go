@@ -1,11 +1,13 @@
 package uiapp
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"xclip/internal/store"
@@ -56,6 +58,26 @@ func TestStickerRendersImage(t *testing.T) {
 	}
 	if joined == "" {
 		t.Fatal("sticker has no text/hits at all")
+	}
+}
+
+func TestStickerFit(t *testing.T) {
+	// The declared 420×320 window leaves 404×288 for the image. A thumbnail
+	// that already fits is drawn as it is (viva's default is 16×16).
+	if w, h := stickerFit(ui.Bitmap{Width: 320, Height: 200}, stickerDeclaredSize); w != 320 || h != 200 {
+		t.Fatalf("a fitting image became %vx%v", w, h)
+	}
+	w, h := stickerFit(ui.Bitmap{Width: 1280, Height: 640}, stickerDeclaredSize)
+	if w > stickerDeclaredSize.Width-2*stickerPad || h > stickerDeclaredSize.Height-stickerChrome {
+		t.Fatalf("a large image %vx%v does not fit the window", w, h)
+	}
+	if math.Abs(float64(w/h)-2) > 0.01 {
+		t.Fatalf("aspect ratio lost: %vx%v", w, h)
+	}
+	// A window smaller than the image scales it down too.
+	small := gfx.Size{Width: 200, Height: 160}
+	if w, h := stickerFit(ui.Bitmap{Width: 1280, Height: 640}, small); w > 200-2*stickerPad || h > 160-stickerChrome {
+		t.Fatalf("a large image %vx%v does not fit a small window", w, h)
 	}
 }
 

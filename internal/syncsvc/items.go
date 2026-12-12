@@ -94,6 +94,25 @@ type DeviceSnapshot struct {
 	UpdatedAt   int64  `json:"updated_at"`
 	LatestOpSeq int64  `json:"latest_op_seq,omitempty"`
 	Entries     []Item `json:"entries"`
+	// Tombstones carry this device's deletions. A snapshot is a full state
+	// transfer, and a peer whose op cursor is behind the snapshot's op seq
+	// never pulls the ops batches (they are deleted right after the snapshot
+	// goes up), so without them a deletion had no surviving carrier.
+	Tombstones []Item `json:"tombstones,omitempty"`
+}
+
+// TombstoneItems renders stored tombstones as wire items (XClip's deletion
+// op). Only the (type, hash, deleted_at) triple travels: a peer matches it
+// against its own copy's content hash.
+func TombstoneItems(tombstones []store.Tombstone) []Item {
+	var out []Item
+	for _, t := range tombstones {
+		out = append(out, Item{
+			ContentType: t.ContentType, ContentHash: t.ContentHash,
+			DeletedAt: t.DeletedAt, Timestamp: t.DeletedAt,
+		})
+	}
+	return out
 }
 
 // EntriesToItems converts local entries to wire items: the content-type
@@ -162,15 +181,6 @@ func (p ContentPrefs) Includes(contentType string) bool {
 	return false
 }
 
-// hashableType is XClip's compute_sync_content_hash type match.
-func hashableType(t string) bool {
-	switch t {
-	case "image", "text", "code", "url", "rich_text", "file", "video":
-		return true
-	}
-	return false
-}
-
 // Widens reports whether `p` syncs a type `before` left out (a widened
 // prefs forces a full re-pull of the peers' snapshots).
 func (p ContentPrefs) Widens(before ContentPrefs) bool {
@@ -226,45 +236,10 @@ func NormalizeItem(item Item) Item {
 // ComputeSyncContentHash is XClip's calc_sync_content_hash: the FNV-1a
 // fingerprint (offset 2166136261, prime 16777619) over the image bytes or the
 // normalised text, as a signed 64-bit value; 0 for types that do not hash.
+// The implementation lives in store, which writes the tombstones keyed on the
+// very same value.
 func ComputeSyncContentHash(contentType, content string) int64 {
-	if !hashableType(contentType) {
-		return 0
-	}
-	var bytes []byte
-	if contentType == "image" {
-		trimmed := strings.TrimSpace(content)
-		if _, err := statFile(trimmed); err == nil && !strings.HasPrefix(trimmed, "data:") {
-			bytes = readFile(trimmed)
-			if bytes == nil {
-				bytes = []byte(trimmed)
-			}
-		} else if _, payload, ok := strings.Cut(trimmed, ","); ok {
-			decoded, err := decodeBase64Any(strings.NewReplacer("\r", "", "\n", "").Replace(payload))
-			if err == nil {
-				bytes = decoded
-			} else {
-				bytes = []byte(trimmed)
-			}
-		} else {
-			bytes = []byte(trimmed)
-		}
-	} else {
-		bytes = []byte(normalizeText(content))
-	}
-	var hash uint32 = 2166136261
-	for _, b := range bytes {
-		hash ^= uint32(b)
-		hash *= 16777619
-	}
-	if hash == 0 {
-		return 1
-	}
-	return int64(hash)
-}
-
-func normalizeText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return strings.ReplaceAll(s, "\r", "\n")
+	return store.CalcSyncContentHash(contentType, content)
 }
 
 // SyncKeyFor is the delta index key: "<content_type>:<resolved hash>".

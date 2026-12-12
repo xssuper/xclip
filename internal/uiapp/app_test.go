@@ -21,6 +21,24 @@ func withFake(f *platwin.Fake) Options {
 	return Options{Platform: &p}
 }
 
+// clipboardTextNow reads the system clipboard, retrying while another thread
+// holds it open: the app's own watcher polls the clipboard on its own
+// goroutine, and a read that lands in that window fails with "Access is
+// denied" instead of returning the text.
+func clipboardTextNow(t *testing.T) string {
+	t.Helper()
+	var text string
+	var err error
+	for i := 0; i < 40; i++ {
+		if text, err = app.ClipboardText(); err == nil {
+			return text
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("clipboard read failed: %v", err)
+	return ""
+}
+
 func TestParseHotkey(t *testing.T) {
 	gs, err := parseHotkey("Alt+C")
 	if err != nil {
@@ -290,20 +308,58 @@ func TestSequentialAndQuickPasteWired(t *testing.T) {
 }
 
 func TestQuickPasteIndexWiring(t *testing.T) {
+	// Win32 keeps the FIRST registration of a chord for the whole process, so a
+	// suite-wide run cannot count registrations; assert the chords and the row
+	// index they carry instead.
+	for i, key := range clipops.QuickPasteKeys {
+		chord := quickPasteModifierPrefix("ctrl") + "+" + key
+		gs, err := parseHotkey(chord)
+		if err != nil {
+			t.Fatalf("%s: %v", chord, err)
+		}
+		if gs.Key != key {
+			t.Fatalf("%s parsed key %q", chord, gs.Key)
+		}
+		if idx, ok := clipops.QuickPasteIndex("ctrl", key); !ok || idx != i {
+			t.Fatalf("QuickPasteIndex(ctrl, %s) = %d,%v, want %d", key, idx, ok, i)
+		}
+	}
+	// A disabled modifier registers nothing: parseHotkey alone would accept the
+	// bare digit and steal 1-0 from every application.
+	if _, ok := clipops.QuickPasteIndex("disabled", "1"); ok {
+		t.Fatal("a disabled modifier still maps a quick-paste key")
+	}
 	fake := platwin.NewFake()
 	a := &App{}
 	runHeadlessHost(t, a, withFake(fake))
-	a.settings.QuickPasteModifier = "ctrl"
 	for _, stop := range a.hotkeys {
 		stop()
 	}
 	a.hotkeys = nil
+	// With every other chord unparsable, a disabled modifier must add none.
+	a.settings.OpenHotkey, a.settings.SearchHotkey = "", ""
+	a.settings.SequentialHotkey, a.settings.PlainPasteHotkey = "", ""
+	a.settings.QuickPasteModifier = "disabled"
 	a.registerHotkeys()
-	// ctrl + 1..0 = 10 quick-paste registrations (the base hotkeys fail
-	// re-registration in a second App of the same process — Win32 keeps the
-	// first — so count what this run added).
-	if len(a.hotkeys) < 10 {
-		t.Fatalf("quick-paste registrations = %d, want >= 10", len(a.hotkeys))
+	if len(a.hotkeys) != 0 {
+		t.Fatalf("disabled quick-paste modifier registered %d shortcuts", len(a.hotkeys))
+	}
+	// The index reaches the row it names: quick paste of row 1 pastes the
+	// second entry and hides the window.
+	seed(t, a.Store,
+		store.Entry{Content: "qp first", Preview: "qp first"},
+		store.Entry{Content: "qp second", Preview: "qp second"},
+	)
+	a.main.Refresh()
+	want := a.main.Entries[1].Content
+	var pasted []string
+	a.main.Paste = func(e store.Entry) error { pasted = append(pasted, e.Content); return nil }
+	a.quickPaste(1)
+	if len(pasted) != 1 || pasted[0] != want {
+		t.Fatalf("quick paste wrote %v, want [%s]", pasted, want)
+	}
+	if !a.testWindowHidden {
+		t.Fatal("quick paste did not hide the window")
 	}
 }
 
@@ -692,10 +748,7 @@ func TestPlainPasteNilQueue(t *testing.T) {
 	a.main.Refresh()
 	// No panic, and the entry reached the clipboard.
 	a.sequentialPastePlain()
-	text, err := app.ClipboardText()
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := clipboardTextNow(t)
 	if text != "latest plain" {
 		t.Fatalf("clipboard = %q, want the latest entry", text)
 	}
@@ -765,10 +818,7 @@ func TestSequentialModeOffPastesLatest(t *testing.T) {
 	a.main.Refresh()
 	// One Alt+V: the newest entry goes to the clipboard, no queue forms.
 	a.sequentialPaste()
-	text, err := app.ClipboardText()
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := clipboardTextNow(t)
 	if text != "newest one" {
 		t.Fatalf("clipboard = %q, want the newest entry", text)
 	}

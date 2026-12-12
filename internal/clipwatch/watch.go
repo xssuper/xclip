@@ -54,10 +54,17 @@ type Watcher struct {
 	plat     platwin.Platform
 	onData   func(store.Entry, bool)
 
-	read     Reader
-	seq      Sequence
-	lastSeq  int64
-	ownWrite bool
+	read    Reader
+	seq     Sequence
+	lastSeq int64
+
+	// XClip's own clipboard writes. ownPending says one is in flight;
+	// ownBefore/ownAfter bracket it on the platform's change counter, so a
+	// doubled or coalesced mark can never swallow the user's next real copy
+	// the way a one-shot boolean did.
+	ownPending bool
+	ownBefore  int64
+	ownAfter   int64
 
 	// worker coalesces captures: pending says a capture is queued; the worker
 	// loop drains one at a time and re-reads the clipboard when it runs, so a
@@ -100,12 +107,35 @@ func (w *Watcher) SetSequence(s Sequence) {
 	w.seq = s
 }
 
-// MarkOwnWrite records that XClip itself wrote the clipboard (a paste), so the
-// next event is not captured (XClip's is_own_write).
+// MarkOwnWrite records that XClip is about to write the clipboard itself (a
+// paste), so the change it produces is not captured (XClip's is_own_write).
+// OwnWriteDone closes the bracket the write opened.
 func (w *Watcher) MarkOwnWrite() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.ownWrite = true
+	w.ownPending = true
+	w.ownAfter = 0
+	if w.seq != nil {
+		w.ownBefore = w.seq()
+	}
+}
+
+// OwnWriteDone closes the bracket MarkOwnWrite opened. A failed write leaves
+// nothing of XClip's on the clipboard, so its mark is dropped instead of
+// waiting to suppress the user's next copy.
+func (w *Watcher) OwnWriteDone(ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.ownPending {
+		return
+	}
+	if !ok {
+		w.ownPending = false
+		return
+	}
+	if w.seq != nil {
+		w.ownAfter = w.seq()
+	}
 }
 
 // Start registers the platform clipboard listener and captures the current
@@ -216,8 +246,8 @@ func (w *Watcher) loop() {
 
 func (w *Watcher) capture() {
 	w.mu.Lock()
-	read, seqFn, own, paused := w.read, w.seq, w.ownWrite, w.paused
-	w.ownWrite = false
+	read, seqFn, paused := w.read, w.seq, w.paused
+	ownPending, ownBefore, ownAfter := w.ownPending, w.ownBefore, w.ownAfter
 	w.mu.Unlock()
 	if paused {
 		return
@@ -227,37 +257,58 @@ func (w *Watcher) capture() {
 	// follows used to each call read(), decoding a large image twice.
 	state := read()
 
+	var current int64
+	if seqFn != nil {
+		current = seqFn()
+	}
+
+	// XClip wrote the clipboard for a paste: not a user capture. The mark is
+	// bounded by the change counter instead of being one-shot, so a second
+	// mark (sequential paste marks on top of the writer's own) or a coalesced
+	// event cannot leave a flag behind that swallows the user's next copy.
+	if ownPending {
+		switch {
+		case current == 0:
+			// No counter to bracket the write: one-shot suppression.
+			w.mu.Lock()
+			w.ownPending = false
+			w.mu.Unlock()
+			return
+		case ownAfter != 0 && current > ownAfter:
+			// The clipboard moved past XClip's write: this change is the user's.
+			w.mu.Lock()
+			w.ownPending = false
+			w.mu.Unlock()
+		case ownAfter == 0 && current <= ownBefore:
+			// The write has not landed yet; this event predates the mark.
+		default:
+			return
+		}
+	}
+
+	payload := payloadOf(state)
 	// Sequence dedup: an event queued while a slow capture ran carries the
 	// same sequence number as the one already captured. A platform without a
 	// counter (seqFn returns 0) never dedups — every event is a real change.
-	if seqFn != nil {
-		current := seqFn()
-		if current != 0 {
-			w.mu.Lock()
-			same := current == w.lastSeq
-			if !same {
-				w.lastSeq = current
-			}
-			w.mu.Unlock()
-			// The sequence alone is not enough: a programmatic reader can
-			// change the payload without the platform counter moving, so a
-			// changed payload always captures (XClip drops genuine duplicates
-			// by payload hash in the pipeline's dedup stage).
-			if same && w.lastPayload == payloadOf(state) {
-				// The review's minor #17: keep lastPayload fresh on this
-				// path too — a programmatic payload change without the
-				// platform counter moving must not leave it stale.
-				return
-			}
+	if current != 0 {
+		w.mu.Lock()
+		same := current == w.lastSeq
+		if !same {
+			w.lastSeq = current
 		}
-	}
-	// XClip wrote the clipboard for a paste: not a user capture.
-	if own {
-		return
+		last := w.lastPayload
+		w.mu.Unlock()
+		// The sequence alone is not enough: a programmatic reader can change
+		// the payload without the platform counter moving, so a changed payload
+		// always captures (XClip drops genuine duplicates by payload hash in
+		// the pipeline's dedup stage).
+		if same && last == payload {
+			return
+		}
 	}
 
 	w.mu.Lock()
-	w.lastPayload = payloadOf(state)
+	w.lastPayload = payload
 	w.mu.Unlock()
 	in := clipops.CaptureInput{
 		Kind:       clipops.CaptureKind(state.Kind),
@@ -281,7 +332,9 @@ func (w *Watcher) capture() {
 		log.Printf("clipwatch: capture: %v", err)
 		return
 	}
-	if w.onData == nil {
+	if w.onData == nil || entry.ContentType == "" {
+		// An empty clipboard captures nothing: it must not play the capture
+		// sound or refresh the list.
 		return
 	}
 	w.onData(entry, merged)

@@ -89,9 +89,10 @@ const (
 	// process access: query limited information (granted for elevated procs)
 	processQueryLimited = 0x1000
 	processNameWin32    = 0x0
-	// SetWindowPos: NOSIZE | NOZORDER | NOACTIVATE
+	// SetWindowPos: NOSIZE | NOZORDER | NOACTIVATE (0x2 is SWP_NOMOVE — with
+	// it MoveTo never moved the window).
 	swPNoSize      = 0x1
-	swPNoZOrder    = 0x2
+	swPNoZOrder    = 0x4
 	swPNoActivate  = 0x10
 	keyeventfKeyup = 0x2
 	vkControl      = 0x11
@@ -205,7 +206,6 @@ func otherXClipProcess(me uint32) (uint32, uintptr) {
 // prefix instead, and skip sub-windows (settings/sticker) by preferring a
 // visible one.
 func mainWindowOf(pid uint32) uintptr {
-	titleBuf := make([]uint16, 256)
 	var found, visible uintptr
 	enumWindows(func(hwnd uintptr) bool {
 		if isWindow(hwnd) == 0 {
@@ -221,12 +221,11 @@ func mainWindowOf(pid uint32) uintptr {
 		if strings.TrimRight(syscall.UTF16ToString(cls[:]), "\x00") != singleInstanceClassName {
 			return true
 		}
-		t := syscall.UTF16ToString(titleBuf)
-		if t == "" {
-			getWindowTextW(hwnd, &titleBuf[0], int32(len(titleBuf)))
-			t = syscall.UTF16ToString(titleBuf)
-		}
-		if !strings.HasPrefix(t, appTitle) {
+		// Read this window's own title: a buffer shared across the callbacks
+		// kept the FIRST window's title for every later one.
+		var titleBuf [256]uint16
+		getWindowTextW(hwnd, &titleBuf[0], int32(len(titleBuf)))
+		if !strings.HasPrefix(syscall.UTF16ToString(titleBuf[:]), appTitle) {
 			return true
 		}
 		if found == 0 {

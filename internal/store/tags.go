@@ -109,14 +109,18 @@ func (s *Store) RenameTag(oldName, newName string) error {
 		}
 	}
 	// The denormalised tags column on clipboard_history follows (XClip keeps
-	// both in sync through refresh_entry_tags_json).
+	// both in sync through refresh_entry_tags_json). tags_updated_at is stamped
+	// too: the sync delta finds tag edits by it, so a rename that left it alone
+	// never reached another device and the peer's next pull restored the old
+	// name.
 	if _, err := tx.Exec(`
 		UPDATE clipboard_history
 		SET tags = (SELECT COALESCE(
 			'[' || GROUP_CONCAT('"' || tag || '"', ',') || ']',
 			'[]')
-		FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id)
-		WHERE id IN (SELECT entry_id FROM entry_tags WHERE tag=?)`, newName); err != nil {
+		FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id),
+		tags_updated_at = ?
+		WHERE id IN (SELECT entry_id FROM entry_tags WHERE tag=?)`, nowMillis(), newName); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -162,16 +166,18 @@ func (s *Store) DeleteTagFromAll(name string) (int, error) {
 	}
 	if len(ids) > 0 {
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-		args := make([]any, len(ids))
-		for i, id := range ids {
-			args[i] = id
+		args := make([]any, 0, len(ids)+1)
+		args = append(args, nowMillis())
+		for _, id := range ids {
+			args = append(args, id)
 		}
 		if _, err := tx.Exec(`
 			UPDATE clipboard_history
 			SET tags = (SELECT COALESCE(
 			'[' || GROUP_CONCAT('"' || tag || '"', ',') || ']',
 			'[]')
-			FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id)
+			FROM entry_tags WHERE entry_tags.entry_id = clipboard_history.id),
+			tags_updated_at = ?
 			WHERE id IN (`+placeholders+`)`, args...); err != nil {
 			return 0, err
 		}

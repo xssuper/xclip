@@ -222,7 +222,9 @@ func TestE2EPersistence(t *testing.T) {
 		t.Fatalf("session entry hit the DB: total=%d", total)
 	}
 	// Sweeping with the entry gone removes the orphan.
-	pipeline.SessionEntries()[0] = nil
+	if !pipeline.SessionDelete(entry.ID) {
+		t.Fatal("session entry not deleted")
+	}
 	removed, err := pipeline.SweepSession([]string{})
 	if err != nil {
 		t.Fatal(err)

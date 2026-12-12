@@ -33,9 +33,11 @@ type MainModel struct {
 	// Entries is the loaded page (newest first). Total is the match count.
 	Entries []store.Entry
 	Total   int
-	// Loaded says how many entries the store has served for the current
-	// filter; AtEnd drives pagination.
-	Loaded int
+	// Loaded says how many rows the list holds; StoreLoaded says how many of
+	// them came from the store, which is the offset the next page asks for —
+	// session entries sit above the store's rows and must not shift it.
+	Loaded      int
+	StoreLoaded int
 
 	// MenuOpen is the row context menu's open state, MenuRow its row index.
 	MenuOpen bool
@@ -98,6 +100,12 @@ type MainModel struct {
 	// SessionEntries returns the in-memory session history (persistence off);
 	// the app wires it to the pipeline. Nil in persistent mode.
 	SessionEntries func() []*store.Entry
+	// SessionUpdate and SessionDelete route a mutation to that history: a
+	// session row's id is negative and the store has no row for it, so a plain
+	// UPDATE/DELETE silently matched nothing (pin, delete, tags and notes did
+	// not stick in session mode).
+	SessionUpdate func(id int64, fn func(e store.Entry) store.Entry) bool
+	SessionDelete func(id int64) bool
 
 	// leadCache memoises RowLead bitmaps per entry id.
 	leadCache map[int64]*ui.Bitmap
@@ -136,9 +144,12 @@ func (m *MainModel) loadPage(offset int) {
 	if err != nil {
 		return
 	}
+	storeRows := len(entries)
 	// Session mode keeps its entries in memory only; prepend them (newest
-	// first) so the list shows what persistence-off produced.
-	if m.SessionEntries != nil {
+	// first) on the FIRST page only. Prepending them on every page duplicated
+	// them, and counting them in the next page's offset skipped the store rows
+	// they had displaced.
+	if offset == 0 && m.SessionEntries != nil {
 		sess := m.SessionEntries()
 		if len(sess) > 0 {
 			query := strings.TrimSpace(m.Search)
@@ -159,11 +170,12 @@ func (m *MainModel) loadPage(offset int) {
 	}
 	if offset == 0 {
 		m.Entries = entries
-		m.Loaded = len(entries)
+		m.StoreLoaded = storeRows
 	} else {
 		m.Entries = append(m.Entries, entries...)
-		m.Loaded += len(entries)
+		m.StoreLoaded += storeRows
 	}
+	m.Loaded = len(m.Entries)
 	m.Total = total
 }
 
@@ -172,7 +184,7 @@ func (m *MainModel) LoadMore() {
 	if m.Loaded >= m.Total {
 		return
 	}
-	m.loadPage(m.Loaded)
+	m.loadPage(m.StoreLoaded)
 }
 
 // searchDebounceMS is how long the search text must be still before the list
@@ -204,17 +216,107 @@ func (m *MainModel) ApplySearch() {
 	m.Refresh()
 }
 
+// sessionRow reports whether an id belongs to the in-memory session history:
+// session ids are negative and the store has no row for them, so a plain
+// UPDATE/DELETE matches nothing and the mutation must go through the hooks.
+func (m *MainModel) sessionRow(id int64) bool {
+	return id < 0 && (m.SessionUpdate != nil || m.SessionDelete != nil)
+}
+
+// SetPinned pins or unpins an entry, wherever it lives.
+func (m *MainModel) SetPinned(e store.Entry, pinned bool, order int64) {
+	if m.sessionRow(e.ID) && m.SessionUpdate != nil {
+		m.SessionUpdate(e.ID, func(cur store.Entry) store.Entry {
+			cur.IsPinned = pinned
+			cur.PinnedOrder = order
+			return cur
+		})
+		return
+	}
+	_ = m.Store.SetPinned(e.ID, pinned, order)
+}
+
+// SetNote writes an entry's remark, wherever it lives.
+func (m *MainModel) SetNote(e store.Entry, note string) {
+	if m.sessionRow(e.ID) && m.SessionUpdate != nil {
+		m.SessionUpdate(e.ID, func(cur store.Entry) store.Entry {
+			cur.Note = note
+			return cur
+		})
+		return
+	}
+	_ = m.Store.SetNote(e.ID, note)
+}
+
+// SetTags replaces an entry's tags, wherever it lives.
+func (m *MainModel) SetTags(e store.Entry, tags []string) {
+	if m.sessionRow(e.ID) && m.SessionUpdate != nil {
+		at := nowMillisUI()
+		m.SessionUpdate(e.ID, func(cur store.Entry) store.Entry {
+			cur.Tags = tags
+			cur.TagsUpdatedAt = at
+			return cur
+		})
+		return
+	}
+	_ = m.Store.SetTags(e.ID, tags)
+}
+
+// touchUse records a use without re-sorting (the sort order is
+// MoveToTopAfterPaste's job).
+func (m *MainModel) touchUse(e store.Entry, at int64) error {
+	if m.sessionRow(e.ID) && m.SessionUpdate != nil {
+		m.SessionUpdate(e.ID, func(cur store.Entry) store.Entry {
+			cur.UseCount++
+			cur.LastUsedAt = at
+			return cur
+		})
+		return nil
+	}
+	return m.Store.TouchUse(e.ID, at)
+}
+
+// touchSortAt moves an entry to the top of the list without touching
+// use_count.
+func (m *MainModel) touchSortAt(e store.Entry, at int64) {
+	if m.sessionRow(e.ID) && m.SessionUpdate != nil {
+		m.SessionUpdate(e.ID, func(cur store.Entry) store.Entry {
+			cur.SortAt = at
+			return cur
+		})
+		return
+	}
+	_ = m.Store.TouchSortAt(e.ID, at)
+}
+
 // ClearHistory empties the history (pinned and tagged entries survive, as
 // XClip's clear does) and reports how many went.
 // ClearHistory empties the whole history (every page, not just the loaded
 // one): pinned and tagged entries survive, as XClip's clear does. It returns
 // how many went.
 func (m *MainModel) ClearHistory() int {
+	removed := 0
+	// Session rows first: with persistence off the store list is empty, so
+	// clearing it alone left the whole session history standing.
+	if m.SessionEntries != nil && m.SessionDelete != nil {
+		for _, se := range m.SessionEntries() {
+			if se == nil || se.IsPinned || len(se.Tags) > 0 {
+				continue
+			}
+			if m.SessionDelete(se.ID) {
+				invalidateEntryThumbs(*se)
+				m.InvalidateLead(se.ID)
+				if m.Unwatch != nil {
+					m.Unwatch(se.ID)
+				}
+				removed++
+			}
+		}
+	}
 	all, _, err := m.Store.List(store.ListFilter{Limit: 1 << 20})
 	if err != nil {
-		return 0
+		return removed
 	}
-	removed := 0
 	for _, e := range all {
 		if e.IsPinned || len(e.Tags) > 0 {
 			continue
@@ -243,10 +345,7 @@ func (m *MainModel) CopyEntry(e store.Entry) error {
 	// The use is recorded WITHOUT re-sorting: moving the entry up the list
 	// is MoveToTopAfterPaste's job (XClip's increment_use_count leaves
 	// sort_at alone; the review's important #3).
-	if err := m.Store.TouchUse(e.ID, time.Now().UnixMilli()); err != nil {
-		return err
-	}
-	return nil
+	return m.touchUse(e, time.Now().UnixMilli())
 }
 
 // TogglePin pins or unpins an entry.
@@ -255,13 +354,17 @@ func (m *MainModel) TogglePin(e store.Entry) {
 	if !e.IsPinned {
 		order = time.Now().UnixMilli()
 	}
-	_ = m.Store.SetPinned(e.ID, !e.IsPinned, order)
+	m.SetPinned(e, !e.IsPinned, order)
 	m.Refresh()
 }
 
 // DeleteEntry removes one entry.
 func (m *MainModel) DeleteEntry(e store.Entry) {
-	_ = m.Store.Delete(e.ID)
+	if m.sessionRow(e.ID) && m.SessionDelete != nil {
+		m.SessionDelete(e.ID)
+	} else {
+		_ = m.Store.Delete(e.ID)
+	}
 	// The review's important #9: the thumbnail cache outlived its
 	// source (RemoveCached had no production caller). The memoised row bitmap
 	// and the directory watch outlive it too.
@@ -409,12 +512,15 @@ func (m *MainModel) AfterPaste(e store.Entry) {
 	if st.MoveToTopAfterPaste {
 		// Re-sort only: the use was already counted by the copy path
 		// (TouchUse), so this must not increment use_count again.
-		_ = m.Store.TouchSortAt(e.ID, nowMillisUI())
+		m.touchSortAt(e, nowMillisUI())
 	}
 	if st.DeleteAfterPaste && !e.IsPinned && len(e.Tags) == 0 {
-		_ = m.Store.Delete(e.ID)
+		// Through DeleteEntry: a bare Store.Delete left the thumbnail cache,
+		// the memoised row bitmap and the directory watch behind.
+		m.DeleteEntry(e)
+	} else {
+		m.Refresh()
 	}
-	m.Refresh()
 	if m.OnChange != nil {
 		m.OnChange()
 	}

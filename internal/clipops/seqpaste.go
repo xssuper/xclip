@@ -27,13 +27,15 @@ func (q *SeqQueue) Len() int { return len(q.IDs) }
 // SeqPaster runs the sequential-paste chain: write the entry back, bump its
 // use, and send the simulated keystroke — one item at a time (XClip's
 // PASTE_LOCK serialises; the queue is drained by one caller at a time).
+//
+// The write-back marks itself as XClip's own write (every clipboard writer
+// brackets its write for the watcher); marking again here used to leave a
+// second flag behind that swallowed the user's next real copy.
 type SeqPaster struct {
 	Store *store.Store
 	Plat  platwin.Platform
 	// Plain forces the plain-text flavour (the plain-paste hotkey).
 	Plain bool
-	// MarkOwn suppresses the watcher's echo of the write-back.
-	MarkOwn func()
 }
 
 // PasteNext pastes the queue's head; false when the queue is empty or the
@@ -49,9 +51,6 @@ func (p *SeqPaster) PasteNext(q *SeqQueue) bool {
 	}
 	if err := Paste(p.Plat, p.Store, e, p.Plain, true); err != nil {
 		return false
-	}
-	if p.MarkOwn != nil {
-		p.MarkOwn()
 	}
 	return true
 }

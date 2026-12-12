@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"sync"
 	"time"
@@ -79,7 +80,20 @@ type Client struct {
 	pending        map[uint16]chan subackResult // QoS 1 packet ids awaiting PUBACK/SUBACK
 	nextID         uint16
 
+	// deliver carries inbound messages from the read loop to the delivery
+	// worker (see handlePublish); done ends that worker on Close.
+	deliver   chan delivery
+	done      chan struct{}
+	closeOnce sync.Once
+
 	wg sync.WaitGroup
+}
+
+// delivery is one inbound message on its way to the handler.
+type delivery struct {
+	topic   string
+	payload []byte
+	retain  bool
 }
 
 // New builds a client (not yet connected).
@@ -90,16 +104,21 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Port == 0 {
 		cfg.Port = 1883
 	}
-	return &Client{
+	c := &Client{
 		cfg:     cfg,
 		stop:    make(chan struct{}, 1),
 		restart: make(chan struct{}, 1),
 		pending: map[uint16]chan subackResult{},
-	}, nil
+		deliver: make(chan delivery, 64),
+		done:    make(chan struct{}),
+	}
+	go c.deliverLoop()
+	return c, nil
 }
 
-// OnMessage installs the delivery callback (called on the read loop's
-// goroutine; handlers must not block long).
+// OnMessage installs the delivery callback (called on the delivery worker's
+// goroutine, one message at a time; a slow handler delays the next message but
+// never the connection).
 func (c *Client) OnMessage(fn func(topic string, payload []byte, retain bool)) {
 	c.mu.Lock()
 	c.onMessage = fn
@@ -367,6 +386,11 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool) er
 		// drop a notice on a connection that died microseconds ago
 		// (the review's minor #12 — publishNotice failed silently).
 		if err2 := c.rewrite(header, body); err2 != nil {
+			// Both attempts failed: nothing will ever answer this packet id, so
+			// drop its pending entry (it used to leak until the id wrapped).
+			c.mu.Lock()
+			delete(c.pending, id)
+			c.mu.Unlock()
 			return err
 		}
 		return c.awaitPuback(ack, id, qos)
@@ -523,19 +547,47 @@ func (c *Client) handlePublish(typeByte byte, body []byte) {
 	// `retain` is deliberately not cached: dedup of a redelivered retained
 	// message is the handler's retained-digest job (TieZ's
 	// first_delivery_of_retained), and the map here was written and never read.
-	_ = retain
 	c.mu.Lock()
 	fn := c.onMessage
 	c.mu.Unlock()
-	if fn != nil {
-		fn(topic, payload, retain)
-	}
+	// Acknowledge BEFORE the handler runs. Running it here blocked the read
+	// loop for the whole ingest (clipboard write, database insert,
+	// notification): no PINGRESP was read meanwhile, and the PUBACK went out so
+	// late that the broker redelivered the message as a duplicate.
 	if qos == 1 {
 		// Answer with the PUBACK carrying the message's packet id.
 		ack := appendUint16(nil, id)
 		out := append([]byte{pktPuback}, appendVarLen(nil, len(ack))...)
 		out = append(out, ack...)
 		_ = c.write(out)
+	}
+	if fn == nil {
+		return
+	}
+	select {
+	case c.deliver <- delivery{topic: topic, payload: payload, retain: retain}:
+	default:
+		// A full queue means the handler has been stuck for 64 messages. Dropping
+		// keeps the connection (and its keepalive) alive; silence would not.
+		log.Printf("mqtt: delivery queue full, dropping message on %s", topic)
+	}
+}
+
+// deliverLoop runs the message handler off the read loop, one message at a
+// time so the broker's order survives.
+func (c *Client) deliverLoop() {
+	for {
+		select {
+		case d := <-c.deliver:
+			c.mu.Lock()
+			fn := c.onMessage
+			c.mu.Unlock()
+			if fn != nil {
+				fn(d.topic, d.payload, d.retain)
+			}
+		case <-c.done:
+			return
+		}
 	}
 }
 
@@ -626,6 +678,8 @@ func (c *Client) Close() error {
 	case c.restart <- struct{}{}:
 	default:
 	}
+	// End the delivery worker (idempotent: Close may run twice).
+	c.closeOnce.Do(func() { close(c.done) })
 	c.wg.Wait()
 	return nil
 }

@@ -611,15 +611,15 @@ func TestClickCopyOnlySkipsSimulatedPaste(t *testing.T) {
 	if len(fake.PasteCalls) != 0 {
 		t.Fatalf("click-copy-only still simulated %d pastes", len(fake.PasteCalls))
 	}
-	text, _ := app.ClipboardText()
+	text := clipboardTextNow(t)
 	if text != "copy only" {
 		t.Fatalf("clipboard = %q", text)
 	}
 }
 
 func TestRowHasDividerAndPinTooltip(t *testing.T) {
-	// The UI pass: a dense list carries a hairline between rows, and the pin
-	// marker names itself through a tooltip (an icon-only marker needs one).
+	// The UI pass: a dense list carries a hairline between rows, and the pinned
+	// row names its unpin action (an icon-only marker needs a name).
 	m, s := newMain(t)
 	seed(t, s,
 		store.Entry{Content: "a", Preview: "a", IsPinned: true},
@@ -631,25 +631,12 @@ func TestRowHasDividerAndPinTooltip(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := driver.Snapshot()
-	// The card layout: the pinned row's pin action carries the "unpin" tooltip
-	// (it is pinned, so the button offers to unpin), and the source line names
-	// the entry's origin. Both are the card's identity markers now.
-	// The pin action's tooltip names it (取消固定 for a pinned entry); the
-	// source line renders the entry's SourceApp ("test" from the seed).
-	hasUnpin := false
+	// The source line renders the entry's SourceApp ("test" from the seed).
 	hasSource := false
-	for _, h := range snap.Hits {
-		if h.Hint == i18n.T("unpin") {
-			hasUnpin = true
-		}
-	}
 	for _, l := range snap.Labels {
 		if l.Value == "test" {
 			hasSource = true
 		}
-	}
-	if !hasUnpin {
-		t.Fatal("pinned row has no unpin action")
 	}
 	if !hasSource {
 		t.Fatal("no source line rendered")
@@ -663,6 +650,36 @@ func TestRowHasDividerAndPinTooltip(t *testing.T) {
 	}
 	if dividers == 0 {
 		t.Fatal("no row dividers rendered")
+	}
+	// The pinned row's pin action lives in its right-click menu (it moved off
+	// the row's trailing icons): open the menu and look for 取消固定 there.
+	var row gfx.Rect
+	for _, l := range snap.Labels {
+		if l.Value == "a" {
+			row = l.Bounds
+		}
+	}
+	if row.Width == 0 {
+		t.Fatal("pinned row not rendered")
+	}
+	if err := driver.Press(row.X+row.Width/2, row.Y+row.Height/2, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(row.X+row.Width/2, row.Y+row.Height/2, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	menu := driver.Snapshot()
+	hasUnpin := false
+	for _, h := range menu.Hits {
+		if h.Label == i18n.T("unpin") {
+			hasUnpin = true
+		}
+	}
+	if !hasUnpin {
+		t.Fatal("pinned row's menu has no unpin action")
 	}
 }
 

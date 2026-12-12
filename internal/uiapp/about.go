@@ -1,6 +1,9 @@
 package uiapp
 
 import (
+	"log"
+	"os"
+
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -74,6 +77,16 @@ func (a *App) resetSettings() {
 	st := LoadSettings(a.Store)
 	resetDefaults(st)
 	st.Save(a.Store)
+	// The favourites are files as well as a settings list: clearing only the
+	// list lets NewEmojiPanelModel merge them straight back from disk.
+	if err := os.RemoveAll(favoritesDir(a.DataDir)); err != nil {
+		log.Printf("xclip: reset defaults: %v", err)
+	}
+	// The credentials the reset configuration no longer names go with it: the
+	// sync engine still reads the E2E key from the secret store, so a reset
+	// that left it behind would keep encrypting with a key the settings page
+	// says is not set.
+	Secrets{}.SaveSecrets()
 	a.settings = st
 	// The same finishing moves onSettingsSaved makes: without them App and the
 	// main model keep reading the SUPERSEDED settings (capture/paste policies,
@@ -81,7 +94,7 @@ func (a *App) resetSettings() {
 	// edit, and the hotkeys/theme/pipeline/network keep the old configuration.
 	if a.settingsModel != nil {
 		a.settingsModel.Store = st
-		a.settingsModel.Rebase()
+		a.settingsModel.ResetBuffers()
 	}
 	if a.main != nil {
 		a.main.Settings = st
@@ -94,6 +107,7 @@ func (a *App) resetSettings() {
 // LoadSettings falls back to).
 func resetDefaults(st *Settings) {
 	st.Language = "zh"
+	st.Theme = "auto"
 	st.OpenHotkey = defaultOpenHotkey
 	st.SearchHotkey = defaultSearchHotkey
 	st.Autostart = false
@@ -117,5 +131,25 @@ func resetDefaults(st *Settings) {
 	st.ArrowKeySelection = true
 	st.CaptureFiles = true
 	st.CaptureRichText = false
+	st.SoundEnabled = true
+	st.SoundPasteEnabled = true
+	st.SoundVolume = 1.0
+	st.EdgeDocking = false
+	// The sync surface goes with them: a reset that left the WebDAV and MQTT
+	// configuration in place would keep syncing after "restore defaults".
+	st.CloudSyncEnabled = false
+	st.CloudSyncURL = ""
+	st.CloudSyncUser = ""
+	st.CloudSyncBasePath = defaultCloudSyncBasePath
+	st.CloudSyncIntervalSec = defaultCloudSyncIntervalSec
+	st.CloudSyncSnapshotInterval = defaultSnapshotIntervalMin
+	st.CloudSyncContent = defaultContentPrefs()
+	st.MqttEnabled = false
+	st.MqttServer = ""
+	st.MqttPort = defaultMqttPort
+	st.MqttUser = ""
+	st.MqttTopic = ""
+	st.MqttNotification = true
+	st.E2EFingerprint = ""
 	st.EmojiFavorites = nil
 }

@@ -903,3 +903,123 @@ func TestFetchSyncableIncludesTagEdits(t *testing.T) {
 		t.Fatal("tag-edited entry missed by the cursor window")
 	}
 }
+
+// TestSnapshotCarriesTombstones: the device that CAPTURED an entry deletes it,
+// and the cycle that pushes the deletion also pushes a snapshot (the 5-minute
+// delta floor) which then deletes the ops batches. A peer that had not pulled
+// them skips straight to the snapshot, so the snapshot has to carry the
+// deletion — and the tombstone must key on the wire hash, not the local one
+// (the captured row stores store.CalcTextHash).
+func TestSnapshotCarriesTombstones(t *testing.T) {
+	f := newFakeDAV(t)
+	now := int64(1_700_000_000_000)
+	newEngine := func(deviceID string) (*Engine, *store.Store) {
+		s, err := store.Open("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return NewEngine(Config{
+			DeviceID: deviceID, Enabled: true,
+			URL: f.srv.URL, BasePath: "xclip-sync",
+			Store: s, Secrets: s, DataDir: t.TempDir(),
+			NowFunc: func() int64 { return now },
+		}), s
+	}
+	ea, sa := newEngine("dev-a")
+	id, err := sa.Insert(&store.Entry{
+		ContentType: "text", Content: "doomed", Preview: "doomed",
+		SourceApp: "notepad.exe", Timestamp: 1000, CreatedAt: 1000, SortAt: 1000,
+		ContentHash: store.CalcTextHash("doomed"), // what the capture pipeline stores
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ea.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	eb, sb := newEngine("dev-b")
+	if _, err := eb.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, _ := sb.List(store.ListFilter{Limit: 10})
+	if len(entries) != 1 || entries[0].Content != "doomed" {
+		t.Fatalf("peer did not receive the entry: %+v", entries)
+	}
+	// A deletes it; past the delta floor the next cycle also pushes a snapshot.
+	if err := sa.Delete(id); err != nil {
+		t.Fatal(err)
+	}
+	now += 10 * 60 * 1000
+	if _, err := ea.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	var snap DeviceSnapshot
+	if err := json.Unmarshal(f.files["xclip-sync/devices/dev-a.json"], &snap); err != nil {
+		t.Fatal(err)
+	}
+	want := ComputeSyncContentHash("text", "doomed")
+	if len(snap.Tombstones) != 1 || snap.Tombstones[0].ContentHash != want || snap.Tombstones[0].DeletedAt == 0 {
+		t.Fatalf("snapshot tombstones = %+v, want one keyed on %d", snap.Tombstones, want)
+	}
+	// The peer's copy goes away through the snapshot alone.
+	if _, err := eb.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, _ = sb.List(store.ListFilter{Limit: 10})
+	for _, en := range entries {
+		if en.Content == "doomed" {
+			t.Fatal("peer kept the entry the snapshot tombstoned")
+		}
+	}
+}
+
+// TestPullOpsRetriesFailedHydration: an ops item whose blob will not hydrate
+// must not push the cursor past its batch — the item used to be dropped for
+// good while the cursor advanced. After maxOpsStallCycles cycles the batch is
+// stepped over so a blob that is gone for good cannot pin the cursor forever.
+func TestPullOpsRetriesFailedHydration(t *testing.T) {
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-b")
+	head := webdav.SyncHead{Devices: map[string]*webdav.DeviceHead{"dev-a": {LatestOpSeq: 1}}}
+	headData, err := head.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.files["xclip-sync/head.json"] = headData
+	batch := OpsBatch{
+		DeviceID: "dev-a", Seq: 1, UpdatedAt: 1,
+		Entries: []Item{{
+			ContentType: "text", ContentBlobHash: "deadbeef", Timestamp: 1000,
+			SortAt: 1000, Preview: "p",
+		}},
+	}
+	batchData, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.files["xclip-sync/"+webdav.OpsPath+"/"+webdav.OpsFilename("dev-a", 1)] = batchData
+
+	for cycle := 1; cycle <= maxOpsStallCycles-1; cycle++ {
+		st, err := e.SyncOnce(false)
+		if err != nil {
+			t.Fatalf("cycle %d: %v", cycle, err)
+		}
+		if st.Skipped == 0 {
+			t.Fatalf("cycle %d: skipped = 0, want the failed hydration counted", cycle)
+		}
+		if got := e.jsonMap("cloud_sync_webdav_op_cursor_map")["dev-a"]; got != 0 {
+			t.Fatalf("cycle %d: cursor = %d, want it held before the failed batch", cycle, got)
+		}
+	}
+	if _, err := e.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.jsonMap("cloud_sync_webdav_op_cursor_map")["dev-a"]; got != 1 {
+		t.Fatalf("cursor after %d stalled cycles = %d, want the batch stepped over", maxOpsStallCycles, got)
+	}
+	entries, _, _ := s.List(store.ListFilter{Limit: 10})
+	if len(entries) != 0 {
+		t.Fatalf("unhydrated item was stored: %+v", entries)
+	}
+}

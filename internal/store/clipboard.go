@@ -51,7 +51,12 @@ const entryColumns = `id, content_type, content, html_content, source_app, sourc
 
 // Insert stores a new entry (ID must be 0) and returns its id.
 func (s *Store) Insert(e *Entry) (int64, error) {
-	res, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`
 		INSERT INTO clipboard_history (
 			content_type, content, html_content, source_app, source_app_path,
 			timestamp, preview, is_pinned, content_hash, tags, note, use_count,
@@ -74,11 +79,20 @@ func (s *Store) Insert(e *Entry) (int64, error) {
 	}
 	// XClip keeps entry_tags and the tags JSON column in sync (SetTags does
 	// both); Insert honours e.Tags the same way so a captured entry's tags
-	// survive a Get.
-	if len(e.Tags) > 0 {
-		if err := s.SetTags(id, e.Tags); err != nil {
+	// survive a Get. Same transaction as the row: a failure here used to leave
+	// the row behind with the tags column set and no entry_tags rows, which
+	// every tag reader (List's tag filter, tagsForEntries, the sync upload)
+	// reads as untagged.
+	for _, tag := range e.Tags {
+		if strings.TrimSpace(tag) == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO entry_tags (entry_id, tag) VALUES (?,?)`, id, tag); err != nil {
 			return 0, err
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
 	}
 	return id, nil
 }
@@ -127,25 +141,43 @@ func (s *Store) Update(e *Entry) error {
 	return tx.Commit()
 }
 
-// Delete removes an entry and its tag rows; a hashed entry's deletion is
-// recorded as a tombstone so peers delete the same content (XClip's
-// cloud_sync.rs delete path). One transaction: a crash between the steps used
-// to leave orphan tag rows or a lost tombstone. An id that is not there is a
-// no-op rather than an error.
+// Delete removes an entry and its tag rows; its deletion is recorded as a
+// tombstone so peers delete the same content (XClip's cloud_sync.rs delete
+// path). One transaction: a crash between the steps used to leave orphan tag
+// rows or a lost tombstone. An id that is not there is a no-op rather than an
+// error.
 func (s *Store) Delete(id int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	ct, hash, err := s.entryHashTx(tx, id)
+	if err := deleteEntryTx(tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// deleteEntryTx deletes one entry inside an open transaction. The tombstone
+// keys on the SYNC content hash, never on the stored content_hash: the local
+// hash is a stablehash (CalcTextHash / ImageHashOf) while every synced item
+// carries the FNV wire hash, so a tombstone written from the local hash never
+// matched the copy a peer holds — the deletion did not travel, and the peer's
+// next snapshot resurrected the entry here. An entry whose stored hash is 0
+// (file/video paths, imports) is tombstoned too, which it was not before.
+func deleteEntryTx(tx *sql.Tx, id int64) error {
+	var ct, content string
+	err := tx.QueryRow(`SELECT content_type, content FROM clipboard_history WHERE id=?`, id).Scan(&ct, &content)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("store: delete lookup: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM clipboard_history WHERE id=?`, id); err != nil {
 		return fmt.Errorf("store: delete: %w", err)
 	}
-	if hash != 0 && ct != "" {
+	if hash, resolved := syncContentHash(ct, content); hash != 0 && resolved && ct != "" {
 		// Same semantics as RecordTombstone: keep the LATER deletion time when a
 		// peer already tombstoned this content.
 		if _, err := tx.Exec(`INSERT INTO cloud_sync_tombstones (content_type, content_hash, deleted_at)
@@ -159,18 +191,7 @@ func (s *Store) Delete(id int64) error {
 	if _, err := tx.Exec(`DELETE FROM entry_tags WHERE entry_id=?`, id); err != nil {
 		return err
 	}
-	return tx.Commit()
-}
-
-// entryHashTx is entryHash inside an open transaction.
-func (s *Store) entryHashTx(tx *sql.Tx, id int64) (string, int64, error) {
-	var ct string
-	var hash int64
-	err := tx.QueryRow(`SELECT content_type, content_hash FROM clipboard_history WHERE id=?`, id).Scan(&ct, &hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, nil
-	}
-	return ct, hash, err
+	return nil
 }
 
 // nowMillis is time.Now().UnixMilli (the tombstone clock).
@@ -196,6 +217,9 @@ func (s *Store) Get(id int64) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
+	if rowsErr != nil {
+		return Entry{}, rowsErr
+	}
 	if !found {
 		return Entry{}, ErrNotFound
 	}
@@ -204,7 +228,7 @@ func (s *Store) Get(id int64) (Entry, error) {
 		return Entry{}, err
 	}
 	e.Tags = tags
-	return e, rowsErr
+	return e, nil
 }
 
 // SetPinned pins or unpins an entry, placing it at order within the pinned
@@ -283,8 +307,12 @@ func (s *Store) SetTags(id int64, tags []string) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE clipboard_history SET tags=?, tags_updated_at=strftime('%s','now')*1000 WHERE id=?`,
-		tagsJSON(tags), id); err != nil {
+	// Millisecond precision, not strftime('%s','now')*1000: the sync cursor
+	// advances to the cycle's start time in milliseconds, so a tag edit stamped
+	// with the second it happened in fell BEFORE a cursor taken later in that
+	// same second and was never pushed as a delta.
+	if _, err := tx.Exec(`UPDATE clipboard_history SET tags=?, tags_updated_at=? WHERE id=?`,
+		tagsJSON(tags), nowMillis(), id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -292,44 +320,59 @@ func (s *Store) SetTags(id int64, tags []string) error {
 
 // TrimTo deletes the oldest entries until at most `keep` remain, sparing the
 // pinned and tagged ones (a user marked those as worth keeping). It returns
-// how many rows went. Called after every insert with the configured cap: the
-// history otherwise grew without bound.
-func (s *Store) TrimTo(keep int) (int, error) {
+// the content of every row it deleted, so the caller can drop attachments no
+// entry references any more. Called after every insert with the configured
+// cap: the history otherwise grew without bound. Counting, choosing and
+// deleting all happen in one transaction: with the count read outside it, an
+// insert landing between the count and the deletes made the pass over-trim by
+// that row.
+func (s *Store) TrimTo(keep int) ([]string, error) {
 	if keep <= 0 {
-		return 0, nil
+		return nil, nil
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	var total int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM clipboard_history`).Scan(&total); err != nil {
-		return 0, err
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM clipboard_history`).Scan(&total); err != nil {
+		return nil, err
 	}
 	if total <= keep {
-		return 0, nil
+		return nil, nil
 	}
-	rows, err := s.db.Query(`SELECT id FROM clipboard_history
+	rows, err := tx.Query(`SELECT id, content FROM clipboard_history
 		WHERE is_pinned = 0 AND (tags = '' OR tags = '[]')
 		ORDER BY sort_at ASC, id ASC LIMIT ?`, total-keep)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var ids []int64
+	var contents []string
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var content string
+		if err := rows.Scan(&id, &content); err != nil {
 			rows.Close()
-			return 0, err
+			return nil, err
 		}
 		ids = append(ids, id)
+		contents = append(contents, content)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	removed := 0
-	for _, id := range ids {
-		if err := s.Delete(id); err != nil {
+	removed := make([]string, 0, len(ids))
+	for i, id := range ids {
+		if err := deleteEntryTx(tx, id); err != nil {
 			return removed, err
 		}
-		removed++
+		removed = append(removed, contents[i])
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return removed, nil
 }
@@ -347,16 +390,31 @@ func (s *Store) TagEditsSince(since int64) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []Entry
 	for rows.Next() {
 		e, err := scanEntry(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+	// The tags travel with the entry: the upload filters on them (a
+	// sensitive-tagged entry must not sync, and the tag list itself is part of
+	// the item), so an entry returned without them was uploaded as untagged.
+	tagsByEntry, err := s.tagsForEntries(idsOf(out))
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Tags = tagsByEntry[out[i].ID]
+	}
+	return out, nil
 }
 
 // ListFilter narrows and pages the history list.
@@ -457,29 +515,41 @@ func idsOf(entries []Entry) []int64 {
 	return ids
 }
 
-// tagsForEntries loads the tags of many entries in one query.
+// tagsForEntries loads the tags of many entries, chunked: one IN list for a
+// whole-history List exceeded SQLite's bound-parameter ceiling (32766 on the
+// default build) and failed the page instead of returning it.
 func (s *Store) tagsForEntries(ids []int64) (map[int64][]string, error) {
 	out := map[int64][]string{}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	rows, err := s.db.Query(
-		`SELECT entry_id, tag FROM entry_tags WHERE entry_id IN (`+placeholders+`) ORDER BY entry_id, tag`,
-		anyArgs(ids)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		var tag string
-		if err := rows.Scan(&id, &tag); err != nil {
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		end := start + chunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		batch := ids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := s.db.Query(
+			`SELECT entry_id, tag FROM entry_tags WHERE entry_id IN (`+placeholders+`) ORDER BY entry_id, tag`,
+			anyArgs(batch)...)
+		if err != nil {
 			return nil, err
 		}
-		out[id] = append(out[id], tag)
+		for rows.Next() {
+			var id int64
+			var tag string
+			if err := rows.Scan(&id, &tag); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = append(out[id], tag)
+		}
+		rowsErr := rows.Err()
+		rows.Close()
+		if rowsErr != nil {
+			return nil, rowsErr
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func anyArgs(ids []int64) []any {
@@ -566,7 +636,9 @@ func (s *Store) FindTextCandidates(content string) ([]int64, error) {
 }
 
 // FindByContent returns one matching id for a non-text content type
-// (clipboard_repo.rs find_by_content_with_conn); 0 when nothing matches.
+// (clipboard_repo.rs find_by_content_with_conn); 0 when nothing matches. A
+// query failure is an error, not "no match": the callers treat 0 as "insert a
+// new entry", so a failed lookup duplicated an entry that was already there.
 func (s *Store) FindByContent(content, contentType string) (int64, error) {
 	if contentType == "image" {
 		if hash, ok := ImageHashOf(content); ok {
@@ -574,8 +646,11 @@ func (s *Store) FindByContent(content, contentType string) (int64, error) {
 			err := s.db.QueryRow(`
 				SELECT id FROM clipboard_history
 				WHERE (content_type = 'image' AND content_hash = ?) OR content = ?`, hash, content).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, nil
+			}
 			if err != nil {
-				return 0, nil // sql: no rows
+				return 0, err
 			}
 			return id, nil
 		}
@@ -586,8 +661,11 @@ func (s *Store) FindByContent(content, contentType string) (int64, error) {
 		SELECT id FROM clipboard_history
 		WHERE (content_type = ? AND content_hash = ?) OR (content_type = ? AND content = ?)`,
 		contentType, hash, contentType, content).Scan(&id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
+	}
+	if err != nil {
+		return 0, err
 	}
 	return id, nil
 }

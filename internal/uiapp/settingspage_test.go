@@ -627,12 +627,18 @@ func TestCustomRulesPersistNewlineFormat(t *testing.T) {
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
 	driver := openTallSettingsPage(t, m, 4000)
+	// The rules area is inert while 隐藏敏感内容 is off.
+	if !clickHit(t, driver, i18n.T("privacy_protection")) {
+		t.Fatal("privacy master switch missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
 	// Type a rule with a comma into the rules area (the review's important
 	// #5: the comma must survive — the store format is newline-joined).
 	rulesLabel := i18n.T("privacy_protection_custom_rules")
 	var hit bool
 	for _, h := range driver.Snapshot().Hits {
-		t.Logf("hit label=%q isLabel=%v", h.Label, h.IsLabel)
 		if h.Label == rulesLabel && !h.IsLabel {
 			hit = true
 			b := h.Bounds
@@ -753,6 +759,14 @@ func TestTransferReportLine(t *testing.T) {
 	line := transferReportLine(rep)
 	if !strings.Contains(line, "7") || !strings.Contains(line, "2") {
 		t.Fatalf("transfer line %q missing counts", line)
+	}
+	if strings.Contains(line, "{") {
+		t.Fatalf("transfer line %q left a placeholder", line)
+	}
+	// An import is worded as an import, not as an export.
+	rep.Import = true
+	if imported := transferReportLine(rep); imported == line {
+		t.Fatal("import report reads as an export")
 	}
 }
 

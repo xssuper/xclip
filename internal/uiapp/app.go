@@ -95,7 +95,13 @@ type App struct {
 	awakeHold  func()
 	// awakeSync is the sync cycle's sleep-prevention release (held while a
 	// cycle runs, released when it ends); nil when no cycle is running.
-	awakeSync func()
+	// awakeSyncMu guards it: the engine reports status on its own goroutine.
+	awakeSync   func()
+	awakeSyncMu sync.Mutex
+	// networkSig is the signature of the settings and secrets the running
+	// network stack was built from; a settings save that leaves it unchanged
+	// does not rebuild the stack.
+	networkSig string
 	// docked is the screen edge the main window is tucked into (P5 edge
 	// docking); dockWindow lets a test drive onFrameChanged without a real
 	// window (nil in production until the main window opens).
@@ -309,33 +315,44 @@ func (a *App) boot(opts Options) error {
 	a.main.RevealEntry = func(e store.Entry) { _ = a.RevealEntry(e) }
 	a.wireDetail()
 	a.main.CopyToClipboard = func(text string) error {
-		a.Watcher.MarkOwnWrite()
-		return app.SetClipboardText(text)
+		return a.ownWrite(func() error { return app.SetClipboardText(text) })
 	}
 	a.main.OnSelectionChanged = func(e store.Entry) {
+		// Release the entry watched LAST first: switching from one file entry
+		// to another used to keep the previous watch registered, and a.watches
+		// grew with every file entry ever selected.
+		if a.watchedID != 0 && a.watchedID != e.ID {
+			a.UnwatchEntryFile(a.watchedID)
+		}
 		// File/video entries: follow the source file so an external
 		// editor's save refreshes the pane (and drops its stale
 		// thumbnail). Anything else: stop watching.
 		if e.ContentType == "file" || e.ContentType == "video" || e.ContentType == "image" {
 			path := strings.SplitN(e.Content, "\n", 2)[0]
 			if path != "" {
-				a.WatchEntryFile(e.ID, path, func() {
+				id := e.ID
+				a.WatchEntryFile(id, path, func() {
 					thumbs.RemoveCached(path)
-					// RowLead memoises its bitmap per entry id: without dropping
-					// it here the list row keeps showing the PRE-edit picture even
-					// though the thumbnail cache was cleared.
-					a.main.InvalidateLead(e.ID)
-					a.main.Refresh()
-					a.invalidate()
+					// The watch wakes on its own goroutine: hand the model
+					// mutations to the window thread, or a repaint reads the
+					// list while it is being re-queried.
+					update := func() {
+						// RowLead memoises its bitmap per entry id: without
+						// dropping it here the list row keeps showing the
+						// PRE-edit picture even though the thumbnail cache
+						// was cleared.
+						a.main.InvalidateLead(id)
+						a.main.Refresh()
+						a.invalidate()
+					}
+					if a.invalid == nil {
+						update()
+						return
+					}
+					a.invalid.Post(update)
 				})
 				return
 			}
-		}
-		// Release the entry watched LAST, not just this one: switching from a
-		// file entry to a text one used to leave the file's watch registered,
-		// and a.watches grew with every file entry ever selected.
-		if a.watchedID != 0 && a.watchedID != e.ID {
-			a.UnwatchEntryFile(a.watchedID)
 		}
 		a.UnwatchEntryFile(e.ID)
 		a.watchedID = 0
@@ -347,15 +364,37 @@ func (a *App) boot(opts Options) error {
 		}
 		return a.Pipeline.SessionEntries()
 	}
+	a.main.SessionUpdate = func(id int64, fn func(e store.Entry) store.Entry) bool {
+		if a.Pipeline == nil {
+			return false
+		}
+		return a.Pipeline.SessionUpdate(id, fn)
+	}
+	a.main.SessionDelete = func(id int64) bool {
+		if a.Pipeline == nil {
+			return false
+		}
+		if !a.Pipeline.SessionDelete(id) {
+			return false
+		}
+		// The deleted entry's attachment is unreachable now; without the sweep
+		// it sits in the session directory until the next start.
+		_, _ = a.Pipeline.SweepSession(nil)
+		return true
+	}
 	// XClip's startup sweep: the previous run's session images are unreachable.
 	_ = store.ClearSessionRoot(a.DataDir)
 	// The clipboard writers: Viva's APIs, marked as XClip's own write so the
 	// watcher does not capture the paste echo.
 	clipops.WireClipboard(
-		func(text string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardText(text) },
-		func(html, alt string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardHTML(html, alt) },
-		func(png []byte) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardImage(png) },
-		func(files []string) error { a.Watcher.MarkOwnWrite(); return app.SetClipboardFiles(files) },
+		func(text string) error { return a.ownWrite(func() error { return app.SetClipboardText(text) }) },
+		func(html, alt string) error {
+			return a.ownWrite(func() error { return app.SetClipboardHTML(html, alt) })
+		},
+		func(png []byte) error { return a.ownWrite(func() error { return app.SetClipboardImage(png) }) },
+		func(files []string) error {
+			return a.ownWrite(func() error { return app.SetClipboardFiles(files) })
+		},
 	)
 	a.Watcher = clipwatch.New(a.Pipeline, a.Plat, a.onCaptured)
 	a.Watcher.SetClipboard(a.readClipboard)
@@ -702,7 +741,7 @@ func (a *App) wireDetail() {
 	d.Reveal = func(e store.Entry) { _ = a.RevealEntry(e) }
 	d.Sticker = func(e store.Entry) { a.openSticker(e) }
 	d.SaveNote = func(e store.Entry, note string) {
-		_ = a.Store.SetNote(e.ID, note)
+		a.main.SetNote(e, note)
 		// XClip wakes the sync on a note save (update_entry_note →
 		// request_cloud_sync); an edit is worth pushing at once.
 		a.syncNow()
@@ -710,7 +749,7 @@ func (a *App) wireDetail() {
 		a.invalidate()
 	}
 	d.SetTags = func(e store.Entry, tags []string) {
-		_ = a.Store.SetTags(e.ID, tags)
+		a.main.SetTags(e, tags)
 		a.syncNow()
 		a.main.Refresh()
 		a.invalidate()
@@ -743,7 +782,7 @@ func (a *App) tagSubmenu(menu *ui.MenuItems, e store.Entry) {
 				} else {
 					tags = append(tags, tag)
 				}
-				_ = a.Store.SetTags(e.ID, tags)
+				a.main.SetTags(e, tags)
 				a.syncNow()
 				a.main.Refresh()
 				a.invalidate()
@@ -762,18 +801,16 @@ func (a *App) openEmojiPanel() {
 	model.Paste = func(content string) error {
 		// Marked as the app's own write: the watcher must not capture
 		// the panel's echo into the history (the review's important #7).
-		a.Watcher.MarkOwnWrite()
-		return app.SetClipboardText(content)
+		return a.ownWrite(func() error { return app.SetClipboardText(content) })
 	}
 	// Favourite images paste as IMAGES (XClip's paste_content_transiently),
 	// not as path text.
 	model.PasteImage = func(path string) error {
-		a.Watcher.MarkOwnWrite()
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		return app.SetClipboardImage(data)
+		return a.ownWrite(func() error { return app.SetClipboardImage(data) })
 	}
 	model.RemoveFavourite = func(path string) { model.RemoveFavorite(path) }
 	// Favourite the image currently on the clipboard: the only way IN to the
@@ -806,6 +843,11 @@ func (a *App) openEmojiPanel() {
 func (a *App) openTagManager() {
 	model := NewTagManagerModel(a.Store)
 	model.OnChange = func() {
+		// A rename or a delete rewrites every entry's tags: the sync delta
+		// finds tag edits by tags_updated_at, so wake the sync the way the
+		// tag submenu does — otherwise the remote keeps the old tag and a
+		// later pull restores it.
+		a.syncNow()
 		a.main.Refresh()
 		a.invalidate()
 	}
@@ -911,8 +953,8 @@ func (a *App) openSettings() {
 func (a *App) openNoteFor(e store.Entry) {
 	model := &NoteModel{Store: a.Store, Entry: e, Text: e.Note}
 	model.OnSave = func(note string) {
-		_ = a.Store.SetNote(e.ID, note)
 		if a.main != nil {
+			a.main.SetNote(e, note)
 			a.main.Refresh()
 		}
 		a.invalidate()
@@ -949,7 +991,11 @@ func (a *App) onSettingsSaved() {
 	a.main.Settings = a.settings
 	a.main.SplitView = a.settings.SplitView
 	a.refreshTheme()
-	a.wireNetwork()
+	// Only a change the network stack actually reads justifies tearing down a
+	// running sync cycle and the MQTT session.
+	if sig := a.networkSignature(LoadSecrets()); sig != a.networkSig {
+		a.wireNetwork()
+	}
 	a.main.Refresh()
 	a.invalidate()
 }
@@ -961,23 +1007,36 @@ func (a *App) applyPipelineSettings() {
 	if a.Pipeline == nil || a.settings == nil {
 		return
 	}
-	a.Pipeline.Dedup = a.settings.Dedup
-	a.Pipeline.Persistent = a.settings.Persistence
 	// The history cap: read, saved and reset by the settings, never applied
 	// until now — the persisted history grew without bound.
-	a.Pipeline.MaxHistory = a.settings.MaxHistory
-	a.Pipeline.Privacy = clipops.SensitiveInfo{
-		Enabled:     a.settings.PrivacyProtection,
-		Kinds:       a.settings.PrivacyKinds,
-		CustomRules: a.settings.PrivacyCustomRules,
+	a.Pipeline.ApplySettings(
+		a.settings.Dedup,
+		a.settings.Persistence,
+		a.settings.MaxHistory,
+		clipops.SensitiveInfo{
+			Enabled:     a.settings.PrivacyProtection,
+			Kinds:       a.settings.PrivacyKinds,
+			CustomRules: a.settings.PrivacyCustomRules,
+		},
+	)
+}
+
+// ownWrite runs a clipboard write XClip makes itself, bracketing it for the
+// watcher: the echo is not captured, and a failed write leaves no mark behind
+// to swallow the user's next copy.
+func (a *App) ownWrite(write func() error) error {
+	if a.Watcher != nil {
+		a.Watcher.MarkOwnWrite()
 	}
+	err := write()
+	if a.Watcher != nil {
+		a.Watcher.OwnWriteDone(err == nil)
+	}
+	return err
 }
 
 func (a *App) quit() {
-	if a.awakeSync != nil {
-		a.awakeSync()
-		a.awakeSync = nil
-	}
+	a.releaseSyncAwake()
 	a.Watcher.Stop()
 	// Stop the network stack before the window goes: the update hand-off runs
 	// this quit and then waits for the process to exit so the installer can
@@ -1032,10 +1091,15 @@ func (a *App) registerHotkeys() {
 	// Sequential paste: queue the visible list's ids, paste them in order.
 	bind(a.settings.SequentialHotkey, "sequential", a.sequentialPaste)
 	bind(a.settings.PlainPasteHotkey, "plain", func() { a.sequentialPastePlain() })
-	// Quick paste: modifier + digit 1-0 pastes list row N-1 directly.
+	// Quick paste: modifier + digit 1-0 pastes list row N-1 directly. A
+	// disabled modifier must register nothing: parseHotkey("+1") accepts the
+	// bare digit, which would steal 1-0 from every application.
 	for i := range clipops.QuickPasteKeys {
 		idx := i
 		key := clipops.QuickPasteKeys[i]
+		if _, ok := clipops.QuickPasteIndex(a.settings.QuickPasteModifier, key); !ok {
+			continue
+		}
 		gs, err := parseHotkey(quickPasteModifierPrefix(a.settings.QuickPasteModifier) + "+" + key)
 		if err != nil {
 			continue
@@ -1064,20 +1128,21 @@ func quickPasteModifierPrefix(modifier string) string {
 	}
 }
 
-// quickPaste pastes the entry at list index idx (quick-paste shortcut).
+// quickPaste pastes the entry at list index idx (quick-paste shortcut). It runs
+// the same chain as a row activation, so the paste-method settings decide
+// whether a Ctrl+V is simulated: it used to send one whenever ClickCopyOnly was
+// off, even with AutoPaste off, and it applied the post-paste policies after a
+// failed write-back.
 func (a *App) quickPaste(idx int) {
-	if idx >= len(a.main.Entries) {
+	if a.main == nil || idx < 0 || idx >= len(a.main.Entries) {
 		return
 	}
 	e := a.main.Entries[idx]
-	_ = clipops.Paste(a.Plat, a.Store, e, false, !a.SettingsClickCopyOnly())
+	if err := a.main.CopyEntry(e); err != nil {
+		return
+	}
 	a.main.AfterPaste(e)
 	a.hideMain()
-}
-
-// SettingsClickCopyOnly reports the click-copy-only policy.
-func (a *App) SettingsClickCopyOnly() bool {
-	return a.settings != nil && a.settings.ClickCopyOnly
 }
 
 // sequentialPaste queues the visible entries and pastes them in order
@@ -1112,7 +1177,9 @@ func (a *App) pasteNextSequential(plain bool) {
 		a.seqQueue = &clipops.SeqQueue{}
 	}
 	if a.seqPaster == nil {
-		a.seqPaster = &clipops.SeqPaster{Store: a.Store, Plat: a.Plat, Plain: plain, MarkOwn: a.Watcher.MarkOwnWrite}
+		// No MarkOwn here: every clipboard writer already brackets its own
+		// write, and a second mark would outlast the echo it belongs to.
+		a.seqPaster = &clipops.SeqPaster{Store: a.Store, Plat: a.Plat, Plain: plain}
 	}
 	a.seqPaster.Plain = plain
 	if !a.seqPaster.PasteNext(a.seqQueue) {

@@ -19,11 +19,11 @@ import (
 // the feed moves to another domain.
 const feedURL = "https://xssuper.github.io/xclip/latest.json"
 
-// feedPublicKey is the feed's Ed25519 public key (base64 or hex). update.New
-// requires at least one key, so a development build (Task 11 has not deployed
-// the feed yet) carries a placeholder the real feed will not match — Check
-// then logs and stays quiet rather than crashing. Task 11 replaces it with the
-// deployed feed's key.
+// feedPublicKey is the deployed feed's Ed25519 public key (base64 or hex), the
+// public half of the update.key the feed is signed with (scripts/make-feed.sh
+// prints it and warns when the two differ). update.New requires at least one
+// key and always verifies the signature, so a feed signed with another key is
+// ignored: Check logs and stays quiet rather than crashing.
 const feedPublicKey = "s1nTRmfe3DS7QhVHGEfKmGtQuVe4xkN/Gehe9GQL8oY="
 
 // appID is the feed's application identifier (viva.toml [app] id).

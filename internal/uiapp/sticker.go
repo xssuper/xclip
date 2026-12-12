@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"xclip/internal/i18n"
@@ -21,7 +22,20 @@ type StickerModel struct {
 	// window is the sticker's own window (openSticker wires Close to OnClose);
 	// a headless test leaves it nil.
 	window *app.Window
+	// size is the window's content area, which the image is fitted to; zero
+	// until the window reports one (the declared size stands in).
+	size gfx.Size
 }
+
+// stickerDeclaredSize is the sticker's declared content size (openSticker).
+var stickerDeclaredSize = gfx.Size{Width: 420, Height: 320}
+
+// stickerChrome is the height the close hint and the gap under the image take
+// out of the window; stickerPad is the margin left at each side.
+const (
+	stickerChrome = 32
+	stickerPad    = 8
+)
 
 // NewStickerModel builds the sticker for an entry.
 func NewStickerModel(s *store.Store, e store.Entry) *StickerModel {
@@ -33,7 +47,10 @@ func NewStickerModel(s *store.Store, e store.Entry) *StickerModel {
 func (m *StickerModel) Page(c ui.C) {
 	ui.Column(c).Fill().Items(ui.Center).Gap(8).Children(func() {
 		if bm := stickerBitmap(m.Entry); bm != nil {
-			ui.Image(c, *bm)
+			// Without a size viva lays an image out at 16×16: the sticker
+			// showed a smudge in a 420×320 window.
+			w, h := stickerFit(*bm, m.contentSize())
+			ui.Image(c, *bm).Size(w, h)
 		} else {
 			ui.Text(c, i18n.T("emoji_favorites_empty")).Muted()
 		}
@@ -48,6 +65,27 @@ func (m *StickerModel) Page(c ui.C) {
 			m.OnClose()
 		}
 	})
+}
+
+// contentSize is the window's content area, or the declared size when the
+// window has not reported one (a headless page).
+func (m *StickerModel) contentSize() gfx.Size {
+	if m.size.Width <= 0 || m.size.Height <= 0 {
+		return stickerDeclaredSize
+	}
+	return m.size
+}
+
+// stickerFit scales the bitmap to the room the window leaves it, keeping the
+// aspect ratio and never enlarging (a blown-up thumbnail is only blur).
+func stickerFit(bm ui.Bitmap, size gfx.Size) (float32, float32) {
+	availW := size.Width - 2*stickerPad
+	availH := size.Height - stickerChrome
+	if bm.Width <= 0 || bm.Height <= 0 || availW <= 0 || availH <= 0 {
+		return float32(bm.Width), float32(bm.Height)
+	}
+	scale := min(availW/float32(bm.Width), availH/float32(bm.Height), 1)
+	return float32(bm.Width) * scale, float32(bm.Height) * scale
 }
 
 // stickerBitmap renders the entry's image (the thumbnail cache), nil when the
@@ -82,12 +120,12 @@ func (a *App) exportData(password string) {
 	release := a.holdAwake("transfer")
 	defer release()
 	rep, err := xfer.Export(a.Store, path, password)
+	// The report stays on screen either way: a failed export still says what
+	// it managed, and the warning below it carries the error.
+	a.transferReport = &rep
+	a.transferWarn = ""
 	if err != nil {
-		a.transferReport = &xfer.Report{Excluded: 0}
 		a.transferWarn = err.Error()
-	} else {
-		a.transferReport = &rep
-		a.transferWarn = ""
 	}
 	a.main.Refresh()
 	a.invalidate()
@@ -101,12 +139,10 @@ func (a *App) importData(path, password string) {
 	release := a.holdAwake("transfer")
 	defer release()
 	rep, err := xfer.ImportXfer(a.Store, path, password, true)
+	a.transferReport = &rep
+	a.transferWarn = ""
 	if err != nil {
-		a.transferReport = &xfer.Report{}
 		a.transferWarn = err.Error()
-	} else {
-		a.transferReport = &rep
-		a.transferWarn = ""
 	}
 	a.main.Refresh()
 	a.invalidate()
@@ -181,9 +217,22 @@ func (a *App) openSticker(e store.Entry) {
 	win, err := ui.OpenWindow(a.app, app.Config{
 		Title: "XClip Sticker",
 		Icon:  windowIcon(),
+		// Frameless: a pinned image, not a document window (XClip's
+		// PinStickerWindow), so nothing but the picture and the hint shows.
+		WindowMode: app.WindowFrameless,
 		OnCloseRequest: func(allow func()) {
 			forget()
 			a.subWindowClose(allow)
+		},
+		OnResize: func(size gfx.Size) { model.size = size },
+		// Esc closes the sticker (XClip's Esc / double-click); the double
+		// click is declared in the page.
+		OnKey: func(e gfx.KeyEvent) gfx.EventResult {
+			if e.Key == gfx.KeyEscape && !e.Release && model.OnClose != nil {
+				model.OnClose()
+				return gfx.EventResult{Handled: true}
+			}
+			return gfx.EventResult{}
 		},
 		Width:     420,
 		Height:    320,
@@ -194,6 +243,9 @@ func (a *App) openSticker(e store.Entry) {
 		return
 	}
 	model.window = win
+	// Pinned above every other window; a host that cannot keep a window on
+	// top leaves the sticker where it is.
+	_ = win.SetAlwaysOnTop(true)
 	a.stickers = append(a.stickers, model)
 	model.OnClose = func() {
 		forget()

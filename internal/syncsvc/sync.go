@@ -58,11 +58,33 @@ type Engine struct {
 	pending   bool
 	blobCache map[string]int64 // relative blob path → uploaded-at ms
 	// tombIndex caches (content_type, content_hash) → deleted_at for ONE
-	// applyRemoteChanges cycle: deleteMatching and tombstoneDeletedAt each used
-	// to full-scan the tombstone table (and deleteMatching full-Listed the
-	// history per tombstone), an O(n·m) blow-up on a large library. Built once
-	// per cycle, read by both.
+	// applyRemoteChanges cycle: the content half asks it whether a remote item
+	// was deleted locally after it was copied. Built once per cycle.
 	tombIndex map[tombKey]int64
+	// blobCacheDirty marks uploads that are not persisted yet; the map is
+	// written once per cycle (see flushBlobCache), not once per blob.
+	blobCacheDirty bool
+}
+
+// trimBlobCache keeps the newest blobCacheCap entries by uploaded-at.
+func trimBlobCache(cache map[string]int64) map[string]int64 {
+	if len(cache) <= blobCacheCap {
+		return cache
+	}
+	type kv struct {
+		path string
+		ts   int64
+	}
+	all := make([]kv, 0, len(cache))
+	for k, v := range cache {
+		all = append(all, kv{k, v})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].ts > all[j].ts })
+	trimmed := make(map[string]int64, blobCacheCap)
+	for _, pair := range all[:blobCacheCap] {
+		trimmed[pair.path] = pair.ts
+	}
+	return trimmed
 }
 
 // tombKey identifies a tombstone the way the sync dedup does.
@@ -91,24 +113,7 @@ func NewEngine(cfg Config) *Engine {
 		// is never noticed because the cache still says "uploaded". Loaded here
 		// and trimmed to the cap; cleared when the e2e key changes or the head
 		// goes missing (see e2eChanged / resolveHead).
-		e.blobCache = e.jsonMap(blobCacheSettingKey)
-		if len(e.blobCache) > blobCacheCap {
-			trimmed := make(map[string]int64, blobCacheCap)
-			// Keep the newest blobCacheCap entries by uploaded-at.
-			type kv struct {
-				path string
-				ts   int64
-			}
-			all := make([]kv, 0, len(e.blobCache))
-			for k, v := range e.blobCache {
-				all = append(all, kv{k, v})
-			}
-			sort.Slice(all, func(i, j int) bool { return all[i].ts > all[j].ts })
-			for _, pair := range all[:blobCacheCap] {
-				trimmed[pair.path] = pair.ts
-			}
-			e.blobCache = trimmed
-		}
+		e.blobCache = trimBlobCache(e.jsonMap(blobCacheSettingKey))
 	}
 	return e
 }
@@ -168,11 +173,17 @@ func (e *Engine) Start(intervalSecs int) {
 	}()
 }
 
-// Stop ends the loop.
+// Stop ends the loop and abandons a cycle still in flight. The client is
+// closed too: a cycle parked in the WebDAV rate-limit cooldown (or waiting on a
+// dead host) otherwise kept running — and kept writing to the old server — for
+// minutes after a settings save had replaced the engine.
 func (e *Engine) Stop() {
 	select {
 	case e.stop <- struct{}{}:
 	default:
+	}
+	if e.client != nil {
+		e.client.Close()
 	}
 }
 
@@ -232,6 +243,9 @@ func (e *Engine) SyncOnce(force bool) (Status, error) {
 func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 	st := Status{State: "idle", Running: true}
 	s := e.cfg.Store
+	// Uploads that happened before a mid-cycle failure still happened: persist
+	// them on every exit path, trimmed to the cap.
+	defer e.flushBlobCache()
 	paths := struct{ head, devices, settings, ops, blobs string }{
 		head: webdav.HeadPath, devices: webdav.DevicesPath, settings: webdav.SettingsPath,
 		ops: webdav.OpsPath, blobs: webdav.BlobsPath,
@@ -271,6 +285,8 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 	}
 	received += opsReceived
 	st.Received = received
+	// The pull phase is done: only now are these the prefs a pull applied.
+	e.recordPrefs(prefs)
 	// 4. Push: local entries + tombstones as ops batches.
 	cursor := e.getInt("cloud_sync_cursor")
 	candidates, err := e.fetchSyncable(cursor)
@@ -282,12 +298,7 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 	if err != nil {
 		return st, err
 	}
-	for _, t := range tombstones {
-		items = append(items, Item{
-			ContentType: t.ContentType, ContentHash: t.ContentHash,
-			DeletedAt: t.DeletedAt, Timestamp: t.DeletedAt, Preview: "",
-		})
-	}
+	items = append(items, TombstoneItems(tombstones)...)
 	index, err := s.LocalSyncIndex()
 	if err != nil {
 		return st, err
@@ -356,9 +367,18 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 		if err != nil {
 			return st, err
 		}
+		// Every tombstone still on record travels with the snapshot: the ops
+		// batches this cycle wrote are deleted below, and a peer that has not
+		// pulled them skips straight to the snapshot — a deletion with no
+		// carrier there is a deletion that never arrives.
+		allTombstones, err := s.TombstonesSince(0)
+		if err != nil {
+			return st, err
+		}
 		snap := DeviceSnapshot{
 			DeviceID: e.cfg.DeviceID, UpdatedAt: now,
 			LatestOpSeq: localSeq, Entries: snapshotItems,
+			Tombstones: TombstoneItems(allTombstones),
 		}
 		body, err := json.Marshal(snap)
 		if err != nil {
@@ -368,8 +388,9 @@ func (e *Engine) syncOnce(force bool, now int64) (Status, error) {
 			return st, err
 		}
 		uploaded += len(snapshotItems)
-		// The snapshot carries the full state, so tombstones at or before it are
-		// history: purge them (TieZ does) instead of letting the table grow.
+		// The snapshot carries the full state — deletions included — so
+		// tombstones at or before it are history: purge them (TieZ does)
+		// instead of letting the table grow.
 		if _, perr := e.cfg.Store.PurgeTombstones(now); perr != nil {
 			log.Printf("xclip: tombstone purge: %v", perr)
 		}
@@ -642,18 +663,23 @@ func (e *Engine) setSetting(key, value string) error {
 	return e.cfg.Secrets.SettingSet(key, value)
 }
 
-// prefsWidened compares the current prefs with the recorded ones and
-// updates the record: true when a type came back on (the recorded prefs are
-// the ones the last pull applied).
+// prefsWidened reports whether a type came back on since the recorded prefs
+// (the recorded prefs are the ones the last SUCCESSFUL pull applied).
 func (e *Engine) prefsWidened(prefs ContentPrefs) bool {
-	recorded := e.recordedPrefs()
-	widened := prefs.Widens(recorded)
-	if widened || recorded == (ContentPrefs{}) {
-		if data, err := json.Marshal(prefs); err == nil {
-			_ = e.setSetting("cloud_sync_content_prefs_applied", string(data))
-		}
+	return prefs.Widens(e.recordedPrefs())
+}
+
+// recordPrefs stores the prefs a pull applied. It runs only after the pull
+// phase succeeded: recording up front meant a cycle that failed mid-pull never
+// re-pulled the widened types (the record already said they were applied), and
+// it rewrote the row on every cycle even when nothing had changed.
+func (e *Engine) recordPrefs(prefs ContentPrefs) {
+	if prefs == e.recordedPrefs() {
+		return
 	}
-	return widened
+	if data, err := json.Marshal(prefs); err == nil {
+		_ = e.setSetting("cloud_sync_content_prefs_applied", string(data))
+	}
 }
 
 func (e *Engine) recordedPrefs() ContentPrefs {
@@ -811,8 +837,21 @@ func (e *Engine) putBlobIfAbsent(rel, name string, data []byte) error {
 		return err
 	}
 	e.blobCache[rel] = e.cfg.NowFunc()
-	e.saveJSONMap(blobCacheSettingKey, e.blobCache)
+	e.blobCacheDirty = true
 	return nil
+}
+
+// flushBlobCache persists this cycle's uploads once, trimmed to the cap. It
+// used to write the WHOLE map to the settings row on every single blob upload
+// and only ever trimmed at engine construction, so a long-lived engine grew
+// the row without bound.
+func (e *Engine) flushBlobCache() {
+	if !e.blobCacheDirty {
+		return
+	}
+	e.blobCacheDirty = false
+	e.blobCache = trimBlobCache(e.blobCache)
+	e.saveJSONMap(blobCacheSettingKey, e.blobCache)
 }
 
 func (e *Engine) blobName(data []byte) string {
@@ -992,7 +1031,16 @@ func (e *Engine) pullSnapshots(head *webdav.SyncHead, prefs ContentPrefs, now in
 		}
 		digests[c.device] = current
 		cursorMap[c.device] = snap.UpdatedAt
-		applied += e.applyRemoteChanges(entries, prefs)
+		// The snapshot's deletions go through the same apply path as the ops
+		// ones (tombstones first, then content): a peer that skipped the ops
+		// batches because this snapshot is newer learns about them here.
+		items := entries
+		if len(snap.Tombstones) > 0 {
+			items = make([]Item, 0, len(entries)+len(snap.Tombstones))
+			items = append(items, entries...)
+			items = append(items, snap.Tombstones...)
+		}
+		applied += e.applyRemoteChanges(items, prefs)
 		if snap.LatestOpSeq > 0 {
 			appliedOps = append(appliedOps, [2]interface{}{c.device, snap.LatestOpSeq})
 		}
@@ -1015,6 +1063,7 @@ func (e *Engine) pullSnapshots(head *webdav.SyncHead, prefs ContentPrefs, now in
 
 func (e *Engine) pullOps(head *webdav.SyncHead, prefs ContentPrefs, st *Status) (int, error) {
 	cursors := e.jsonMap("cloud_sync_webdav_op_cursor_map")
+	stalls := e.jsonMap("cloud_sync_webdav_op_stall_map")
 	received := 0
 	devices := make([]string, 0, len(head.Devices))
 	for device := range head.Devices {
@@ -1030,6 +1079,8 @@ func (e *Engine) pullOps(head *webdav.SyncHead, prefs ContentPrefs, st *Status) 
 		if d.SnapshotOpSeq > lastSeq {
 			continue // the snapshot carries these; apply it first
 		}
+		missing := 0
+		stalledAt := int64(0)
 		for seq := lastSeq + 1; seq <= d.LatestOpSeq; seq++ {
 			rel := webdav.OpsPath + "/" + webdav.OpsFilename(device, seq)
 			data, ok, err := e.client.GetFound(rel)
@@ -1037,9 +1088,20 @@ func (e *Engine) pullOps(head *webdav.SyncHead, prefs ContentPrefs, st *Status) 
 				return received, err
 			}
 			if !ok {
-				lastSeq = seq // ephemeral: missing batches are expected after compaction
+				// Ephemeral: missing batches are expected after compaction — but
+				// a head claiming far more batches than the server holds (a
+				// corrupt or hostile head.json) would turn into one GET per seq
+				// forever. Stop after a run of misses and let the next head
+				// rebuild settle it.
+				missing++
+				if missing > maxMissingOpsBatches {
+					log.Printf("xclip: ops %s: %d consecutive missing batches from seq %d; stopping", device, missing, seq)
+					break
+				}
+				lastSeq = seq
 				continue
 			}
+			missing = 0
 			var batch OpsBatch
 			opened, okOpen := e.open(e2e.KindOps, data)
 			if !okOpen || json.Unmarshal(opened, &batch) != nil || batch.DeviceID != device {
@@ -1047,16 +1109,28 @@ func (e *Engine) pullOps(head *webdav.SyncHead, prefs ContentPrefs, st *Status) 
 				continue
 			}
 			var entries []Item
+			hydrateFailed := false
 			for _, item := range batch.Entries {
 				if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
 					continue
 				}
 				if err := e.hydrateItemBlobs(&item); err != nil {
+					// The cursor must NOT move past this batch: the item would be
+					// gone for good (pullSnapshots retries the same way by
+					// dropping the digest). The items that did hydrate are
+					// applied now — every apply is idempotent, so the retry
+					// re-applies them harmlessly.
+					hydrateFailed = true
+					st.Skipped++
 					continue
 				}
 				entries = append(entries, item)
 			}
 			received += e.applyRemoteChanges(entries, prefs)
+			if hydrateFailed {
+				stalledAt = seq
+				break
+			}
 			if batch.Seq > lastSeq {
 				lastSeq = batch.Seq
 			}
@@ -1066,13 +1140,37 @@ func (e *Engine) pullOps(head *webdav.SyncHead, prefs ContentPrefs, st *Status) 
 			cursors[device] = lastSeq
 			e.saveJSONMap("cloud_sync_webdav_op_cursor_map", cursors)
 		}
+		if stalledAt > 0 {
+			// A blob that is gone for good (server cleanup, a key change) would
+			// otherwise pin this device's cursor forever and re-pull the same
+			// batch every cycle: step over it after three tries. The owner's
+			// next snapshot re-sends the item.
+			if stalls[device]++; stalls[device] >= maxOpsStallCycles {
+				log.Printf("xclip: ops %s: seq %d stalled %d cycles; stepping over it", device, stalledAt, stalls[device])
+				stalls[device] = 0
+				if stalledAt > lastSeq {
+					lastSeq = stalledAt
+				}
+			}
+		} else if stalls[device] != 0 {
+			delete(stalls, device)
+		}
 		if lastSeq > cursors[device] {
 			cursors[device] = lastSeq
 		}
 	}
 	e.saveJSONMap("cloud_sync_webdav_op_cursor_map", cursors)
+	e.saveJSONMap("cloud_sync_webdav_op_stall_map", stalls)
 	return received, nil
 }
+
+// maxMissingOpsBatches bounds how many consecutive missing op batches one
+// cycle asks the server for; maxOpsStallCycles is how many cycles a batch
+// whose blobs will not hydrate holds the cursor back before it is stepped over.
+const (
+	maxMissingOpsBatches = 64
+	maxOpsStallCycles    = 3
+)
 
 // ---- push ops ----
 
@@ -1114,10 +1212,22 @@ func (e *Engine) pushOpsBatches(deltas []Item, localSeq int64, head **webdav.Syn
 // content items update an existing match or insert a new entry.
 func (e *Engine) applyRemoteChanges(items []Item, prefs ContentPrefs) int {
 	items = ValidateSyncItems(items)
-	// One tombstone lookup table for the whole cycle (see tombIndex).
-	e.tombIndex = e.loadTombIndex()
-	applied := 0
+	var tombs, live []Item
 	for _, item := range items {
+		if item.DeletedAt > 0 {
+			tombs = append(tombs, item)
+			continue
+		}
+		live = append(live, item)
+	}
+	// Deletions first: a batch that deletes content X and then re-copies X must
+	// keep the newer copy (the freshness guard in applyTombstones decides), and
+	// the content half below then sees the tombstones just recorded instead of
+	// re-inserting what was deleted.
+	applied := e.applyTombstones(tombs, prefs)
+	// One tombstone lookup table for the content half (see tombIndex).
+	e.tombIndex = e.loadTombIndex()
+	for _, item := range live {
 		if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
 			continue
 		}
@@ -1132,24 +1242,13 @@ func (e *Engine) applyRemoteChanges(items []Item, prefs ContentPrefs) int {
 		if remoteHash == 0 {
 			remoteHash = ComputeSyncContentHash(item.ContentType, item.Content)
 		}
-		if item.DeletedAt > 0 {
-			if remoteHash == 0 {
-				continue
-			}
-			tombstoneTS := max64(item.DeletedAt, effective)
-			if err := e.cfg.Store.RecordTombstone(item.ContentType, remoteHash, tombstoneTS); err != nil {
-				continue
-			}
-			applied += e.deleteMatching(item.ContentType, remoteHash, tombstoneTS)
-			continue
-		}
 		if strings.TrimSpace(item.Content) == "" {
 			continue
 		}
 		// A local tombstone newer than the item wins (deleted after all).
 		if remoteHash != 0 {
 			tombAt := e.tombstoneDeletedAt(item.ContentType, remoteHash)
-			if tombAt >= max64(effective, item.DeletedAt) {
+			if tombAt >= effective {
 				continue
 			}
 		}
@@ -1205,32 +1304,87 @@ func (e *Engine) applyRemoteChanges(items []Item, prefs ContentPrefs) int {
 	return applied
 }
 
-// deleteMatching removes local entries whose (type, hash) matches the
-// tombstone and whose timestamp is not newer than it (a re-copy survives).
-func (e *Engine) deleteMatching(contentType string, hash, tombstoneTS int64) int {
-	entries, _, err := e.cfg.Store.List(store.ListFilter{ContentType: contentType, Limit: 1 << 20})
-	if err != nil {
+// tombstoneScanPage is the page size of the deletion scan.
+const tombstoneScanPage = 500
+
+// applyTombstones records a batch's deletions and removes the local copies in
+// ONE paged pass per content type. The per-tombstone version full-Listed the
+// whole history — content and HTML columns included — once for EVERY
+// tombstone, so a peer batch with a few hundred deletions meant hundreds of
+// table reads and an unbounded allocation.
+func (e *Engine) applyTombstones(items []Item, prefs ContentPrefs) int {
+	pending := map[tombKey]int64{}
+	var types []string
+	seenType := map[string]bool{}
+	for _, item := range items {
+		if hasSensitiveTag(item.Tags) || !prefs.Includes(item.ContentType) {
+			continue
+		}
+		hash := item.ContentHash
+		if hash == 0 {
+			hash = ComputeSyncContentHash(item.ContentType, item.Content)
+		}
+		if hash == 0 {
+			continue
+		}
+		ts := max64(item.DeletedAt, item.SortAt)
+		if ts <= 0 {
+			ts = item.Timestamp
+		}
+		if ts <= 0 {
+			ts = e.cfg.NowFunc()
+		}
+		if err := e.cfg.Store.RecordTombstone(item.ContentType, hash, ts); err != nil {
+			continue
+		}
+		key := tombKey{item.ContentType, hash}
+		if ts > pending[key] {
+			pending[key] = ts
+		}
+		if !seenType[item.ContentType] {
+			seenType[item.ContentType] = true
+			types = append(types, item.ContentType)
+		}
+	}
+	if len(pending) == 0 {
 		return 0
 	}
 	deleted := 0
-	for _, entry := range entries {
-		localTS := entry.SortAt
-		if localTS == 0 {
-			localTS = entry.Timestamp
+	for _, contentType := range types {
+		var victims []int64
+		for offset := 0; ; {
+			entries, total, err := e.cfg.Store.List(store.ListFilter{
+				ContentType: contentType, Limit: tombstoneScanPage, Offset: offset,
+			})
+			if err != nil || len(entries) == 0 {
+				break
+			}
+			for _, entry := range entries {
+				localTS := entry.SortAt
+				if localTS == 0 {
+					localTS = entry.Timestamp
+				}
+				ts, ok := pending[tombKey{contentType, entry.ContentHash}]
+				if !ok {
+					ts, ok = pending[tombKey{contentType, ComputeSyncContentHash(contentType, entry.Content)}]
+				}
+				if !ok || localTS > ts {
+					continue // not deleted, or copied again after the deletion
+				}
+				if hasSensitiveTag(entry.Tags) {
+					continue
+				}
+				victims = append(victims, entry.ID)
+			}
+			offset += len(entries)
+			if offset >= total {
+				break
+			}
 		}
-		if localTS > tombstoneTS {
-			continue // copied again after the deletion
-		}
-		storedHash := entry.ContentHash
-		canonical := ComputeSyncContentHash(entry.ContentType, entry.Content)
-		if storedHash != hash && canonical != hash {
-			continue
-		}
-		if hasSensitiveTag(entry.Tags) {
-			continue
-		}
-		if err := e.cfg.Store.Delete(entry.ID); err == nil {
-			deleted++
+		for _, id := range victims {
+			if err := e.cfg.Store.Delete(id); err == nil {
+				deleted++
+			}
 		}
 	}
 	return deleted

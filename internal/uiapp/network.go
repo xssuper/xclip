@@ -1,6 +1,8 @@
 package uiapp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -16,6 +18,33 @@ import (
 	"xclip/internal/syncsvc"
 )
 
+// networkSignature hashes every setting and secret the network stack reads, so
+// a settings save that changes none of them (a theme, a sound or a hotkey
+// toggle) does not tear down a running sync cycle and the MQTT session only to
+// rebuild them identically.
+func (a *App) networkSignature(secrets Secrets) string {
+	if a.settings == nil {
+		return ""
+	}
+	parts := []string{
+		boolText(a.settings.CloudSyncEnabled),
+		a.settings.CloudSyncURL,
+		a.settings.CloudSyncUser,
+		a.settings.CloudSyncBasePath,
+		itoa(a.settings.CloudSyncIntervalSec),
+		boolText(a.settings.MqttEnabled),
+		a.settings.MqttServer,
+		itoa(a.settings.MqttPort),
+		a.settings.MqttUser,
+		a.settings.MqttTopic,
+		secrets.WebDAVPassword,
+		secrets.MqttPassword,
+		secrets.E2EKey,
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
 // wireNetwork builds (or rebuilds) the sync engine and the MQTT client from
 // the current settings and secrets, wires the notice protocol and the
 // clipboard ingest, and starts both. Called at boot and after every settings
@@ -26,6 +55,10 @@ func (a *App) wireNetwork() {
 		return
 	}
 	secrets := LoadSecrets()
+	a.networkSig = a.networkSignature(secrets)
+	// The engine being replaced may be mid-cycle with a sleep-prevention hold
+	// that its (now ignored) status callback can no longer release.
+	a.releaseSyncAwake()
 	// ---- WebDAV sync engine ----
 	if a.Sync != nil {
 		a.Sync.Stop()
@@ -68,12 +101,9 @@ func (a *App) wireNetwork() {
 					return
 				}
 				if st.State == "syncing" {
-					if a.awakeSync == nil {
-						a.awakeSync = a.holdAwake("sync")
-					}
-				} else if a.awakeSync != nil {
-					a.awakeSync()
-					a.awakeSync = nil
+					a.holdSyncAwake()
+				} else {
+					a.releaseSyncAwake()
 				}
 			},
 		})
@@ -177,10 +207,7 @@ func openMQTTFor(key string) func(string, int64) (string, mqttsvc.Rejector) {
 // row notifies once (XClip's LAST_NOTIFIED).
 func (a *App) ingestMQTT(text string) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
-	if a.Watcher != nil {
-		a.Watcher.MarkOwnWrite()
-	}
-	_ = app.SetClipboardText(text)
+	_ = a.ownWrite(func() error { return app.SetClipboardText(text) })
 	if a.Pipeline == nil {
 		return
 	}

@@ -128,12 +128,17 @@ func TestE2ESeqPasteFlow(t *testing.T) {
 		t.Fatalf("entries = %d, want 2", len(e.a.main.Entries))
 	}
 	// Queue both and paste in order; the echo of each write-back must not
-	// create a third entry.
+	// create a third entry. The write-back goes through a fake writer that
+	// brackets the write the way the app's writers do: the real clipboard is
+	// shared with the app's own watcher, which holds it open and makes a
+	// full-suite run fail with "Access is denied".
+	clipops.WireClipboard(func(string) error {
+		e.a.Watcher.MarkOwnWrite()
+		e.a.Watcher.OwnWriteDone(true)
+		return nil
+	}, nil, nil, nil)
 	q := &clipops.SeqQueue{IDs: []int64{e.a.main.Entries[1].ID, e.a.main.Entries[0].ID}}
-	paster := &clipops.SeqPaster{
-		Store: e.store, Plat: e.a.Plat,
-		MarkOwn: e.a.Watcher.MarkOwnWrite,
-	}
+	paster := &clipops.SeqPaster{Store: e.store, Plat: e.a.Plat}
 	if !paster.PasteNext(q) || !paster.PasteNext(q) {
 		t.Fatal("sequential paste failed")
 	}

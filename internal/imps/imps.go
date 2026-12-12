@@ -49,7 +49,7 @@ func openReadOnly(path string) (*sql.DB, error) {
 	// "path?_mode=ro" had _mode silently IGNORED, so the "read-only" open
 	// created the file when missing and accepted writes (Ditto keeping its own
 	// lock was the whole point of read-only).
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+uriPath(path)+"?mode=ro")
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +59,12 @@ func openReadOnly(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// uriPath percent-encodes the characters that would end the URI's path (a
+// Ditto database under a folder named "what?" used to fail to open).
+func uriPath(path string) string {
+	return strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(path))
 }
 
 // hasTable reports whether a table exists (case-insensitive, as sqlite_master
@@ -183,11 +189,17 @@ func Import(s *store.Store, dataDir, path string, onProgress func(Report)) (Repo
 	}
 	fallback := sourceModifiedMS(path)
 	maxID := maxLID(db)
+	// Ditto's group nodes live in the same table; they are containers, not
+	// clipboard entries (older schemas have no bIsGroup column at all).
+	groupFilter := ""
+	if hasColumns(db, "Main", "bIsGroup") {
+		groupFilter = " AND COALESCE(bIsGroup,0) = 0"
+	}
 
 	cursor := int64(0)
 	for {
 		rows, err := db.Query(`SELECT lID, COALESCE(lDate,0), COALESCE(mText,''), COALESCE(lDontAutoDelete,0)
-			FROM Main WHERE lID > ? ORDER BY lID ASC LIMIT ?`, cursor, pageSize)
+			FROM Main WHERE lID > ?`+groupFilter+` ORDER BY lID ASC LIMIT ?`, cursor, pageSize)
 		if err != nil {
 			return rep, fmt.Errorf("imps: read Main: %w", err)
 		}
@@ -204,6 +216,11 @@ func Import(s *store.Store, dataDir, path string, onProgress func(Report)) (Repo
 			page = append(page, r)
 		}
 		rows.Close()
+		// A scan that stopped early (a locked or corrupt page) must not look
+		// like a clean, shorter import.
+		if err := rows.Err(); err != nil {
+			return rep, fmt.Errorf("imps: read Main: %w", err)
+		}
 		if len(page) == 0 {
 			break
 		}
@@ -224,14 +241,22 @@ func Import(s *store.Store, dataDir, path string, onProgress func(Report)) (Repo
 
 // importOne classifies one row and inserts or dedups it.
 func importOne(s *store.Store, rep *Report, r dittoRow, dataDir string) {
-	text := strings.ReplaceAll(r.text, "\r\n", "\n")
+	text := clipops.NormalizeLineEndings(r.text)
 	if strings.TrimSpace(text) == "" {
 		rep.Unsupported++
 		return
 	}
 	contentType := clipops.DetectContentType(text)
-	// Dedup against the library by content (FindByContent hashes text).
-	if id, err := s.FindByContent(text, contentType); err == nil && id != 0 {
+	// Dedup against the library by the pipeline's own rule (the text family is
+	// one kind, so a row already stored as code does not come in again as
+	// text). A lookup that fails is reported, not treated as "not a duplicate".
+	dup, err := clipops.DuplicateInLibrary(s, text, contentType, nil)
+	if err != nil {
+		rep.Failed++
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("lID %d: dedup lookup: %v", r.id, err))
+		return
+	}
+	if dup {
 		rep.Duplicates++
 		return
 	}
@@ -245,6 +270,10 @@ func importOne(s *store.Store, rep *Report, r dittoRow, dataDir string) {
 		CreatedAt:   r.timestamp,
 		SortAt:      r.timestamp,
 		IsPinned:    r.pinned,
+		// The pipeline stamps the hash on every row it writes; an imported row
+		// without one is invisible to the hash-based dedup, so the same text
+		// copied again came in a second time.
+		ContentHash: store.CalcTextHash(text),
 	}
 	if _, err := s.Insert(&entry); err != nil {
 		rep.Failed++

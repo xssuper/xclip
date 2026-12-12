@@ -102,11 +102,15 @@ func TestExportImportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dst.Close()
-	rep2, err := ImportXfer(dst, path, "transfer-password-1234", false)
+	// An import stores plaintext, so it refuses to run unacknowledged.
+	if _, err := ImportXfer(dst, path, "transfer-password-1234", false); err == nil {
+		t.Fatal("import ran without the plaintext acknowledgement")
+	}
+	rep2, err := ImportXfer(dst, path, "transfer-password-1234", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep2.Transferred != 3 {
+	if rep2.Transferred != 3 || !rep2.Import {
 		t.Fatalf("import report = %+v, want 3 transferred", rep2)
 	}
 	entries, _, err := dst.List(store.ListFilter{Limit: 10})
@@ -116,6 +120,11 @@ func TestExportImportRoundTrip(t *testing.T) {
 	got := map[string]bool{}
 	for _, e := range entries {
 		got[e.Content] = true
+		// The hash is what the capture pipeline dedups on: a row without one
+		// lets the same text land a second time.
+		if e.ContentHash != store.CalcTextHash(e.Content) {
+			t.Fatalf("imported %q has content hash %d", e.Content, e.ContentHash)
+		}
 	}
 	for _, want := range []string{"one", "two", "https://x"} {
 		if !got[want] {
@@ -124,6 +133,14 @@ func TestExportImportRoundTrip(t *testing.T) {
 	}
 	if got["img.png"] || got["C:\\f.txt"] {
 		t.Fatal("an excluded entry travelled")
+	}
+	// Re-importing the same archive inserts nothing and skips every row.
+	rep3, err := ImportXfer(dst, path, "transfer-password-1234", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep3.Transferred != 0 || rep3.Excluded != 3 {
+		t.Fatalf("second import = %+v, want 0 transferred / 3 excluded", rep3)
 	}
 }
 

@@ -21,6 +21,13 @@ func TestZZKindSwitchSurvivesRestart(t *testing.T) {
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
 	driver := openTallSettingsPage(t, m, 4000)
+	// The kind switches are inert while 隐藏敏感内容 is off.
+	if !clickHit(t, driver, i18n.T("privacy_protection")) {
+		t.Fatal("privacy master switch missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
 	if !clickHit(t, driver, i18n.T("privacy_kind_phone")) {
 		t.Fatal("phone kind switch missing")
 	}

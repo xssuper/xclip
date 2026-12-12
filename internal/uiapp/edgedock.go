@@ -32,28 +32,41 @@ type dockWindow interface {
 	Monitors() ([]app.Monitor, error)
 }
 
-// edgeTuck reports which edge `frame` is tucked into on `mon`: the frame's
-// right edge past the screen's left (a left tuck), its left edge past the
-// screen's right (a right tuck), or its bottom past the screen's top (a top
-// tuck), each within `slack` pixels. A frame fully on screen, or one whose
-// span covers the screen (a maximised window), is DockNone. Ported from
-// XClip's offscreen_tuck_edge (setup.rs).
+// monitorScale is a monitor's device pixels per logical pixel; one that does
+// not report a scale counts as 1.
+func monitorScale(mon app.Monitor) float32 {
+	if mon.Scale <= 0 {
+		return 1
+	}
+	return mon.Scale
+}
+
+// edgeTuck reports which edge `frame` is tucked into on `mon`: a frame whose
+// left edge sits within `slack` pixels of the screen's left edge docks left,
+// one whose right edge sits that close to the screen's right docks right, and
+// one whose bottom sits that close to the screen's top docks top (XClip's
+// infer_edge_dock_from_geometry: a window by the left edge docks left, and a
+// window pushed off the top is read as a top tuck, the more specific reading).
+// A frame fully on screen away from the edges, or one whose span covers the
+// screen (a maximised window), is DockNone. Ported from XClip's
+// offscreen_tuck_edge (setup.rs).
+//
+// The frame is in logical pixels and the monitor in device pixels of the
+// virtual screen, so the frame is converted with the display's scale first:
+// without it no edge of a 125%/150%/200% display ever reads as tucked.
 func edgeTuck(frame gfx.Rect, mon app.Monitor, slack int) dockEdge {
-	left := frame.X
-	right := frame.X + frame.Width
-	bottom := frame.Y + frame.Height
+	s := monitorScale(mon)
+	left := frame.X * s
+	right := (frame.X + frame.Width) * s
+	bottom := (frame.Y + frame.Height) * s
 	monLeft := float32(mon.X)
 	monRight := float32(mon.X + mon.Width)
 	monTop := float32(mon.Y)
-	slackF := float32(slack)
+	slackF := float32(slack) * s
 	// A frame spanning (nearly) the whole screen is maximised, not tucked.
 	if left <= monLeft+slackF && right >= monRight-slackF {
 		return DockNone
 	}
-	// An edge within slack of a screen edge reads as tucked into it (XClip's
-	// infer_edge_dock_from_geometry: a window by the left edge docks left).
-	// The top check comes first: a frame tucked off the top also sits at the
-	// left edge (x=0), and the top tuck is the more specific reading.
 	switch {
 	case bottom <= monTop+slackF:
 		return DockTop // pushed off the top edge
@@ -136,8 +149,24 @@ func (a *App) currentMonitor(w dockWindow) (app.Monitor, bool) {
 		return app.Monitor{}, false
 	}
 	cx, cy := a.frameCenter()
+	return monitorAt(mons, cx, cy)
+}
+
+// monitorAt returns the monitor whose bounds contain the point (cx, cy), given
+// in the logical pixels Window.Frame reports; the primary display stands in
+// when none contains it. On a desktop whose displays have different scales
+// more than one can contain the same logical point (the frame alone does not
+// say which scale it is in); the first in the list, the primary first, stands.
+func monitorAt(mons []app.Monitor, cx, cy float32) (app.Monitor, bool) {
+	if len(mons) == 0 {
+		return app.Monitor{}, false
+	}
 	for _, m := range mons {
-		if cx >= float32(m.X) && cx < float32(m.X+m.Width) && cy >= float32(m.Y) && cy < float32(m.Y+m.Height) {
+		// The centre is in logical pixels, the monitor in device pixels: the
+		// display's scale converts it (see edgeTuck).
+		s := monitorScale(m)
+		x, y := cx*s, cy*s
+		if x >= float32(m.X) && x < float32(m.X+m.Width) && y >= float32(m.Y) && y < float32(m.Y+m.Height) {
 			return m, true
 		}
 	}

@@ -79,16 +79,29 @@ func TestDeleteRecordsTombstone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].ContentHash != CalcTextHash("gone soon") || got[0].ContentType != "text" {
+	// The tombstone keys on the SYNC hash, not the stored one: peers match it
+	// against the wire hash of their own copy.
+	if len(got) != 1 || got[0].ContentHash != CalcSyncContentHash("text", "gone soon") || got[0].ContentType != "text" {
 		t.Fatalf("tombstones after delete = %+v", got)
 	}
-	// An entry with no hash leaves no tombstone.
+	// An image whose bytes cannot be read never reached a peer, so it leaves no
+	// tombstone (a hash over the path would match nothing).
 	id2, _ := s.Insert(&Entry{ContentType: "image", Content: "/tmp/x.png", Preview: "x"})
 	if err := s.Delete(id2); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.TombstonesSince(0)
 	if len(got) != 1 {
-		t.Fatalf("hashless delete added a tombstone: %+v", got)
+		t.Fatalf("unreadable image added a tombstone: %+v", got)
+	}
+	// A file entry carries its path verbatim on the wire, so its deletion does
+	// travel even though the stored content_hash is 0.
+	id3, _ := s.Insert(&Entry{ContentType: "file", Content: `C:\docs\a.txt`, Preview: "a.txt"})
+	if err := s.Delete(id3); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.TombstonesSince(0)
+	if len(got) != 2 || got[1].ContentHash != CalcSyncContentHash("file", `C:\docs\a.txt`) {
+		t.Fatalf("file delete tombstones = %+v", got)
 	}
 }

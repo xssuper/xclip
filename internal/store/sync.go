@@ -89,18 +89,6 @@ func (s *Store) ReplaceLocalSyncIndex(m map[string]string) error {
 	return tx.Commit()
 }
 
-// entryHash loads the hash Delete needs before the row goes (the Get path
-// would re-read every column; this reads the two it keys on).
-func (s *Store) entryHash(id int64) (string, int64, error) {
-	var ct string
-	var hash int64
-	err := s.db.QueryRow(`SELECT content_type, content_hash FROM clipboard_history WHERE id=?`, id).Scan(&ct, &hash)
-	if err != nil {
-		return "", 0, err
-	}
-	return ct, hash, nil
-}
-
 // PurgeTombstone drops the (type, hash) tombstone once a live item with the
 // same key arrived at or after its deletion time (the deletion is history).
 func (s *Store) PurgeTombstone(contentType string, hash, at int64) error {

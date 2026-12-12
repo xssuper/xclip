@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/crypto/pbkdf2"
 
+	"xclip/internal/clipops"
 	"xclip/internal/store"
 )
 
@@ -46,6 +47,11 @@ const (
 type Report struct {
 	Transferred int
 	Excluded    int
+	// Failed counts rows an import could not insert: the transfer is partial,
+	// and the caller has to say so instead of reporting a clean success.
+	Failed int
+	// Import marks the report as an import's, so the UI words it as one.
+	Import bool
 }
 
 // entry is the JSON projection of a clipboard entry, field-named as upstream
@@ -184,6 +190,8 @@ func Export(s *store.Store, path, password string) (Report, error) {
 		arch.Entries = append(arch.Entries, entryOf(e))
 		rep.Transferred++
 	}
+	// The archive carries its own excluded count; it was written as 0.
+	arch.Excluded = rep.Excluded
 	plain, err := json.Marshal(arch)
 	if err != nil {
 		return rep, err
@@ -200,10 +208,14 @@ func Export(s *store.Store, path, password string) (Report, error) {
 
 // ImportXfer reads a XCLIPFR file at path and inserts its entries into the
 // library, deduping by content. acknowledgePlaintext is the portable-copy
-// consent (XClip's secure_transfer_ack): a portable import stores plaintext,
-// which the caller confirms first; it is recorded, not enforced here.
+// consent (XClip's secure_transfer_ack): an import stores plaintext, so the
+// caller has to confirm it first — without the acknowledgement the import is
+// refused.
 func ImportXfer(s *store.Store, path, password string, acknowledgePlaintext bool) (Report, error) {
-	var rep Report
+	rep := Report{Import: true}
+	if !acknowledgePlaintext {
+		return rep, errors.New("xfer: plaintext storage not acknowledged")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return rep, err
@@ -216,11 +228,12 @@ func ImportXfer(s *store.Store, path, password string, acknowledgePlaintext bool
 	if err := json.Unmarshal(plain, &arch); err != nil {
 		return rep, err
 	}
+	var firstErr error
 	for _, e := range arch.Entries {
 		html := e.HTMLContent
 		ne := store.Entry{
 			ContentType:   e.ContentType,
-			Content:       e.Content,
+			Content:       clipops.NormalizeLineEndings(e.Content),
 			HTMLContent:   html,
 			SourceApp:     e.SourceApp,
 			SourceAppPath: e.SourceAppPath,
@@ -242,15 +255,37 @@ func ImportXfer(s *store.Store, path, password string, acknowledgePlaintext bool
 		if ne.SortAt == 0 {
 			ne.SortAt = ne.Timestamp
 		}
-		if id, err := s.FindByContent(ne.Content, ne.ContentType); err == nil && id != 0 {
+		if clipops.IsTextType(ne.ContentType) {
+			// The pipeline stamps the hash on every row it writes; a row
+			// without one is invisible to the hash-based dedup, so the same
+			// text copied again came in a second time.
+			ne.ContentHash = store.CalcTextHash(ne.Content)
+		}
+		// Dedup by the pipeline's rule; a lookup that fails is an error, not a
+		// licence to insert a duplicate.
+		dup, err := clipops.DuplicateInLibrary(s, ne.Content, ne.ContentType, ne.HTMLContent)
+		if err != nil {
+			rep.Failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if dup {
 			rep.Excluded++
 			continue
 		}
 		if _, err := s.Insert(&ne); err != nil {
-			rep.Excluded++
+			rep.Failed++
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		rep.Transferred++
+	}
+	if rep.Failed > 0 {
+		return rep, fmt.Errorf("xfer: %d entries failed to import: %w", rep.Failed, firstErr)
 	}
 	return rep, nil
 }

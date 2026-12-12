@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,19 +20,43 @@ const TextPreviewMaxBytes = 100 * 1024
 // file is missing or not valid UTF-8. Ported from XClip's
 // read_text_file_preview.
 func ReadTextFilePreview(path string) (string, bool, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", false, err
 	}
-	truncated := false
-	if len(data) > TextPreviewMaxBytes {
-		data = data[:TextPreviewMaxBytes]
-		truncated = true
+	defer f.Close()
+	// One byte past the cap: os.ReadFile pulled the WHOLE file into memory (a
+	// multi-gigabyte log) only to slice the first 100 KB off it.
+	data, err := io.ReadAll(io.LimitReader(f, TextPreviewMaxBytes+1))
+	if err != nil {
+		return "", false, err
+	}
+	truncated := len(data) > TextPreviewMaxBytes
+	if truncated {
+		data = trimSplitRune(data[:TextPreviewMaxBytes])
 	}
 	if !utf8.Valid(data) {
 		return "", false, errNotUTF8
 	}
 	return string(data), truncated, nil
+}
+
+// trimSplitRune drops the trailing bytes of a multi-byte rune that the cap cut
+// in half, so the preview ends on a rune boundary instead of a broken glyph
+// (which utf8.Valid would reject as a non-UTF-8 file).
+func trimSplitRune(data []byte) []byte {
+	for i := 1; i < utf8.UTFMax && i <= len(data); i++ {
+		tail := data[len(data)-i:]
+		r, size := utf8.DecodeRune(tail)
+		if r != utf8.RuneError || size > 1 {
+			return data // the tail decodes: nothing to trim
+		}
+		if utf8.RuneStart(tail[0]) {
+			// A lead byte whose continuation bytes were cut off.
+			return data[:len(data)-i]
+		}
+	}
+	return data
 }
 
 var errNotUTF8 = &previewError{"not valid UTF-8"}

@@ -2,8 +2,10 @@ package webdav
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,23 +23,53 @@ type Client struct {
 	pass     string
 	basePath string
 	http     *http.Client
+	// ctx bounds every request and every retry pause. Close cancels it, so a
+	// cycle parked in the 5-minute rate-limit cooldown (or waiting on a dead
+	// host) can be abandoned when the engine it belongs to is replaced.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // NewClient builds a client. basePath is normalised (trimmed of slashes;
 // empty means the server root); a trailing slash on baseURL is tolerated.
 func NewClient(baseURL, user, pass, basePath string) *Client {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Client{
 		baseURL:  strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		user:     user,
 		pass:     pass,
 		basePath: strings.Trim(strings.TrimSpace(basePath), "/"),
+		ctx:      ctx,
+		cancel:   cancel,
 		http: &http.Client{
 			// 30s, where TieZ's reqwest client waits 45s: XClip's WebDAV hosts are
 			// LAN/NAS-local and a 45s stall blocks a sync cycle visibly. Deliberate.
 			Timeout: 30 * time.Second,
+			// Only a method-preserving redirect may be followed. Go's default
+			// rewrites a 301/302/303 PUT into a bodyless GET and hands back the
+			// target's 200, which PutType read as "uploaded" — a snapshot
+			// silently never reached the sync folder.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return errors.New("webdav: too many redirects")
+				}
+				// req.Response is the redirect that produced this request.
+				if req.Response != nil {
+					switch req.Response.StatusCode {
+					case http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+						return nil
+					}
+				}
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
+
+// Close abandons whatever the client is doing: the request in flight fails and
+// a pending retry pause ends at once. The client is unusable afterwards (the
+// sync engine builds a new one when it is reconfigured).
+func (c *Client) Close() { c.cancel() }
 
 // Path conventions, relative to the client's base (XClip's WebDavPaths).
 const (
@@ -80,6 +112,20 @@ func (c *Client) urlFor(rel string) string {
 	return joined
 }
 
+// urlForRoot joins the base URL and a path relative to the SERVER ROOT (the
+// base path is not prepended): the base path's own segments have to be created
+// there, not underneath themselves.
+func (c *Client) urlForRoot(rel string) string {
+	joined := c.baseURL
+	for _, seg := range strings.Split(strings.Trim(rel, "/"), "/") {
+		if seg == "" {
+			continue
+		}
+		joined += "/" + escapeSegment(seg)
+	}
+	return joined
+}
+
 // escapeSegment percent-encodes one path segment (spaces become %20 — what a
 // request line needs). It does NOT keep "/": PathEscape escapes a slash to
 // %2F, which is correct here only because urlFor splits on "/" first and hands
@@ -102,24 +148,35 @@ func (c *Client) Do(method, rel string, body []byte, contentType string) (*http.
 // do is Do with optional extra headers (PROPFIND's Depth must be set BEFORE
 // the request goes out — the caller cannot set it on a sent request).
 func (c *Client) do(method, rel string, body []byte, contentType, depth string) (*http.Response, error) {
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequest(method, c.urlFor(rel), reader)
-	if err != nil {
-		return nil, err
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	if depth != "" {
-		req.Header.Set("Depth", depth)
-	}
-	if c.user != "" || c.pass != "" {
-		req.SetBasicAuth(c.user, c.pass)
-	}
+	return c.doURL(method, c.urlFor(rel), body, contentType, depth)
+}
 
+// doRoot is do for a path addressed from the server root (see urlForRoot).
+func (c *Client) doRoot(method, rel string, body []byte, contentType, depth string) (*http.Response, error) {
+	return c.doURL(method, c.urlForRoot(rel), body, contentType, depth)
+}
+
+func (c *Client) doURL(method, rawURL string, body []byte, contentType, depth string) (*http.Response, error) {
+	newReq := func() (*http.Request, error) {
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(c.ctx, method, rawURL, reader)
+		if err != nil {
+			return nil, err
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if depth != "" {
+			req.Header.Set("Depth", depth)
+		}
+		if c.user != "" || c.pass != "" {
+			req.SetBasicAuth(c.user, c.pass)
+		}
+		return req, nil
+	}
 	// Bounded retry with exponential backoff (TieZ's webdav_send_with_retry:
 	// 3 attempts on 408/500/502/504) plus a cooldown on 429/503 so a rate-
 	// limiting server (坚果云) is not hammered into a longer ban. One transient
@@ -128,26 +185,11 @@ func (c *Client) do(method, rel string, body []byte, contentType, depth string) 
 	// not be (XClip issues none).
 	attempts := 3
 	var resp *http.Response
+	var err error
 	for i := 0; i < attempts; i++ {
-		if i > 0 {
-			// Rebuild the request: the body reader is consumed.
-			var r2 io.Reader
-			if body != nil {
-				r2 = bytes.NewReader(body)
-			}
-			req, err = http.NewRequest(method, c.urlFor(rel), r2)
-			if err != nil {
-				return nil, err
-			}
-			if contentType != "" {
-				req.Header.Set("Content-Type", contentType)
-			}
-			if depth != "" {
-				req.Header.Set("Depth", depth)
-			}
-			if c.user != "" || c.pass != "" {
-				req.SetBasicAuth(c.user, c.pass)
-			}
+		req, reqErr := newReq()
+		if reqErr != nil {
+			return nil, reqErr
 		}
 		resp, err = c.http.Do(req)
 		if err == nil && retryableStatus(resp.StatusCode) && i < attempts-1 {
@@ -155,14 +197,34 @@ func (c *Client) do(method, rel string, body []byte, contentType, depth string) 
 			resp.Body.Close()
 			delay := time.Duration(1<<uint(i)) * 500 * time.Millisecond
 			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-				delay = cooldownBackoff // 坚果云's 5-minute ban, clamped for tests
+				delay = cooldownBackoff // 坚果云's 5-minute ban
 			}
-			time.Sleep(delay)
+			if waitErr := c.wait(delay); waitErr != nil {
+				return nil, waitErr
+			}
 			continue
 		}
 		break
 	}
 	return resp, err
+}
+
+// wait pauses between retries unless the client is closed first: the cooldown
+// used to be a bare time.Sleep, so a settings save could not stop the engine
+// it had just replaced — the old cycle slept out its five minutes and then
+// kept writing to the old server.
+func (c *Client) wait(d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-c.ctx.Done():
+		return errors.New("webdav: client closed")
+	}
 }
 
 // retryableStatus reports whether a transient WebDAV/HTTP failure is worth
@@ -186,12 +248,23 @@ func (c *Client) doDepth(method, rel string, body []byte, contentType, depth str
 // exists (405/409) is a success, as XClip's ensure_webdav_directories treats
 // it.
 func (c *Client) EnsureCollections(rels ...string) error {
-	// The base path itself ("xclip-sync" and each level under it) must exist
-	// before the relative collections: a strict server (Apache mod_dav) answers
-	// 409 for a PUT under a missing parent, and XClip treated that 409 as
-	// "already there", leaving the base collection absent and every later PUT
-	// failing (TieZ's ensure_webdav_directories MKCOLs the base segment by
-	// segment). Build the full chain for every requested collection.
+	// The base path itself ("xclip-sync" and each level above it) must exist
+	// before anything under it: a strict server (Apache mod_dav) answers 409 for
+	// a child of a missing parent, and a 409 was read as "already there",
+	// leaving the base collection absent and every later PUT failing (TieZ's
+	// ensure_webdav_directories MKCOLs the base segment by segment). Its
+	// segments are addressed from the server root — under the base path they
+	// would create "xclip-sync/xclip-sync".
+	seenBase := map[string]bool{}
+	for _, prefix := range collectionChain(c.basePath) {
+		if seenBase[prefix] {
+			continue
+		}
+		seenBase[prefix] = true
+		if err := c.mkcol(prefix, true); err != nil {
+			return err
+		}
+	}
 	seen := map[string]bool{}
 	for _, rel := range rels {
 		for _, prefix := range collectionChain(rel) {
@@ -199,7 +272,7 @@ func (c *Client) EnsureCollections(rels ...string) error {
 				continue
 			}
 			seen[prefix] = true
-			if err := c.mkcol(prefix); err != nil {
+			if err := c.mkcol(prefix, false); err != nil {
 				return err
 			}
 		}
@@ -225,9 +298,16 @@ func collectionChain(rel string) []string {
 
 // mkcol creates one collection, treating "already a collection" as success and
 // verifying an ambiguous 405/409 with PROPFIND (a 405 can also mean a FILE sits
-// there, which TieZ's webdav_collection_exists distinguishes).
-func (c *Client) mkcol(rel string) error {
-	resp, err := c.Do("MKCOL", rel, nil, "")
+// there, which TieZ's webdav_collection_exists distinguishes). root addresses
+// the path from the server root instead of from the base path.
+func (c *Client) mkcol(rel string, root bool) error {
+	var resp *http.Response
+	var err error
+	if root {
+		resp, err = c.doRoot("MKCOL", rel, nil, "", "")
+	} else {
+		resp, err = c.Do("MKCOL", rel, nil, "")
+	}
 	if err != nil {
 		return err
 	}
@@ -239,7 +319,7 @@ func (c *Client) mkcol(rel string) error {
 		return nil
 	case http.StatusMethodNotAllowed, http.StatusConflict:
 		// Exists — but confirm it is a collection, not a file.
-		if c.isCollection(rel) {
+		if c.isCollection(rel, root) {
 			return nil
 		}
 		return fmt.Errorf("webdav: MKCOL %s: %s (not a collection)", rel, resp.Status)
@@ -247,21 +327,59 @@ func (c *Client) mkcol(rel string) error {
 	return fmt.Errorf("webdav: MKCOL %s: %s", rel, resp.Status)
 }
 
-// isCollection PROPFINDs rel and reports whether it is a collection.
-func (c *Client) isCollection(rel string) bool {
-	resp, err := c.doDepth("PROPFIND", rel, nil, "application/xml", "0")
+// isCollection PROPFINDs rel and reports whether it is a collection. A
+// PROPFIND answers 207 for a plain file as well, so the status code alone
+// cannot tell: only a <resourcetype> carrying <collection/> does. A server that
+// reports no resourcetype at all is taken at its word (the body is
+// inconclusive, not a failure).
+func (c *Client) isCollection(rel string, root bool) bool {
+	var resp *http.Response
+	var err error
+	if root {
+		resp, err = c.doRoot("PROPFIND", rel, nil, "application/xml", "0")
+	} else {
+		resp, err = c.doDepth("PROPFIND", rel, nil, "application/xml", "0")
+	}
 	if err != nil {
 		return false
 	}
-	code := resp.StatusCode
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	return code == http.StatusMultiStatus || code == http.StatusOK
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusMultiStatus && resp.StatusCode != http.StatusOK {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return false
+	}
+	var parsed propfindBody
+	if xml.Unmarshal(data, &parsed) != nil {
+		return true // unparseable body: cannot tell
+	}
+	reported := false
+	for _, r := range parsed.Responses {
+		for _, p := range r.Props {
+			if p.ResourceType == nil {
+				continue
+			}
+			reported = true
+			if p.ResourceType.Collection != nil {
+				return true
+			}
+		}
+	}
+	return !reported
 }
 
-// propfindResponse is one <d:response> of a multistatus body.
+// propfindResponse is one <d:response> of a multistatus body. The resourcetype
+// is what separates a collection from a file (see isCollection); ListDevices
+// only needs the href.
 type propfindResponse struct {
-	Href string `xml:"href"`
+	Href  string `xml:"href"`
+	Props []struct {
+		ResourceType *struct {
+			Collection *struct{} `xml:"collection"`
+		} `xml:"resourcetype"`
+	} `xml:"propstat>prop"`
 }
 
 type propfindBody struct {

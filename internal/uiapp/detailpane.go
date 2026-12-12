@@ -152,7 +152,7 @@ func (d *DetailModel) contentPane(c ui.C, e store.Entry) {
 		if text, truncated, err := ReadTextFilePreview(path); err == nil {
 			ui.Paragraph(c, text, 40)
 			if truncated {
-				ui.Text(c, i18n.T("detail_truncated")).Muted()
+				ui.Text(c, strings.ReplaceAll(i18n.T("detail_truncated"), "{n}", itoa(TextPreviewMaxBytes))).Muted()
 			}
 		} else if d.Open != nil {
 			ui.Text(c, path).Muted()

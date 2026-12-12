@@ -16,7 +16,7 @@ type SensitiveInfo struct {
 
 var (
 	sensitivePhoneRe  = regexp.MustCompile(`(?:\+?86)?[-\s(]*1[3-9]\d{1}[-\s)]*\d{4}[-\s]*\d{4}`)
-	sensitiveIDCardRe = regexp.MustCompile(`\b[1-9]\d{5}[1-9]\d{3}((0\d)|(1[0-2]))(([0|1|2]\d)|3[0-1])\d{3}([0-9Xx])\b`)
+	sensitiveIDCardRe = regexp.MustCompile(`\b[1-9]\d{5}[1-9]\d{3}((0\d)|(1[0-2]))(([012]\d)|3[0-1])\d{3}([0-9Xx])\b`)
 	sensitiveEmailRe  = regexp.MustCompile(`[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}`)
 	sensitiveSecretRe = regexp.MustCompile(`(?i)((?:sk|pk|ghp|gho|github_pat|AIza|AKIA|ya29)[-_][\w\-]{20,}|(?:password|secret|api[_-]?key|access[_-]?key|token|bearer)[\s:=]+[\w\-]{16,})`)
 	sensitiveURLRe    = regexp.MustCompile(`(?i)(?:[a-zA-Z][a-zA-Z0-9+\-.]*://|www\.)\S+`)

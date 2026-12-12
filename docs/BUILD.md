@@ -54,8 +54,10 @@ bash scripts/make-feed.sh --zip --pages --readme --release
 # gh-pages 分支是真空 orphan（只含构建产物，无 master 历史）。
 ```
 
-feed 的公钥（`viva update-keygen` 输出的 public 一行）写进
-`internal/uiapp/update.go` 的 `feedPublicKey`；feed URL 是 `feedURL` 常量
+feed 的公钥是 `update.key`（64 字节 Ed25519 私钥：seed ‖ 公钥）的后 32 字节，
+`scripts/make-feed.sh` 结束时会打印它，并在与 `internal/uiapp/update.go` 的
+`feedPublicKey` 不一致时告警（装好的客户端会忽略用别的密钥签的 feed）；换密钥
+时把它写进 `feedPublicKey`。feed URL 是 `feedURL` 常量
 （`https://xssuper.github.io/xclip/latest.json`，GitHub Pages 的 gh-pages 分支；换域名时改 `feedURL` 常量与 `make-feed.sh` 的 `BASE_URL`）。`update.New` 要求至少一把
 公钥并总是验签——公钥与 feed 不匹配时 `Check` 记日志并保持静默，不崩溃。
 

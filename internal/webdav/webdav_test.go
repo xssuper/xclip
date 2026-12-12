@@ -3,10 +3,12 @@ package webdav
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeServer is an in-memory WebDAV: files map, collections set, and the
@@ -114,6 +116,99 @@ func TestEnsureCollectionsIdempotent(t *testing.T) {
 	// Again: the fake returns 201 for every MKCOL, which is still fine.
 	if err := c.EnsureCollections("devices"); err != nil {
 		t.Fatalf("second MKCOL: %v", err)
+	}
+}
+
+func TestEnsureCollectionsCreatesBasePath(t *testing.T) {
+	f := newFakeServer(t)
+	c := NewClient(f.srv.URL, "", "", "base/sub")
+	if err := c.EnsureCollections("devices", "ops"); err != nil {
+		t.Fatal(err)
+	}
+	// The base path is created segment by segment FROM THE SERVER ROOT, then
+	// the relative collections under it.
+	for _, want := range []string{"base", "base/sub", "base/sub/devices", "base/sub/ops"} {
+		if !f.colls[want] {
+			t.Fatalf("collection %q missing: %v", want, f.colls)
+		}
+	}
+}
+
+func TestMKCOLDistinguishesFileFromCollection(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "MKCOL":
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		case "PROPFIND":
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusMultiStatus)
+			io.WriteString(w, body)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "", "")
+	const file = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response>` +
+		`<d:href>/devices</d:href><d:propstat><d:prop><d:resourcetype/>` +
+		`</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`
+	collection := strings.Replace(file, "<d:resourcetype/>",
+		"<d:resourcetype><d:collection/></d:resourcetype>", 1)
+	// A FILE where the collection should be: the 405 is not "already there".
+	body = file
+	if err := c.EnsureCollections("devices"); err == nil {
+		t.Fatal("a file in place of the collection was accepted")
+	}
+	body = collection
+	if err := c.EnsureCollections("devices"); err != nil {
+		t.Fatalf("collection rejected: %v", err)
+	}
+	// A server that reports no resourcetype at all is inconclusive, not a failure.
+	body = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response>` +
+		`<d:href>/devices/</d:href></d:response></d:multistatus>`
+	if err := c.EnsureCollections("devices"); err != nil {
+		t.Fatalf("inconclusive PROPFIND body rejected: %v", err)
+	}
+}
+
+func TestPutRejectsRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		http.Redirect(w, r, "/target", http.StatusFound)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "", "")
+	// Following the 302 turns the PUT into a bodyless GET and the target's 201
+	// reads as "uploaded" — the snapshot never reached the sync folder.
+	if err := c.Put("head.json", []byte(`{}`)); err == nil {
+		t.Fatal("a 302 was treated as a successful upload")
+	}
+}
+
+func TestCloseCancelsCooldown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "", "")
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Do("GET", "head.json", nil, "")
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	c.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the rate-limit cooldown survived Close")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not cancel the cooldown")
 	}
 }
 

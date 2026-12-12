@@ -4,19 +4,26 @@ import (
 	"bytes"
 	"encoding/json"
 	"image/png"
+	"strings"
 
 	qr "github.com/skip2/go-qrcode"
 
 	"github.com/vivaui/viva/ui"
 )
 
-// qrSize is the rendered code's pixel size (XClip's ConfigShareQr uses 72).
-const qrSize = 72
+// qrModulePx is how many pixels one QR module is drawn at. A negative Encode
+// size makes go-qrcode size the image to the symbol itself (module count ×
+// this), so every module is a crisp square; a fixed pixel size that does not
+// divide the symbol renders modules of uneven widths.
+const qrModulePx = 4
 
 // qrBitmap encodes content as a QR code and returns it as a gfx.Bitmap (the
 // same straight-NRGBA convention thumbs uses, so ui.Image renders it).
-func qrBitmap(content string, size int) (*ui.Bitmap, error) {
-	data, err := qr.Encode(content, qr.Medium, size)
+func qrBitmap(content string, modulePx int) (*ui.Bitmap, error) {
+	if modulePx <= 0 {
+		modulePx = qrModulePx
+	}
+	data, err := qr.Encode(content, qr.Medium, -modulePx)
 	if err != nil {
 		return nil, err
 	}
@@ -106,8 +113,15 @@ func (m *SettingsModel) configQRPanel(c ui.C, id string, qr configQR, titleKey, 
 		ui.Text(c, i18nT("config_qr_reveal_hint")).Muted().FontSize(11)
 		return
 	}
-	if bm, err := qrBitmap(qr.value, qrSize); err == nil {
-		ui.Image(c, *bm)
+	bm, err := qrBitmap(qr.value, qrModulePx)
+	if err != nil {
+		// An over-long payload cannot be encoded: say so, instead of leaving
+		// an empty gap under the reveal button.
+		ui.Text(c, strings.ReplaceAll(i18nT("config_qr_encode_failed"), "{e}", err.Error())).Muted().FontSize(11)
+	} else {
+		// Without a size viva lays an image out at 16×16 and the code is an
+		// unreadable smudge.
+		ui.Image(c, *bm).Size(float32(bm.Width), float32(bm.Height))
 	}
 	ui.Text(c, i18nT(hintKey)).Muted().FontSize(11)
 }

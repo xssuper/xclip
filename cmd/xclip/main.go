@@ -22,14 +22,18 @@ func main() {
 	// shortcut" report can be diagnosed from the log alone. Best-effort — a
 	// failure to open it leaves the console path as-is.
 	if path := startupLogPath(); path != "" {
-		if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
-			defer f.Close()
-			// Write to the file ALONE, not MultiWriter(os.Stderr, f): a GUI exe's
-			// stderr is often an invalid handle, and MultiWriter fails the whole
-			// Write (and so the file too) when any writer errors. The console path
-			// keeps whatever the fault handler prints when a terminal is attached.
-			log.SetOutput(f)
-			log.Printf("=== xclip %s starting, log at %s ===", versionOrDevel(), path)
+		// The data directory does not exist on a first run: without this the
+		// open fails and the very first start leaves no log at all.
+		if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
+			if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+				defer f.Close()
+				// Write to the file ALONE, not MultiWriter(os.Stderr, f): a GUI exe's
+				// stderr is often an invalid handle, and MultiWriter fails the whole
+				// Write (and so the file too) when any writer errors. The console path
+				// keeps whatever the fault handler prints when a terminal is attached.
+				log.SetOutput(f)
+				log.Printf("=== xclip %s starting, log at %s ===", versionOrDevel(), path)
+			}
 		}
 	}
 

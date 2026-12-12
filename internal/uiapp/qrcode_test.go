@@ -6,7 +6,7 @@ import (
 )
 
 func TestQRBitmap(t *testing.T) {
-	bm, err := qrBitmap("https://example.com/share", 128)
+	bm, err := qrBitmap("https://example.com/share", 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -15,6 +15,11 @@ func TestQRBitmap(t *testing.T) {
 	}
 	if bm.Width <= 0 || bm.Height <= 0 {
 		t.Fatalf("bitmap %dx%d", bm.Width, bm.Height)
+	}
+	// A negative Encode size sizes the image to the symbol: every module is
+	// exactly modulePx pixels, so the width is a multiple of it.
+	if bm.Width%4 != 0 || bm.Height%4 != 0 {
+		t.Fatalf("bitmap %dx%d is not a whole number of 4px modules", bm.Width, bm.Height)
 	}
 	if len(bm.Pix) != bm.Width*bm.Height*4 {
 		t.Fatalf("pix len %d for %dx%d", len(bm.Pix), bm.Width, bm.Height)

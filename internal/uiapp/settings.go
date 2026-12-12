@@ -263,7 +263,10 @@ func LoadSettings(s *store.Store) *Settings {
 		st.Persistence = v == "true" || v == "1"
 	}
 	if v, ok, err := s.SettingGet(keyMaxHistory); err == nil && ok {
-		if n := parseIntSafe(v); n > 0 {
+		// 0 is a real value ("no limit", which the hint promises): only a value
+		// that is not a number at all keeps the default. parseIntSafe cannot
+		// tell the two apart — it answers 0 for both.
+		if n, convErr := strconv.Atoi(strings.TrimSpace(v)); convErr == nil && n >= 0 {
 			st.MaxHistory = n
 		}
 	}
@@ -307,10 +310,13 @@ func LoadSettings(s *store.Store) *Settings {
 	if v, ok, err := s.SettingGet(keyQuickPasteModifier); err == nil && ok && v != "" {
 		st.QuickPasteModifier = v
 	}
-	if v, ok, err := s.SettingGet(keyPrivacyKinds); err == nil && ok && v != "" {
+	// An empty stored value is a real choice (every kind switched off), so the
+	// load must not fall back to the defaults: with the guard it did, and the
+	// switches came back on after a restart.
+	if v, ok, err := s.SettingGet(keyPrivacyKinds); err == nil && ok {
 		st.PrivacyKinds = splitCSV(v)
 	}
-	if v, ok, err := s.SettingGet(keyPrivacyCustomRules); err == nil && ok && v != "" {
+	if v, ok, err := s.SettingGet(keyPrivacyCustomRules); err == nil && ok {
 		st.PrivacyCustomRules = splitLines(v)
 	}
 	st.EmojiFavorites = jsonList(s, keyEmojiFavorites)
@@ -359,9 +365,7 @@ func (st *Settings) Save(s *store.Store) {
 	_ = s.SettingSet(keyAutostart, boolText(st.Autostart))
 	_ = s.SettingSet(keyDedup, boolText(st.Dedup))
 	_ = s.SettingSet(keyPersistence, boolText(st.Persistence))
-	if st.MaxHistory > 0 {
-		_ = s.SettingSet(keyMaxHistory, itoa(st.MaxHistory))
-	}
+	_ = s.SettingSet(keyMaxHistory, itoa(st.MaxHistory))
 	_ = s.SettingSet(keyAutoPaste, boolText(st.AutoPaste))
 	_ = s.SettingSet(keySplitView, boolText(st.SplitView))
 	_ = s.SettingSet(keyDeleteAfterPaste, boolText(st.DeleteAfterPaste))
@@ -549,7 +553,19 @@ func NewSettingsModel(s *store.Store, settings *Settings) *SettingsModel {
 // It also clears the declared-snapshot maps: those exist to spot a change
 // BETWEEN paints, and after a rebase the previous paint's values belong to a
 // different Settings object — keeping them would report a phantom edit.
-func (m *SettingsModel) Rebase() {
+//
+// The in-progress text and number buffers are KEPT: the app rebases after the
+// model's own save, and dropping them yanked a half-typed number back to its
+// clamped value and ate the newline that starts a second custom rule.
+// ResetBuffers drops them when the settings were replaced from outside.
+func (m *SettingsModel) Rebase() { m.rebase(false) }
+
+// ResetBuffers drops the in-progress text and number buffers so the next paint
+// re-seeds them from m.Store ("restore defaults" replaces the settings behind
+// the model's back, and a surviving draft would write the old value back).
+func (m *SettingsModel) ResetBuffers() { m.rebase(true) }
+
+func (m *SettingsModel) rebase(dropBuffers bool) {
 	st := m.Store
 	if st == nil {
 		return
@@ -584,9 +600,13 @@ func (m *SettingsModel) Rebase() {
 		m.declared["syncEmoji"] = st.CloudSyncContent.Emoji
 	}
 	// Text/number drafts and the custom-rules buffer follow the store too.
-	m.rulesDraft = strings.Join(st.PrivacyCustomRules, "\n")
-	m.rulesLoaded = true
-	m.numDrafts = nil
+	if dropBuffers || !m.rulesLoaded {
+		m.rulesDraft = strings.Join(st.PrivacyCustomRules, "\n")
+		m.rulesLoaded = true
+	}
+	if dropBuffers {
+		m.numDrafts = nil
+	}
 	m.textDeclared = nil
 }
 
@@ -863,9 +883,18 @@ func importReportLine(rep *imps.Report) string {
 	return line
 }
 
-// transferReportLine renders the XCLIPFR transfer's outcome.
+// transferReportLine renders the XCLIPFR transfer's outcome, in the wording of
+// the direction it ran in (an import reported as an export read as if the
+// library had just been written out).
 func transferReportLine(rep *xfer.Report) string {
-	return i18n.T("secure_transfer_desc_short") + ": " + itoa(rep.Transferred) + " / " + itoa(rep.Excluded)
+	key := "secure_transfer_success_export"
+	if rep.Import {
+		key = "secure_transfer_success_import"
+	}
+	line := i18n.T(key)
+	line = strings.ReplaceAll(line, "{n}", itoa(rep.Transferred))
+	line = strings.ReplaceAll(line, "{x}", itoa(rep.Excluded))
+	return line
 }
 
 // sectionHeader is one settings section's heading: the title plus a hairline

@@ -137,7 +137,7 @@ func sliceOffset(block []byte, utf16LE bool, s, e int) string {
 	}
 	span := block[s:e]
 	if utf16LE {
-		if e%2 != 0 {
+		if s%2 != 0 || e%2 != 0 {
 			return ""
 		}
 		return string(decodeUTF16LE(append([]byte{}, span...)))

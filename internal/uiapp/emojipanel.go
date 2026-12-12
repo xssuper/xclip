@@ -34,6 +34,9 @@ type EmojiPanelModel struct {
 	// AddFromClipboard favours whatever image is on the clipboard now (the app
 	// wires it); without it the favourites page could only remove.
 	AddFromClipboard func() error
+	// AddError is why the last AddFromClipboard failed, shown under the button
+	// (an empty string hides the line).
+	AddError string
 	// OnChange repaints.
 	OnChange func()
 }
@@ -154,20 +157,21 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 			ui.Text(c, i18n.T("emoji_favorites_empty")).Muted()
 			// AddFavorite had no production caller, so a new user's favourites
 			// page stayed empty forever: give them a way to add one.
-			if m.AddFromClipboard != nil && ui.Button(c, i18n.T("emoji_favourite_clipboard")).Ghost().Clicked() {
-				if err := m.AddFromClipboard(); err == nil && m.OnChange != nil {
-					m.OnChange()
+			if m.AddFromClipboard != nil {
+				if ui.Button(c, i18n.T("emoji_favourite_clipboard")).Ghost().Clicked() {
+					m.addFromClipboard()
 				}
+				m.addErrorLine(c)
 			}
 		})
 		return
 	}
 	// With favourites present, the same action stays reachable from the header.
-	if m.AddFromClipboard != nil &&
-		ui.Button(c, i18n.T("emoji_favourite_clipboard")).Ghost().Clicked() {
-		if err := m.AddFromClipboard(); err == nil && m.OnChange != nil {
-			m.OnChange()
+	if m.AddFromClipboard != nil {
+		if ui.Button(c, i18n.T("emoji_favourite_clipboard")).Ghost().Clicked() {
+			m.addFromClipboard()
 		}
+		m.addErrorLine(c)
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Grid(c, 64).Gap(6).Children(func() {
@@ -180,8 +184,10 @@ func (m *EmojiPanelModel) favoritesPage(c ui.C) {
 				// of identical 🖼 placeholders told you nothing about which
 				// image was which. A button with children keeps the click.
 				cell := ui.Button(c, "").Ghost().Tooltip(path)
-				if bm, err := thumbs.Thumbnail(path, 56); err == nil {
-					cell.Children(func() { ui.Image(c, bm) })
+				if bm, err := thumbs.Thumbnail(path, favoriteThumbPx); err == nil {
+					// Without a size viva lays an image out at 16×16: the
+					// grid showed smudges in 64px cells.
+					cell.Children(func() { ui.Image(c, bm).Size(favoriteThumbPx, favoriteThumbPx) })
 				} else {
 					cell.Children(func() { ui.Text(c, "🖼") })
 				}
@@ -222,6 +228,34 @@ func groupLabel(name string) string {
 		return i18n.T(key)
 	}
 	return name
+}
+
+// favoriteThumbPx is the favourite grid's thumbnail size (the 64px cells
+// minus their padding).
+const favoriteThumbPx = 56
+
+// addFromClipboard favourites the clipboard's image, keeping a failure on the
+// model: clicking the button with text on the clipboard used to do nothing at
+// all, with no hint why.
+func (m *EmojiPanelModel) addFromClipboard() {
+	if m.AddFromClipboard == nil {
+		return
+	}
+	if err := m.AddFromClipboard(); err != nil {
+		m.AddError = strings.ReplaceAll(i18n.T("emoji_favourite_clipboard_failed"), "{e}", err.Error())
+		return
+	}
+	m.AddError = ""
+	if m.OnChange != nil {
+		m.OnChange()
+	}
+}
+
+// addErrorLine shows why the last add failed, if one did.
+func (m *EmojiPanelModel) addErrorLine(c ui.C) {
+	if m.AddError != "" {
+		ui.Text(c, m.AddError).Muted().FontSize(11)
+	}
 }
 
 func (m *EmojiPanelModel) insertFileFavorite(path string) {
