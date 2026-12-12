@@ -152,9 +152,7 @@ func (a *App) wireNetwork() {
 				},
 				OpenMqtt: openMQTTFor(secrets.E2EKey),
 			})
-			if scope, ok := mqttsvc.WebDAVScope(a.settings.CloudSyncURL, a.settings.CloudSyncUser, a.settings.CloudSyncBasePath); ok {
-				handler.SetScope(scope)
-			}
+			handler.SetScope(a.syncScope())
 			handler.SetOwnTopic(a.settings.MqttTopic)
 			client.OnMessage(handler.Message)
 			// Every connection (the first and every reconnect) carries the
@@ -263,7 +261,10 @@ func (a *App) publishNotice(deviceID string) {
 	if a.MQTT == nil || a.settings == nil {
 		return
 	}
-	scope, ok := mqttsvc.WebDAVScope(a.settings.CloudSyncURL, a.settings.CloudSyncUser, a.settings.CloudSyncBasePath)
+	// A notice carries the scope and the receiving side compares it, so a device
+	// without a WebDAV location publishes nothing: every peer would refuse the
+	// notice for want of a scope to match, and the silence read as a dead broker.
+	scope, ok := a.syncScopeOK()
 	if !ok {
 		return
 	}
@@ -273,6 +274,22 @@ func (a *App) publishNotice(deviceID string) {
 	}
 	topic := mqttsvc.NotificationTopic(a.settings.MqttTopic)
 	_ = a.MQTT.Publish(topic, payload, 1, false)
+}
+
+// syncScope is the digest of the device's WebDAV location, which is what a
+// sync notice matches: every peer that syncs to the same place carries the
+// same scope, and one that has no WebDAV URL has none to carry.
+func (a *App) syncScope() string {
+	scope, _ := a.syncScopeOK()
+	return scope
+}
+
+// syncScopeOK reports whether the device has a WebDAV location to sync to.
+func (a *App) syncScopeOK() (string, bool) {
+	if a.settings == nil {
+		return "", false
+	}
+	return mqttsvc.WebDAVScope(a.settings.CloudSyncURL, a.settings.CloudSyncUser, a.settings.CloudSyncBasePath)
 }
 
 // deviceID is the anonymous per-install id (XClip's app.anon_id): derived
