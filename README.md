@@ -30,8 +30,8 @@ Ditto / Maccy 导入、XCLIPFR 导出 / 导入。
 
 | 平台 | 文件 |
 |---|---|
-| Windows（安装版，NSIS） | [xclip-0.2.4-windows-amd64-setup.exe](https://xssuper.github.io/xclip/xclip-0.2.4-windows-amd64-setup.exe) |
-| Windows（便携版，zip） | [xclip-0.2.4-windows-amd64.zip](https://xssuper.github.io/xclip/xclip-0.2.4-windows-amd64.zip) |
+| Windows（安装版，NSIS） | [xclip-0.2.5-windows-amd64-setup.exe](https://xssuper.github.io/xclip/xclip-0.2.5-windows-amd64-setup.exe) |
+| Windows（便携版，zip） | [xclip-0.2.5-windows-amd64.zip](https://xssuper.github.io/xclip/xclip-0.2.5-windows-amd64.zip) |
 
 自动更新走签名 feed，无需手动换包。
 
