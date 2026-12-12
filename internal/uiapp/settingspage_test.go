@@ -354,7 +354,6 @@ func TestSettingsClipboardGroup(t *testing.T) {
 		i18n.T("auto_paste"),
 		i18n.T("sound_effects"),
 		i18n.T("paste_sound"),
-		i18n.T("sound_mute"),
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("clipboard group missing %q (have %s)", want, truncateForTest(joined, 600))

@@ -4,28 +4,6 @@ import (
 	"testing"
 )
 
-func TestSoundVolumeFromSetting(t *testing.T) {
-	cases := []struct {
-		in   string
-		want float64
-	}{
-		{"1.0", 1.0},
-		{"0.5", 0.5},
-		{"80", 0.8},  // legacy 0-100 percentage
-		{"100", 1.0}, // legacy full
-		{"0", 0.0},
-		{"", 1.0},    // empty → default
-		{"abc", 1.0}, // unparseable → default
-		{"-5", 0.0},  // clamped at 0
-		{"250", 1.0}, // >100 clamped to 100 then /100
-	}
-	for _, c := range cases {
-		if got := soundVolumeFromSetting(c.in); got != c.want {
-			t.Errorf("soundVolumeFromSetting(%q) = %v, want %v", c.in, got, c.want)
-		}
-	}
-}
-
 func TestPlaySoundRespectsSwitches(t *testing.T) {
 	// Inject a recording sounder.
 	var played []int
@@ -33,62 +11,62 @@ func TestPlaySoundRespectsSwitches(t *testing.T) {
 	t.Cleanup(func() { playSound = oldPlay })
 	playSound = func(s soundArg) error { played = append(played, int(s)); return nil }
 
-	mk := func(enabled, paste bool, vol float64) *App {
+	// Each switch gates exactly its own sound: neither needs the other, so
+	// "no sound at all" is what turning both off says (which is all a mute
+	// switch would have added, and the volume it drove changed nothing).
+	mk := func(enabled, paste bool) *App {
 		a := &App{}
-		a.settings = &Settings{SoundEnabled: enabled, SoundPasteEnabled: paste, SoundVolume: vol}
+		a.settings = &Settings{SoundEnabled: enabled, SoundPasteEnabled: paste}
 		return a
 	}
 
-	// Master switch off → nothing.
+	// Copy off → the copy sound is silent, the paste sound still plays.
 	played = nil
-	mk(false, true, 1.0).playCopySound()
-	mk(false, true, 1.0).playPasteSound()
-	if len(played) != 0 {
-		t.Fatalf("master off played %v", played)
+	mk(false, true).playCopySound()
+	mk(false, true).playPasteSound()
+	if len(played) != 1 {
+		t.Fatalf("copy off: played %v, want one (paste)", played)
 	}
 
-	// Volume 0 → nothing.
+	// Paste off → the paste sound is silent, the copy sound still plays.
 	played = nil
-	mk(true, true, 0).playCopySound()
-	mk(true, true, 0).playPasteSound()
-	if len(played) != 0 {
-		t.Fatalf("volume 0 played %v", played)
-	}
-
-	// Paste switch off → copy plays, paste doesn't.
-	played = nil
-	mk(true, false, 1.0).playCopySound()
-	mk(true, false, 1.0).playPasteSound()
+	mk(true, false).playCopySound()
+	mk(true, false).playPasteSound()
 	if len(played) != 1 {
 		t.Fatalf("paste off: played %v, want one (copy)", played)
 	}
 
-	// Both on → both play.
+	// Both on → both play; both off → nothing.
 	played = nil
-	mk(true, true, 0.5).playCopySound()
-	mk(true, true, 0.5).playPasteSound()
+	mk(true, true).playCopySound()
+	mk(true, true).playPasteSound()
 	if len(played) != 2 {
 		t.Fatalf("both on: played %v, want two", played)
+	}
+	played = nil
+	mk(false, false).playCopySound()
+	mk(false, false).playPasteSound()
+	if len(played) != 0 {
+		t.Fatalf("both off played %v", played)
 	}
 }
 
 func TestSoundSettingsPersist(t *testing.T) {
 	s := openTmpStore(t)
 	st := LoadSettings(s)
-	if !st.SoundEnabled || !st.SoundPasteEnabled || st.SoundVolume != 1.0 {
-		t.Fatalf("defaults: enabled=%v paste=%v vol=%v", st.SoundEnabled, st.SoundPasteEnabled, st.SoundVolume)
+	if !st.SoundEnabled || !st.SoundPasteEnabled {
+		t.Fatalf("defaults: copy=%v paste=%v, want both on", st.SoundEnabled, st.SoundPasteEnabled)
 	}
 	st.SoundEnabled = false
-	st.SoundPasteEnabled = false
-	st.SoundVolume = 0.3
+	st.SoundPasteEnabled = true
 	st.Save(s)
 	back := LoadSettings(s)
-	if back.SoundEnabled || back.SoundPasteEnabled || back.SoundVolume != 0.3 {
-		t.Fatalf("round-trip: enabled=%v paste=%v vol=%v", back.SoundEnabled, back.SoundPasteEnabled, back.SoundVolume)
+	if back.SoundEnabled || !back.SoundPasteEnabled {
+		t.Fatalf("round-trip: copy=%v paste=%v", back.SoundEnabled, back.SoundPasteEnabled)
 	}
-	// Legacy percentage in the store reads as 0-1.
+	// A legacy volume row is ignored: the platform sound has no volume.
 	_ = s.SettingSet("app.sound_volume", "80")
-	if v := soundVolumeFromSetting("80"); v != 0.8 {
-		t.Fatalf("legacy 80 = %v", v)
+	if back := LoadSettings(s); back.SoundEnabled || !back.SoundPasteEnabled {
+		t.Fatalf("the legacy row changed the switches: copy=%v paste=%v", back.SoundEnabled, back.SoundPasteEnabled)
 	}
 }

@@ -296,9 +296,11 @@ func TestClearHistoryReportsNone(t *testing.T) {
 	}
 }
 
-// TestSoundMuteSwitch: the 0-100 volume field had no effect at all (the
-// platform sound API takes no volume), so the setting is now on or off.
-func TestSoundMuteSwitch(t *testing.T) {
+// TestSoundSwitchesAreIndependent: the two sound switches each gate exactly
+// the sound they name. 复制提示音 used to be a master switch (it silenced the
+// paste sound too) and a third "静音" switch repeated what turning both off
+// says, so there were three controls for two sounds.
+func TestSoundSwitchesAreIndependent(t *testing.T) {
 	defer i18n.Set(i18n.ZH)
 	s, err := store.Open("")
 	if err != nil {
@@ -306,31 +308,48 @@ func TestSoundMuteSwitch(t *testing.T) {
 	}
 	defer s.Close()
 	st := LoadSettings(s)
-	if st.SoundVolume != 1.0 {
-		t.Fatalf("default volume = %v, want 1", st.SoundVolume)
+	if !st.SoundEnabled || !st.SoundPasteEnabled {
+		t.Fatalf("both sounds should default on: copy=%v paste=%v", st.SoundEnabled, st.SoundPasteEnabled)
 	}
 	m := NewSettingsModel(s, st)
-	driver := openSettingsOn(t, m, settingsTabClipboard, 6000)
-	if !clickHit(t, driver, i18n.T("sound_mute")) {
-		t.Fatal("mute switch missing")
+	driver := openSettingsOn(t, m, settingsTabClipboard, 0)
+
+	for _, flip := range []struct {
+		label string
+		check func() bool
+	}{
+		{i18n.T("sound_effects"), func() bool { return st.SoundEnabled }},
+		{i18n.T("paste_sound"), func() bool { return st.SoundPasteEnabled }},
+	} {
+		if !clickHit(t, driver, flip.label) {
+			t.Fatalf("%q switch missing", flip.label)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if flip.check() {
+			t.Fatalf("%q did not switch off", flip.label)
+		}
 	}
-	if err := driver.Paint(); err != nil {
-		t.Fatal(err)
+	// Both switched off independently, and neither switch needs the other.
+	if st.SoundEnabled || st.SoundPasteEnabled {
+		t.Fatalf("copy=%v paste=%v, want both off", st.SoundEnabled, st.SoundPasteEnabled)
 	}
-	if st.SoundVolume != 0 {
-		t.Fatalf("muted volume = %v, want 0", st.SoundVolume)
+	back := LoadSettings(s)
+	if back.SoundEnabled || back.SoundPasteEnabled {
+		t.Fatalf("the switches did not persist: copy=%v paste=%v", back.SoundEnabled, back.SoundPasteEnabled)
 	}
-	if back := LoadSettings(s); back.SoundVolume != 0 {
-		t.Fatalf("the mute did not persist: %v", back.SoundVolume)
+	// Two sounds, two controls: the mute switch is gone. A missing key would
+	// make i18n.T return the key itself and the check below pass vacuously, so
+	// the page's sound switches are counted instead.
+	switches := 0
+	for _, label := range []string{i18n.T("sound_effects"), i18n.T("paste_sound")} {
+		if clickHit(t, driver, label) {
+			switches++
+		}
 	}
-	if !clickHit(t, driver, i18n.T("sound_mute")) {
-		t.Fatal("mute switch missing on the second pass")
-	}
-	if err := driver.Paint(); err != nil {
-		t.Fatal(err)
-	}
-	if st.SoundVolume != 1 {
-		t.Fatalf("unmuted volume = %v, want 1", st.SoundVolume)
+	if switches != 2 {
+		t.Fatalf("found %d of the two sound switches", switches)
 	}
 }
 
@@ -353,8 +372,6 @@ func TestResetBuffersClearsDrafts(t *testing.T) {
 	m.recordingHotkey = "open"
 	m.hotkeyConflict = "open"
 	m.numDrafts = map[string]string{"max_history": "9"}
-	m.soundMuted = true
-	m.muteSeeded = true
 	m.e2eError = "boom"
 	m.autostartError = "boom"
 	m.ClearReport = "cleared"
@@ -373,7 +390,7 @@ func TestResetBuffersClearsDrafts(t *testing.T) {
 	if m.recordingHotkey != "" || m.hotkeyConflict != "" {
 		t.Fatal("the recording state survived the reset")
 	}
-	if m.numDrafts != nil || m.muteSeeded || m.pendingApply || len(m.pendingSecrets) != 0 {
+	if m.numDrafts != nil || m.pendingApply || len(m.pendingSecrets) != 0 {
 		t.Fatal("an in-progress edit survived the reset")
 	}
 	if m.e2eError != "" || m.autostartError != "" || m.ClearReport != "" || m.TransferPasswordDraft != "" {

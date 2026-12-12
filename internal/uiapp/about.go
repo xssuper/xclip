@@ -143,7 +143,6 @@ func resetDefaults(st *Settings) {
 	st.CaptureRichText = false
 	st.SoundEnabled = true
 	st.SoundPasteEnabled = true
-	st.SoundVolume = 1.0
 	st.EdgeDocking = false
 	// The sync surface goes with them: a reset that left the WebDAV and MQTT
 	// configuration in place would keep syncing after "restore defaults".

@@ -46,7 +46,6 @@ const (
 	keyEmojiFavorites      = "app.emoji_favorites"
 	keySoundEnabled        = "app.sound_enabled"
 	keySoundPasteEnabled   = "app.sound_paste_enabled"
-	keySoundVolume         = "app.sound_volume"
 	keyEdgeDocking         = "app.edge_docking"
 	keyTheme               = "app.theme"
 	keySettingsTab         = "app.settings_tab"
@@ -166,11 +165,12 @@ type Settings struct {
 	CaptureFiles        bool     // capture file copies
 	CaptureRichText     bool     // capture HTML alongside text
 	EmojiFavorites      []string // favourite image paths (settings JSON + emoji_favorites/)
-	// P5 sound: master switch, paste-specific switch, and 0-1 volume
-	// (app.sound_volume stores a raw number; >1 is an old 0-100 percentage).
+	// P5 sound: one switch per sound, independent of each other. A 0-1 volume
+	// and the mute switch it drove are gone: the platform sound API takes no
+	// volume, so neither ever changed anything audible, and a mute said the
+	// same thing as switching both sounds off.
 	SoundEnabled      bool
 	SoundPasteEnabled bool
-	SoundVolume       float64
 	// Theme is the look mode: "auto" (follow the system), "light" or "dark"
 	// (P4). Anything else normalizes to "auto".
 	Theme string
@@ -231,7 +231,6 @@ func LoadSettings(s *store.Store) *Settings {
 		PrivacyKinds:        splitCSV(defaultPrivacyKinds),
 		SoundEnabled:        true,
 		SoundPasteEnabled:   true,
-		SoundVolume:         1.0,
 	}
 	if v, ok, err := s.SettingGet(keyLanguage); err == nil && ok && v != "" {
 		st.Language = v
@@ -287,9 +286,6 @@ func LoadSettings(s *store.Store) *Settings {
 	}
 	if v, ok, err := s.SettingGet(keySoundPasteEnabled); err == nil && ok {
 		st.SoundPasteEnabled = v == "true" || v == "1"
-	}
-	if v, ok, err := s.SettingGet(keySoundVolume); err == nil && ok && v != "" {
-		st.SoundVolume = soundVolumeFromSetting(v)
 	}
 	if v, ok, err := s.SettingGet(keyEdgeDocking); err == nil && ok {
 		st.EdgeDocking = v == "true" || v == "1"
@@ -396,7 +392,6 @@ func (st *Settings) Save(s *store.Store) {
 	}
 	_ = s.SettingSet(keySoundEnabled, boolText(st.SoundEnabled))
 	_ = s.SettingSet(keySoundPasteEnabled, boolText(st.SoundPasteEnabled))
-	_ = s.SettingSet(keySoundVolume, strconv.FormatFloat(st.SoundVolume, 'f', -1, 64))
 	_ = s.SettingSet(keyEdgeDocking, boolText(st.EdgeDocking))
 	_ = s.SettingSet(keyCloudSyncEnabled, boolText(st.CloudSyncEnabled))
 	_ = s.SettingSet(keyCloudSyncURL, st.CloudSyncURL)
@@ -473,10 +468,6 @@ type SettingsModel struct {
 	// qrCache holds the encoded share codes by payload, so a revealed code is
 	// encoded once instead of on every repaint.
 	qrCache map[string]*ui.Bitmap
-	// soundMuted mirrors SoundVolume <= 0 for the mute switch: the platform
-	// sound API takes no volume, so the setting is on (silent) or off.
-	soundMuted bool
-	muteSeeded bool
 	// webdavPassDraft and mqttPassDraft are the password inputs' text; the
 	// passwords themselves live in the OS secret store (SaveSecrets).
 	webdavPassDraft string
@@ -642,9 +633,7 @@ func (m *SettingsModel) rebase(dropBuffers bool) {
 		m.declared["syncImage"] = st.CloudSyncContent.Image
 		m.declared["syncFile"] = st.CloudSyncContent.FilePath
 	}
-	// The mute switch mirrors the stored volume, and the strip shows the page
-	// the store names.
-	m.muteSeeded = false
+	// The strip shows the page the store names.
 	m.Tab = settingsTabOf(st.Tab)
 	// Text/number drafts and the custom-rules buffer follow the store too.
 	if dropBuffers || !m.rulesLoaded {
@@ -903,9 +892,6 @@ func (m *SettingsModel) clipboardTab(c ui.C) {
 		changed = true
 	}
 	switchRow(c, &m.Store.SoundPasteEnabled, i18n.T("paste_sound"), i18n.T("paste_sound_hint"))
-	if m.soundMuteRow(c) {
-		changed = true
-	}
 
 	if changed {
 		// A control on this page changed: the fields the user was still
@@ -1144,29 +1130,6 @@ func settingsTabReachable(m *SettingsModel, tab string) bool {
 		return m.OpenDataFolder != nil || m.OpenImport != nil || m.OpenAbout != nil || m.ClearHistory != nil
 	}
 	return true
-}
-
-// soundMuteRow is the mute switch. The platform sound API takes no volume, so
-// the 0–100 field it replaces never changed anything audible: the setting is
-// on (silent) or off (the normal system sound).
-func (m *SettingsModel) soundMuteRow(c ui.C) bool {
-	if !m.muteSeeded {
-		m.soundMuted = m.Store.SoundVolume <= 0
-		m.declared["soundMute"] = m.soundMuted
-		m.muteSeeded = true
-	}
-	changed := false
-	if m.toggle("soundMute", &m.soundMuted, func() {
-		if m.soundMuted {
-			m.Store.SoundVolume = 0
-		} else {
-			m.Store.SoundVolume = 1
-		}
-	}) {
-		changed = true
-	}
-	switchRow(c, &m.soundMuted, i18n.T("sound_mute"), i18n.T("sound_mute_hint"))
-	return changed
 }
 
 // importReportLine renders the Ditto import's outcome (XClip's
