@@ -39,7 +39,7 @@ func TestE2EP5Sound(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	session := p5Session(t, m.Page, "设置", 640, 2400)
+	session := p5Session(t, m.Page, "设置", 640, 3200)
 	// Flip the sound switch and confirm it persisted. The switch is labelled
 	// sound_effects; click its hit.
 	before := st.SoundEnabled
@@ -86,7 +86,7 @@ func TestE2EP5QR(t *testing.T) {
 	st.CloudSyncURL = "https://dav.example/"
 	st.CloudSyncUser = "u"
 	m := NewSettingsModel(s, st)
-	session := p5Session(t, m.Page, "设置", 640, 4000)
+	session := p5Session(t, m.Page, "设置", 640, 6000)
 	// Reveal the WebDAV share code: find its hit and click it (ClickLabel only
 	// matches reachable controls; the settings page is long).
 	hit, ok := session.Hit(i18n.T("config_qr_reveal"))
@@ -128,7 +128,7 @@ func TestE2EP5ImportReport(t *testing.T) {
 	}
 	// 2400px stopped reaching the data group once the sync sections landed
 	// (the page grows with every setting); the other settings tests use 4000.
-	session := p5Session(t, m.Page, "设置", 640, 4000)
+	session := p5Session(t, m.Page, "设置", 640, 6000)
 	if !session.HasText("Ditto.db") {
 		t.Fatalf("import report missing; texts=%q", session.Texts())
 	}
@@ -147,7 +147,7 @@ func TestE2EP5Accessibility(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	session := p5Session(t, m.Page, "设置", 640, 2400)
+	session := p5Session(t, m.Page, "设置", 640, 3200)
 	_ = time.Now
 	for _, hit := range session.Snapshot().Hits {
 		if hit.Role == gfx.RoleButton && hit.Label == "" {

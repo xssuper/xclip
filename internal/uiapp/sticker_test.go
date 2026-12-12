@@ -10,7 +10,9 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"xclip/internal/i18n"
 	"xclip/internal/store"
+	"xclip/internal/xfer"
 )
 
 func openStickerWindow(t *testing.T, m *StickerModel) *app.Driver {
@@ -102,5 +104,111 @@ func TestStickerOnlyForImages(t *testing.T) {
 	// the window: stickerBitmap resolves an image, not a text entry.
 	if stickerBitmap(store.Entry{ContentType: "text", Content: "x"}) != nil {
 		t.Fatal("a text entry resolved a sticker bitmap")
+	}
+}
+
+// transferTestApp builds a headless App for the secure-transfer paths: a real
+// store, a main model to refresh, and no sleep prevention.
+func transferTestApp(t *testing.T) *App {
+	t.Helper()
+	s := openTmpStore(t)
+	a := &App{Store: s, main: &MainModel{Store: s}}
+	oldPrevent := preventSleep
+	t.Cleanup(func() { preventSleep = oldPrevent })
+	preventSleep = func(string) (func(), error) { return func() {}, nil }
+	return a
+}
+
+// stubTransferPickers replaces both native dialogs for one test.
+func stubTransferPickers(t *testing.T,
+	save func(app.SaveFileOptions) (string, error),
+	open func(app.OpenFileOptions) ([]string, error),
+) {
+	t.Helper()
+	oldSave, oldOpen := saveFilePicker, openFilesPicker
+	t.Cleanup(func() { saveFilePicker, openFilesPicker = oldSave, oldOpen })
+	saveFilePicker, openFilesPicker = save, open
+}
+
+// TestTransferEmptyPasswordWarnsAndOpensNoPicker: an empty password used to
+// return in silence, and on the import path only AFTER the file picker had
+// already been shown. It now warns and opens nothing.
+func TestTransferEmptyPasswordWarnsAndOpensNoPicker(t *testing.T) {
+	a := transferTestApp(t)
+	picked := false
+	stubTransferPickers(t,
+		func(app.SaveFileOptions) (string, error) { picked = true; return "", nil },
+		func(app.OpenFileOptions) ([]string, error) { picked = true; return nil, nil },
+	)
+	a.transferReport = &xfer.Report{Transferred: 7}
+	a.transferWarn = "stale warning"
+
+	a.exportData("")
+	a.pickImportFile("")
+	a.importData(filepath.Join(t.TempDir(), "x.xclipfr"), "")
+
+	if picked {
+		t.Fatal("an empty password still opened a picker")
+	}
+	want := i18n.T("secure_transfer_password_required")
+	if want == "" {
+		t.Fatal("the warning key resolves to an empty string")
+	}
+	if a.transferWarn != want {
+		t.Fatalf("warning = %q, want %q", a.transferWarn, want)
+	}
+	if a.transferReport != nil {
+		t.Fatalf("the stale report survived: %+v", a.transferReport)
+	}
+}
+
+// TestTransferCancelledPickerClearsPreviousReport: a cancelled picker used to
+// leave the previous transfer's report and warning on screen.
+func TestTransferCancelledPickerClearsPreviousReport(t *testing.T) {
+	a := transferTestApp(t)
+	stubTransferPickers(t,
+		func(app.SaveFileOptions) (string, error) { return "", nil },    // cancelled
+		func(app.OpenFileOptions) ([]string, error) { return nil, nil }, // cancelled
+	)
+	a.transferReport = &xfer.Report{Transferred: 7}
+	a.transferWarn = "stale warning"
+	a.exportData("correct-horse-battery")
+	if a.transferReport != nil || a.transferWarn != "" {
+		t.Fatalf("cancelled export kept the old outcome: %+v %q", a.transferReport, a.transferWarn)
+	}
+	a.transferReport = &xfer.Report{Transferred: 7}
+	a.transferWarn = "stale warning"
+	a.pickImportFile("correct-horse-battery")
+	if a.transferReport != nil || a.transferWarn != "" {
+		t.Fatalf("cancelled import kept the old outcome: %+v %q", a.transferReport, a.transferWarn)
+	}
+}
+
+// TestTransferExportStillReports: the guard must not swallow the happy path.
+func TestTransferExportStillReports(t *testing.T) {
+	a := transferTestApp(t)
+	if _, err := a.Store.Insert(&store.Entry{
+		ContentType: "text", Content: "exported text", Preview: "exported text",
+		SourceApp: "t", Timestamp: 1, CreatedAt: 1, SortAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.xclipfr")
+	stubTransferPickers(t,
+		func(app.SaveFileOptions) (string, error) { return path, nil },
+		func(app.OpenFileOptions) ([]string, error) { return nil, nil },
+	)
+	a.exportData("correct-horse-battery")
+	if a.transferReport == nil {
+		t.Fatal("a successful export reported nothing")
+	}
+	if a.transferReport.Transferred != 1 {
+		t.Fatalf("transferred = %d, want 1", a.transferReport.Transferred)
+	}
+	if a.transferWarn != "" {
+		t.Fatalf("warning = %q after a clean export", a.transferWarn)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("archive not written: %v", err)
 	}
 }

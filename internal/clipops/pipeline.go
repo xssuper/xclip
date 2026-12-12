@@ -77,11 +77,22 @@ func (p *Pipeline) snapshot() policies {
 	return policies{p.Dedup, p.Persistent, p.MaxHistory, p.Privacy}
 }
 
-// ApplySettings replaces the capture policies (the settings page's save path).
+// ApplySettings replaces the capture policies (the settings page's save path)
+// and applies a lowered history cap at once: trim used to run only in the
+// insert path, so lowering 记录上限 in Settings left the excess rows in the
+// store until the next capture.
 func (p *Pipeline) ApplySettings(dedup, persistent bool, maxHistory int, privacy SensitiveInfo) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.Dedup, p.Persistent, p.MaxHistory, p.Privacy = dedup, persistent, maxHistory, privacy
+	p.mu.Unlock()
+	// Trim outside the lock: trim takes no lock of its own (it only talks to
+	// the store and deletes attachment files), and holding p.mu across a
+	// multi-row DELETE would stall the watcher's captures behind it.
+	// TrimTo is a no-op when the store already holds at most maxHistory rows,
+	// so a raised or unchanged cap deletes nothing.
+	if p.Store != nil {
+		p.trim(maxHistory)
+	}
 }
 
 // Capture runs one clipboard event through the pipeline. merged reports

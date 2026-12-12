@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"xclip/internal/store"
@@ -16,7 +17,7 @@ import (
 // key panel (input + fingerprint) and the sync status line.
 func TestSyncGroupRenders(t *testing.T) {
 	m, s := newSettingsForP3(t)
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	joined := strings.Join(pageText(driver.Snapshot()), "|")
 	for _, want := range []string{
 		i18nT("sync_settings_group"),
@@ -84,7 +85,7 @@ func TestSyncStatusLineShowsEngine(t *testing.T) {
 	m.SyncStatus = func() syncStatusView {
 		return syncStatusView{State: "idle", LastSyncAt: 1_700_000_000_000, Uploaded: 3, Received: 5}
 	}
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	joined := strings.Join(pageText(driver.Snapshot()), "|")
 	if !strings.Contains(joined, "↑3") || !strings.Contains(joined, "↓5") {
 		t.Fatalf("status counts missing: %s", truncateForTest(joined, 400))
@@ -153,7 +154,7 @@ func pageText(snap app.Snapshot) []string {
 
 func TestSyncGroupPasswordField(t *testing.T) {
 	m, s := newSettingsForP3(t)
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	// The password fields render (Secure hits carry the labels).
 	joined := strings.Join(pageText(driver.Snapshot()), "|")
 	if !strings.Contains(joined, i18nT("cloud_sync_webdav_password")) {
@@ -162,7 +163,9 @@ func TestSyncGroupPasswordField(t *testing.T) {
 	if !strings.Contains(joined, i18nT("mqtt_password")) {
 		t.Fatal("mqtt password field missing")
 	}
-	// Type into the WebDAV password field and verify the secret persists.
+	// Type into the WebDAV password field and verify the secret persists — but
+	// only once the edit is committed (Enter), so a half-typed password never
+	// reaches the OS secret store or rebuilds the sync engine.
 	for _, h := range driver.Snapshot().Hits {
 		if h.Label == i18nT("cloud_sync_webdav_password") && !h.IsLabel && h.Secure {
 			b := h.Bounds
@@ -178,6 +181,15 @@ func TestSyncGroupPasswordField(t *testing.T) {
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
+	if got := LoadSecrets().WebDAVPassword; got != "" {
+		t.Fatalf("an uncommitted password reached the secret store: %q", got)
+	}
+	if err := driver.Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
 	if got := LoadSecrets().WebDAVPassword; got != "app-pass" {
 		t.Fatalf("webdav password = %q, want app-pass", got)
 	}
@@ -185,13 +197,24 @@ func TestSyncGroupPasswordField(t *testing.T) {
 }
 
 func TestContentPrefsSwitchesPersist(t *testing.T) {
-	// The review's important #8: the four 同步内容 switches wrote the
-	// binding with no changed flag, so a widening never persisted and the
-	// engine never re-pulled. Each flip must save.
+	// The review's important #8: the 同步内容 switches wrote the binding with
+	// no changed flag, so a widening never persisted and the engine never
+	// re-pulled. Each flip must save. They are inert while the group is off
+	// (the master switch gates them, like the privacy kinds), so it goes on
+	// first.
 	m, s := newSettingsForP3(t)
 	var saved int
 	m.OnSave = func() { saved++ }
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
+	if !clickHit(t, driver, i18nT("cloud_sync_enable")) {
+		t.Fatal("cloud sync switch missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Store.CloudSyncEnabled {
+		t.Fatal("cloud sync did not turn on")
+	}
 	if !m.Store.CloudSyncContent.Image {
 		t.Fatal("image should default on")
 	}

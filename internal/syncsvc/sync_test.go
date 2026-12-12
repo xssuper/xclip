@@ -347,6 +347,9 @@ func TestSettingsSyncEligible(t *testing.T) {
 	if settingSyncEligible("e2e_key") {
 		t.Fatal("the key should not sync")
 	}
+	if settingSyncEligible("e2e_key_fingerprint") {
+		t.Fatal("the key fingerprint should not sync: it is derived from a secret that never leaves the device")
+	}
 	if settingSyncEligible("mqtt_client_id") {
 		t.Fatal("the client id should not sync")
 	}
@@ -1021,5 +1024,107 @@ func TestPullOpsRetriesFailedHydration(t *testing.T) {
 	entries, _, _ := s.List(store.ListFilter{Limit: 10})
 	if len(entries) != 0 {
 		t.Fatalf("unhydrated item was stored: %+v", entries)
+	}
+}
+
+// TestPullSettingsNotifiesApp: a pull that writes a peer's settings has to
+// tell the running app to reload them (hotkeys, theme, pipeline, language
+// otherwise stay stale and the next local save writes the stale in-memory
+// struct back over the peer's values). It fires once per changing pull and
+// stays silent when nothing changed.
+func TestPullSettingsNotifiesApp(t *testing.T) {
+	f := newFakeDAV(t)
+	ea, sa := testEngine(t, f, "dev-a")
+	eb, sb := testEngine(t, f, "dev-b")
+	if err := sa.SettingSet("app.language", "en"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ea.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	// dev-a changes the setting again and forces a snapshot: the change is
+	// stamped at dev-a's clock, so dev-b's pull adopts it.
+	if err := sa.SettingSet("app.language", "fr"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ea.SyncOnce(true); err != nil {
+		t.Fatal(err)
+	}
+
+	applied := 0
+	eb.cfg.OnSettingsApplied = func() { applied++ }
+	if _, err := eb.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 {
+		t.Fatalf("callback fired %d times, want exactly 1 after a pull that changed settings", applied)
+	}
+	if v, ok, _ := sb.SettingGet("app.language"); !ok || v != "fr" {
+		t.Fatalf("dev-b language = %q (%v), want fr", v, ok)
+	}
+	// Nothing new on the server: the pull short-circuits and stays silent.
+	if _, err := eb.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 {
+		t.Fatalf("callback fired %d times after a cycle that changed nothing, want 1", applied)
+	}
+}
+
+// TestFingerprintNeverSyncs: e2e_key_fingerprint is derived from the e2e key,
+// which never leaves this device. It must travel neither way — uploaded
+// snapshots must not carry it, and a peer's snapshot carrying it must not
+// overwrite the local value (the settings page would then show a fingerprint
+// for a key this device does not have).
+func TestFingerprintNeverSyncs(t *testing.T) {
+	f := newFakeDAV(t)
+	e, s := testEngine(t, f, "dev-a")
+	for key, value := range map[string]string{
+		"e2e_key_fingerprint": "AAAA-BBBB-CCCC",
+		"app.language":        "en",
+	} {
+		if err := s.SettingSet(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.SyncOnce(false); err != nil {
+		t.Fatal(err)
+	}
+	var snap SettingsSnapshot
+	if err := json.Unmarshal(f.files["xclip-sync/settings/dev-a.json"], &snap); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.Settings["e2e_key_fingerprint"]; ok {
+		t.Fatal("the e2e key fingerprint was uploaded")
+	}
+	if snap.Settings["app.language"] != "en" {
+		t.Fatalf("behaviour key missing: %+v", snap.Settings)
+	}
+
+	// Download side: an older peer's snapshot that still carries the key.
+	e2, s2 := testEngine(t, f, "dev-b")
+	if err := s2.SettingSet("e2e_key_fingerprint", "LOCAL-ONLY"); err != nil {
+		t.Fatal(err)
+	}
+	future := e2.cfg.NowFunc() + 10_000
+	changed := e2.applySettingsSnapshot(SettingsSnapshot{
+		DeviceID: "dev-a", UpdatedAt: future,
+		Settings: map[string]string{
+			"e2e_key_fingerprint": "PEER-VALUE",
+			"app.theme":           "dark",
+		},
+		KeyUpdatedAt: map[string]int64{
+			"e2e_key_fingerprint": future,
+			"app.theme":           future,
+		},
+	})
+	if changed != 1 {
+		t.Fatalf("applied = %d, want 1 (only the behaviour key)", changed)
+	}
+	if v, _, _ := s2.SettingGet("e2e_key_fingerprint"); v != "LOCAL-ONLY" {
+		t.Fatalf("local fingerprint overwritten by the peer: %q", v)
+	}
+	if v, ok, _ := s2.SettingGet("app.theme"); !ok || v != "dark" {
+		t.Fatalf("behaviour key not applied: %q (%v)", v, ok)
 	}
 }

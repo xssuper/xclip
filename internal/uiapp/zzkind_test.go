@@ -20,7 +20,7 @@ func TestZZKindSwitchSurvivesRestart(t *testing.T) {
 
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	// The kind switches are inert while 隐藏敏感内容 is off.
 	if !clickHit(t, driver, i18n.T("privacy_protection")) {
 		t.Fatal("privacy master switch missing")

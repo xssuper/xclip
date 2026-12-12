@@ -41,6 +41,14 @@ type Config struct {
 	// OnStatus fires after every status change (the tray tooltip
 	// refresh, the review's minor #11).
 	OnStatus func(Status)
+	// OnSettingsApplied fires after a pull wrote at least one peer setting
+	// into the settings table, so the running app can reload them (hotkeys,
+	// theme, capture pipeline, language) instead of keeping its stale
+	// in-memory struct — which the next local save would then write back
+	// over the peer's values. It is called on the ENGINE's goroutine, never
+	// on the caller's thread: the callback must hop to its own thread (an
+	// invalidator Post) before touching UI state.
+	OnSettingsApplied func()
 }
 
 // Engine runs the sync cycles against one WebDAV target.
@@ -1676,12 +1684,18 @@ func (e *Engine) applySettingsSnapshot(snap SettingsSnapshot) int {
 }
 
 // settingSyncEligible is XClip's is_setting_sync_eligible (sensitive keys,
-// cloud_sync_* state and per-device keys never sync).
+// cloud_sync_* state and per-device keys never sync). It gates BOTH sides:
+// collectSyncableSettings (upload) and applySettingsSnapshot (download).
 func settingSyncEligible(key string) bool {
 	switch key {
 	case "mqtt_password", "mqtt_username", "cloud_sync_api_key",
 		"cloud_sync_webdav_password", "e2e_key":
 		return false // sensitive
+	case "e2e_key_fingerprint":
+		// Derived from the e2e key, which never leaves this device: a peer's
+		// copy names a key this device does not have, and the settings page
+		// would then show that fingerprint as its own.
+		return false
 	}
 	if strings.HasPrefix(key, "cloud_sync_") {
 		return false // per-device state
@@ -1740,6 +1754,12 @@ func (e *Engine) pullSettings(head *webdav.SyncHead, st *Status) (int, error) {
 	}
 	changed := e.applySettingsSnapshot(snap)
 	_ = e.setSetting("cloud_sync_settings_applied_at", fmt.Sprintf("%d", snap.UpdatedAt))
+	if changed > 0 && e.cfg.OnSettingsApplied != nil {
+		// The peer's settings are in the table now, but the running app still
+		// holds the old ones in memory: tell it to reload. This is the
+		// engine's goroutine — the callback owns the hop to its own thread.
+		e.cfg.OnSettingsApplied()
+	}
 	return changed, nil
 }
 

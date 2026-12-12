@@ -101,20 +101,47 @@ func stickerBitmap(e store.Entry) *ui.Bitmap {
 	return &bm
 }
 
+// saveFilePicker/openFilesPicker are the native dialogs behind the secure
+// transfer, kept as package variables so a headless test can drive the
+// transfer paths without opening one.
+var (
+	saveFilePicker  = app.SaveFile
+	openFilesPicker = app.OpenFiles
+)
+
+// transferPasswordOK is the guard every secure-transfer entry point runs
+// FIRST, before any picker or dialog opens: it clears the previous transfer's
+// report and warning (a cancelled picker used to leave the last outcome on
+// screen) and refuses an empty password with a visible warning instead of
+// returning in silence — on the import path the user had already picked a file
+// by the time the old check bailed out, so the click did nothing at all.
+func (a *App) transferPasswordOK(password string) bool {
+	a.transferReport = nil
+	a.transferWarn = ""
+	if password == "" {
+		a.transferWarn = i18n.T("secure_transfer_password_required")
+		a.invalidate()
+		return false
+	}
+	return true
+}
+
 // exportData writes a password-protected XCLIPFR archive of the text history
 // (P5 data export): the password comes from the settings model's draft, the
 // destination from a save-file picker; the machine stays awake meanwhile.
 func (a *App) exportData(password string) {
-	if password == "" {
+	if !a.transferPasswordOK(password) {
 		return
 	}
-	path, err := app.SaveFile(app.SaveFileOptions{
+	path, err := saveFilePicker(app.SaveFileOptions{
 		Title:            i18n.T("export_data"),
 		SuggestedName:    "xclip-transfer.xclipfr",
 		DefaultExtension: "xclipfr",
 		Filters:          []app.FileFilter{{Name: "XCLIPFR", Pattern: "*.xclipfr"}},
 	})
 	if err != nil || path == "" {
+		// Cancelled: the previous report is already cleared, so repaint.
+		a.invalidate()
 		return
 	}
 	release := a.holdAwake("transfer")
@@ -133,7 +160,11 @@ func (a *App) exportData(password string) {
 
 // importData reads a XCLIPFR archive into the library (P5 data import).
 func (a *App) importData(path, password string) {
-	if path == "" || password == "" {
+	if !a.transferPasswordOK(password) {
+		return
+	}
+	if path == "" {
+		a.invalidate()
 		return
 	}
 	release := a.holdAwake("transfer")
@@ -148,13 +179,20 @@ func (a *App) importData(path, password string) {
 	a.invalidate()
 }
 
-// pickImportFile opens the file picker for a XCLIPFR archive.
+// pickImportFile opens the file picker for a XCLIPFR archive. The password is
+// validated BEFORE the picker: the old order opened the dialog first and only
+// then bailed out on an empty password.
 func (a *App) pickImportFile(password string) {
-	paths, err := app.OpenFiles(app.OpenFileOptions{
+	if !a.transferPasswordOK(password) {
+		return
+	}
+	paths, err := openFilesPicker(app.OpenFileOptions{
 		Title:   i18n.T("import_data"),
 		Filters: []app.FileFilter{{Name: "XCLIPFR", Pattern: "*.xclipfr"}},
 	})
 	if err != nil || len(paths) == 0 {
+		// Cancelled: the previous report is already cleared, so repaint.
+		a.invalidate()
 		return
 	}
 	a.importData(paths[0], password)

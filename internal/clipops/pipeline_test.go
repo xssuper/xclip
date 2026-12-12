@@ -388,3 +388,60 @@ func TestPipelineTagsSensitive(t *testing.T) {
 		t.Fatalf("tags with privacy off = %v", entry2.Tags)
 	}
 }
+
+// TestApplySettingsTrimsHistoryNow: lowering 记录上限 in Settings has to trim
+// the store at once — the cap used to be applied only in the insert path, so
+// the excess rows survived until the next capture.
+func TestApplySettingsTrimsHistoryNow(t *testing.T) {
+	p, s, _ := newPipeline(t)
+	ids := make([]int64, 0, 10)
+	for i := 0; i < 10; i++ {
+		entry, _, err := p.Capture(CaptureInput{
+			Kind: CaptureText, Text: fmt.Sprintf("entry %d", i), SourceApp: "t",
+			Timestamp: int64(1000 + i),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, entry.ID)
+	}
+	// The two oldest are pinned and tagged: the trim must spare both.
+	if err := s.SetPinned(ids[0], true, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTags(ids[1], []string{"keep"}); err != nil {
+		t.Fatal(err)
+	}
+
+	p.ApplySettings(true, true, 5, SensitiveInfo{})
+
+	entries, total, err := s.List(store.ListFilter{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 5 {
+		t.Fatalf("total = %d, want 5 right after ApplySettings(5)", total)
+	}
+	loose := 0
+	survivors := map[int64]bool{}
+	for _, e := range entries {
+		survivors[e.ID] = true
+		if !e.IsPinned && len(e.Tags) == 0 {
+			loose++
+		}
+	}
+	if loose > 5 {
+		t.Fatalf("unpinned/untagged entries = %d, want at most 5", loose)
+	}
+	if !survivors[ids[0]] {
+		t.Fatal("the pinned entry was trimmed")
+	}
+	if !survivors[ids[1]] {
+		t.Fatal("the tagged entry was trimmed")
+	}
+	// A raised cap must delete nothing.
+	p.ApplySettings(true, true, 50, SensitiveInfo{})
+	if _, total, _ := s.List(store.ListFilter{Limit: 100}); total != 5 {
+		t.Fatalf("raising the cap changed the store: total = %d, want 5", total)
+	}
+}

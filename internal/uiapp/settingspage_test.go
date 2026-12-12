@@ -19,7 +19,7 @@ import (
 func openSettingsPage(t *testing.T, m *SettingsModel) *app.Driver {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.Page})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "设置", Width: 640, Height: 2400}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "设置", Width: 640, Height: 3200}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,10 @@ func TestAutostartToggle(t *testing.T) {
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
 	// Wire the autostart side effect the way the app does.
-	m.OnAutostart = func(enabled bool) { autostartCalls = append(autostartCalls, enabled) }
+	m.OnAutostart = func(enabled bool) error {
+		autostartCalls = append(autostartCalls, enabled)
+		return nil
+	}
 	autostartCalls = nil
 	driver := openSettingsPage(t, m)
 	// Click the autostart switch: find its hit by label.
@@ -349,7 +352,7 @@ func TestSettingsDataGroup(t *testing.T) {
 	m := NewSettingsModel(s, st)
 	var opened bool
 	m.OpenDataFolder = func() { opened = true }
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	joined := strings.Join(labelValues(driver.Snapshot()), "|")
 	if !strings.Contains(joined, i18n.T("data_management")) {
 		t.Fatal("data group missing")
@@ -388,7 +391,7 @@ func TestSettingsAboutOpensAfterPaint(t *testing.T) {
 		canvas = c.Canvas()
 		m.Page(c)
 	}})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Width: 640, Height: 4000}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Width: 640, Height: 6000}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +574,7 @@ func TestPrivacyKindsPersist(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	// The type switches are inert until 隐藏敏感内容 is on — they do nothing
 	// while it is off, so the master switch goes on first.
 	if !clickHit(t, driver, i18n.T("privacy_protection")) {
@@ -626,7 +629,7 @@ func TestCustomRulesPersistNewlineFormat(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	// The rules area is inert while 隐藏敏感内容 is off.
 	if !clickHit(t, driver, i18n.T("privacy_protection")) {
 		t.Fatal("privacy master switch missing")
@@ -684,7 +687,7 @@ func TestAutoPasteSwitchPersists(t *testing.T) {
 		t.Fatal("auto paste should default off")
 	}
 	m := NewSettingsModel(s, st)
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	if !clickHit(t, driver, i18n.T("auto_paste")) {
 		t.Fatal("auto paste switch missing")
 	}
@@ -709,7 +712,7 @@ func TestSectionHeadersHaveDividers(t *testing.T) {
 	}
 	defer s.Close()
 	m := NewSettingsModel(s, LoadSettings(s))
-	driver := openTallSettingsPage(t, m, 4000)
+	driver := openTallSettingsPage(t, m, 6000)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}

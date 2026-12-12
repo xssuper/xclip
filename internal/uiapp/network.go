@@ -87,10 +87,18 @@ func (a *App) wireNetwork() {
 			Password: secrets.WebDAVPassword, BasePath: a.settings.CloudSyncBasePath,
 			E2E: keys, Store: a.Store, DataDir: a.DataDir, Secrets: a.Store,
 			Notifier: func() { a.publishNotice(deviceID) },
+			// A peer pushed settings: the engine wrote them straight to the
+			// store, and nothing else tells the running app that its hotkeys,
+			// theme, language and pipeline are stale.
+			OnSettingsApplied: a.settingsApplied,
 			// The tray tooltip follows the sync state (the review's
 			// minor #11: it was computed once at tray creation).
 			OnStatus: func(st syncsvc.Status) {
 				a.refreshTrayTooltip()
+				// The settings window shows the counters and the state: a status
+				// change has to repaint it, or they freeze at the values they had
+				// when the window opened.
+				a.postInvalidate()
 				// Keep the machine awake while a cycle runs (P5): the hold is
 				// reference-counted, so entering "syncing" twice or overlapping
 				// with another holder shares one PreventSleep call. A status from a
@@ -372,6 +380,8 @@ func (m *SettingsModel) applyE2EKey(key string) bool {
 	sec := LoadSecrets()
 	sec.E2EKey = key
 	sec.SaveSecrets()
+	// The share code reads the model's copy, so it has to follow the store.
+	m.e2eKey = key
 	m.Store.E2EFingerprint = keys.Fingerprint()
 	_ = m.backend.SettingSet(keyE2EFingerprint, m.Store.E2EFingerprint)
 	m.e2eDraft = ""
@@ -411,6 +421,29 @@ func (a *App) refreshTrayTooltip() {
 			a.status.SetTooltip(a.trayTooltip())
 		}
 	}
+	if a.invalid != nil {
+		if !a.invalid.Post(apply) {
+			apply()
+		}
+		return
+	}
+	apply()
+}
+
+// postInvalidate repaints from another goroutine (the sync engine's status
+// callback runs on the engine's worker).
+func (a *App) postInvalidate() {
+	if a.invalid != nil {
+		a.invalid.Post(func() { a.invalidate() })
+		return
+	}
+	a.invalidate()
+}
+
+// settingsApplied reloads what a peer's settings pull wrote: the engine calls
+// it from its own goroutine, so the reload hops to the window thread.
+func (a *App) settingsApplied() {
+	apply := func() { a.onSettingsSaved() }
 	if a.invalid != nil {
 		if !a.invalid.Post(apply) {
 			apply()

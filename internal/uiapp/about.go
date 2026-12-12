@@ -87,6 +87,15 @@ func (a *App) resetSettings() {
 	// that left it behind would keep encrypting with a key the settings page
 	// says is not set.
 	Secrets{}.SaveSecrets()
+	// The OS startup entry is not a settings row: without this the app keeps
+	// starting with Windows while the reset switch says off (and the boot
+	// calibration would flip it back on).
+	if err := app.SetAutostart(app.Autostart{ID: "name.xclip", Name: "XClip"}, false); err != nil {
+		log.Printf("xclip: reset defaults: autostart: %v", err)
+	}
+	// The language is a setting too: the reset goes back to 简体中文, and the
+	// running UI has to follow it now rather than at the next start.
+	i18n.Set(i18n.Locale(st.Language))
 	a.settings = st
 	// The same finishing moves onSettingsSaved makes: without them App and the
 	// main model keep reading the SUPERSEDED settings (capture/paste policies,

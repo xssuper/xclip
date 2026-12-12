@@ -278,8 +278,8 @@ func (a *App) boot(opts Options) error {
 	a.settingsModel = NewSettingsModel(a.Store, a.settings)
 	a.settingsModel.OnSave = a.onSettingsSaved
 	a.settingsModel.SyncStatus = a.syncStatusView
-	a.settingsModel.OnAutostart = func(enabled bool) {
-		_ = app.SetAutostart(app.Autostart{ID: "name.xclip", Name: "XClip"}, enabled)
+	a.settingsModel.OnAutostart = func(enabled bool) error {
+		return app.SetAutostart(app.Autostart{ID: "name.xclip", Name: "XClip"}, enabled)
 	}
 	a.applyPipelineSettings()
 
@@ -823,7 +823,20 @@ func (a *App) openEmojiPanel() {
 		_, err = model.AddFavorite(data, "png")
 		return err
 	}
-	model.OnChange = func() { a.invalidate() }
+	model.OnChange = func() {
+		// The panel persists the favourites through its own settings read; the
+		// app's copy still held the old list, and the next settings save wrote
+		// it back — a removed favourite came back as a dead path.
+		a.settings = LoadSettings(a.Store)
+		if a.settingsModel != nil {
+			a.settingsModel.Store = a.settings
+			a.settingsModel.Rebase()
+		}
+		if a.main != nil {
+			a.main.Settings = a.settings
+		}
+		a.invalidate()
+	}
 	if a.emojiWindow != nil {
 		a.emojiWindow.Show()
 		return
@@ -890,6 +903,22 @@ func (a *App) subWindowClose(allow func()) {
 	allow()
 }
 
+// settingsKey feeds a key event to the hotkey field being recorded, from
+// either key path the settings window has (OnKey for the named keys, OnShortcut
+// for printable ones with modifiers). It is the same handler for both: on
+// Windows a letter or a digit never arrives through OnKey, so recording from
+// OnKey alone could not capture any ordinary combination.
+func (a *App) settingsKey(e gfx.KeyEvent) gfx.EventResult {
+	if a.settingsModel == nil || a.settingsModel.recordingHotkey == "" {
+		return gfx.EventResult{}
+	}
+	if a.settingsModel.recordHotkey(e) {
+		a.invalidate()
+		return gfx.EventResult{Handled: true}
+	}
+	return gfx.EventResult{}
+}
+
 func (a *App) openSettings() {
 	if a.settingsModel == nil {
 		return
@@ -918,26 +947,32 @@ func (a *App) openSettings() {
 	}
 	a.settingsModel.TransferWarn = func() string { return a.transferWarn }
 	a.settingsModel.OpenAbout = a.openAbout
-	a.settingsModel.OnKeyRecorded = func(e gfx.KeyEvent) bool {
-		return a.settingsModel.recordHotkey(e)
-	}
 	settingsInv := &app.Invalidator{}
+	// A hotkey is recorded from BOTH key paths: OnKey carries the named keys
+	// (Escape cancels, Backspace clears, F1–F12), OnShortcut the printable ones
+	// with modifiers. OnKey never sees a letter or a digit on Windows, so
+	// without OnShortcut no ordinary combination could be recorded at all.
 	sw, err := ui.OpenWindow(a.app, app.Config{
 		Title: i18n.T("settings"), Icon: windowIcon(), Width: 640, Height: 720,
+		MinWidth: 480, MinHeight: 360,
 		Invalidator: settingsInv,
-		OnKey: func(e gfx.KeyEvent) gfx.EventResult {
-			if a.settingsModel != nil && a.settingsModel.recordingHotkey != "" {
-				if a.settingsModel.recordHotkey(e) {
-					a.invalidate()
-					return gfx.EventResult{Handled: true}
-				}
+		OnKey:       a.settingsKey,
+		OnShortcut:  a.settingsKey,
+		OnCloseRequest: func(allow func()) {
+			// A field the user was still typing in is committed here: the drafts
+			// live on the model, and closing the window is the last chance to
+			// write them.
+			if a.settingsModel != nil {
+				a.settingsModel.apply()
 			}
-			return gfx.EventResult{}
+			a.subWindowClose(allow)
 		},
-		OnCloseRequest: a.subWindowClose,
 		OnClosed: func() {
 			a.settingsWindow = nil
 			a.settingsInvalid = nil
+			if a.settingsModel != nil {
+				a.settingsModel.endSession()
+			}
 		},
 	}, ui.PageConfig{View: a.settingsModel.Page, Theme: a.theme})
 	if err != nil {
@@ -959,8 +994,27 @@ func (a *App) openNoteFor(e store.Entry) {
 		}
 		a.invalidate()
 	}
-	window, err := ui.OpenWindow(a.app, app.Config{Title: i18n.T("edit_note"), Icon: windowIcon(), OnCloseRequest: a.subWindowClose, Width: 480, Height: 320},
-		ui.PageConfig{View: model.Page, Theme: a.theme})
+	window, err := ui.OpenWindow(a.app, app.Config{
+		Title: i18n.T("edit_note"), Icon: windowIcon(), OnCloseRequest: a.subWindowClose, Width: 480, Height: 320,
+		// The placeholder promises Ctrl+Enter to save and Esc to cancel.
+		OnKey: func(ke gfx.KeyEvent) gfx.EventResult {
+			if ke.Release {
+				return gfx.EventResult{}
+			}
+			if ke.Key == gfx.KeyEscape {
+				model.Close()
+				return gfx.EventResult{Handled: true}
+			}
+			if ke.Key == gfx.KeyEnter && ke.Modifiers&gfx.ModifierControl != 0 {
+				if model.OnSave != nil {
+					model.OnSave(model.Text)
+				}
+				model.Close()
+				return gfx.EventResult{Handled: true}
+			}
+			return gfx.EventResult{}
+		},
+	}, ui.PageConfig{View: model.Page, Theme: a.theme})
 	if err != nil {
 		log.Printf("xclip: note window: %v", err)
 		return
@@ -991,6 +1045,19 @@ func (a *App) onSettingsSaved() {
 	a.main.Settings = a.settings
 	a.main.SplitView = a.settings.SplitView
 	a.refreshTheme()
+	// The sub-window titles were rendered when the windows opened: a language
+	// switch has to re-render them too, or the title bar keeps the old language
+	// while everything in the window has moved on.
+	for win, title := range map[*app.Window]string{
+		a.settingsWindow: i18n.T("settings"),
+		a.aboutWindow:    i18n.T("settings_about"),
+		a.emojiWindow:    i18n.T("emoji_panel"),
+		a.tagWindow:      i18n.T("tag_manager"),
+	} {
+		if win != nil {
+			_ = win.SetTitle(title)
+		}
+	}
 	// Only a change the network stack actually reads justifies tearing down a
 	// running sync cycle and the MQTT session.
 	if sig := a.networkSignature(LoadSecrets()); sig != a.networkSig {

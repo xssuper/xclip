@@ -113,12 +113,25 @@ func (m *SettingsModel) configQRPanel(c ui.C, id string, qr configQR, titleKey, 
 		ui.Text(c, i18nT("config_qr_reveal_hint")).Muted().FontSize(11)
 		return
 	}
-	bm, err := qrBitmap(qr.value, qrModulePx)
-	if err != nil {
-		// An over-long payload cannot be encoded: say so, instead of leaving
-		// an empty gap under the reveal button.
-		ui.Text(c, strings.ReplaceAll(i18nT("config_qr_encode_failed"), "{e}", err.Error())).Muted().FontSize(11)
-	} else {
+	// The code is encoded once per payload: the settings window repaints on
+	// every clipboard capture, and encoding a QR per paint is a full symbol
+	// build plus a PNG decode.
+	bm, cached := m.qrCache[qr.value]
+	if !cached {
+		var err error
+		bm, err = qrBitmap(qr.value, qrModulePx)
+		if err == nil {
+			if m.qrCache == nil {
+				m.qrCache = map[string]*ui.Bitmap{}
+			}
+			m.qrCache[qr.value] = bm
+		} else {
+			// An over-long payload cannot be encoded: say so, instead of leaving
+			// an empty gap under the reveal button.
+			ui.Text(c, strings.ReplaceAll(i18nT("config_qr_encode_failed"), "{e}", err.Error())).Muted().FontSize(11)
+		}
+	}
+	if bm != nil {
 		// Without a size viva lays an image out at 16×16 and the code is an
 		// unreadable smudge.
 		ui.Image(c, *bm).Size(float32(bm.Width), float32(bm.Height))

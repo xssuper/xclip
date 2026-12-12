@@ -19,7 +19,7 @@ func TestPrivacyKindsFollowTheMasterSwitch(t *testing.T) {
 	defer s.Close()
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
-	d := openTallSettingsPage(t, m, 4000)
+	d := openTallSettingsPage(t, m, 6000)
 
 	// Master off (the fresh-install default): a type switch must not change
 	// anything.
