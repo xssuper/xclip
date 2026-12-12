@@ -17,6 +17,11 @@ import (
 	"time"
 )
 
+// DefaultPort is the broker port XClip uses when none is set: 443, a TLS port.
+// The settings page and the client must agree on it (the caller infers TLS from
+// the port), so both read this.
+const DefaultPort = 443
+
 // Config is one broker connection (XClip's MqttConfig).
 type Config struct {
 	Host     string
@@ -102,7 +107,10 @@ func New(cfg Config) (*Client, error) {
 		return nil, errors.New("mqtt: host is empty")
 	}
 	if cfg.Port == 0 {
-		cfg.Port = 1883
+		// The same default the settings use: a TLS broker, because that is the
+		// port XClip ships and the one the settings page leaves in place. The
+		// caller decides TLS from the port, so the two must not disagree.
+		cfg.Port = DefaultPort
 	}
 	c := &Client{
 		cfg:     cfg,

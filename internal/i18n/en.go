@@ -531,7 +531,7 @@ var packen = map[string]string{
 	"mqtt_password_placeholder":              "Broker password; empty when it needs no auth",
 	"mqtt_password_hint":                     "The broker password; leave empty when it needs no auth.",
 	"mqtt_port":                              "Port",
-	"mqtt_port_hint":                         "The broker port. 1883 is plain, 8883 is TLS.",
+	"mqtt_port_hint":                         "The broker port. 443 or 8883 is TLS, any other port is plain. The default is 443.",
 	"mqtt_share_qr_empty":                    "Enter host and topic to generate a scannable MQTT config QR.",
 	"mqtt_share_qr_hint":                     "Scan with XClip mobile Settings to fill MQTT config. The QR includes the password — don’t share screenshots.",
 	"mqtt_share_qr_title":                    "Scan on Mobile",

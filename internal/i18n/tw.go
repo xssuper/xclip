@@ -531,7 +531,7 @@ var packtw = map[string]string{
 	"mqtt_password_placeholder":              "MQTT 服務密碼，無驗證留空",
 	"mqtt_password_hint":                     "服務密碼，無驗證可不填。",
 	"mqtt_port":                              "連接埠",
-	"mqtt_port_hint":                         "服務連接埠。1883 為普通連線，8883 為 TLS 加密。",
+	"mqtt_port_hint":                         "服務連接埠。443 或 8883 為 TLS 加密，其餘連接埠為明文；預設為 443。",
 	"mqtt_share_qr_empty":                    "填好服務位址和訂閱主題後顯示。",
 	"mqtt_share_qr_hint":                     "用手機端設定頁掃碼匯入配置。\n二維碼包含密碼，請勿分享截圖。",
 	"mqtt_share_qr_title":                    "掃碼匯入",

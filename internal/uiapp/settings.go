@@ -13,6 +13,7 @@ import (
 
 	"xclip/internal/i18n"
 	"xclip/internal/imps"
+	"xclip/internal/mqttsvc"
 	"xclip/internal/store"
 	"xclip/internal/xfer"
 )
@@ -71,14 +72,16 @@ const (
 // P3 defaults (XClip cloud_sync.rs constants; the HTTP provider is off in
 // upstream too, so WebDAV is the only target).
 const (
-	defaultCloudSyncIntervalSec      = 120
-	minCloudSyncIntervalSec          = 5
-	maxCloudSyncIntervalSec          = 3600
-	defaultSnapshotIntervalMin       = 720
-	minSnapshotIntervalMin           = 5
-	maxSnapshotIntervalMin           = 1440
-	defaultCloudSyncBasePath         = "xclip-sync"
-	defaultMqttPort                  = 443
+	defaultCloudSyncIntervalSec = 120
+	minCloudSyncIntervalSec     = 5
+	maxCloudSyncIntervalSec     = 3600
+	defaultSnapshotIntervalMin  = 720
+	minSnapshotIntervalMin      = 5
+	maxSnapshotIntervalMin      = 1440
+	defaultCloudSyncBasePath    = "xclip-sync"
+	// The broker's TLS port, the client's own default and the settings' fallback:
+	// one number, read from mqttsvc.
+	defaultMqttPort                  = mqttsvc.DefaultPort
 	defaultCloudSyncContentPrefsJSON = `{"text":true,"image":true,"file_path":true,"emoji":true}`
 )
 
