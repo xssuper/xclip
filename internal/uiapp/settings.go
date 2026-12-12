@@ -718,10 +718,14 @@ func (m *SettingsModel) Page(c ui.C) {
 				changed = true
 			}
 			switchWithHint(c, &m.Store.PrivacyProtection, i18n.T("privacy_protection"), i18n.T("privacy_protection_hint"))
-			if m.kindsRow(c) {
+			// With the master switch off, the type switches and the rules box do
+			// nothing: leaving them live read as "this is applying", so they go
+			// inert and dimmed until it is on again.
+			privacyOn := m.Store.PrivacyProtection
+			if m.kindsRow(c, privacyOn) {
 				changed = true
 			}
-			if m.customRulesRow(c) {
+			if m.customRulesRow(c, privacyOn) {
 				changed = true
 			}
 
@@ -884,8 +888,10 @@ func applyHint(box ui.Box, id gfx.ID, label string, hint []string) {
 // switchWithHint is a labelled switch with an optional tooltip hint. The switch
 // already carries an identity (its boundID) and a hit flag, so the tooltip goes
 // straight on it — re-Hit-ing it would re-declare the element after layout.
-func switchWithHint(c ui.C, value *bool, label string, hint ...string) {
-	applyHint(ui.Switch(c, value, label), ui.ID(c), label, hint)
+func switchWithHint(c ui.C, value *bool, label string, hint ...string) ui.Box {
+	box := ui.Switch(c, value, label)
+	applyHint(box, ui.ID(c), label, hint)
+	return box
 }
 
 func sectionHeader(c ui.C, title string) {
@@ -895,7 +901,7 @@ func sectionHeader(c ui.C, title string) {
 
 // kindsRow declares the privacy kinds as a row of switches (the six kinds
 // XClip knows; custom rules cover the rest).
-func (m *SettingsModel) kindsRow(c ui.C) bool {
+func (m *SettingsModel) kindsRow(c ui.C, enabled bool) bool {
 	kinds := []struct{ key, label string }{
 		{"url", i18n.T("privacy_kind_url")},
 		{"phone", i18n.T("privacy_kind_phone")},
@@ -920,11 +926,21 @@ func (m *SettingsModel) kindsRow(c ui.C) bool {
 		}
 		// The keys are privacy_kind_<key>_hint; building "<key>_hint" looked the
 		// key up missing and rendered the literal "url_hint" as the tooltip.
-		switchWithHint(c, bound, kind.label, i18n.T("privacy_kind_"+kind.key+"_hint"))
+		sw := switchWithHint(c, bound, kind.label, i18n.T("privacy_kind_"+kind.key+"_hint"))
+		if !enabled {
+			sw.Disabled(true)
+		}
 		declaredKey := "kind:" + kind.key
 		if prev, seen := m.declared[declaredKey]; seen && prev != *bound {
 			m.setKind(kind.key, *bound)
 			changed = true
+			// setKind rewrote the list; re-read the switch state from it so the
+			// snapshot matches what is stored. kindOn and the list drift after a
+			// Rebase (which rebuilds kindOn from the list), and a stale snapshot
+			// replays the same edit on the next paint.
+			if v, ok := m.kindOn[kind.key]; ok {
+				*bound = *v
+			}
 		}
 		m.declared[declaredKey] = *bound
 	}
@@ -948,7 +964,7 @@ func (m *SettingsModel) setKind(key string, on bool) {
 // line). The buffer lives on the model (the review's important #5: a
 // paint-local string died with the paint and never persisted); the store
 // keeps the newline-joined text, as XClip does (rules.lines()).
-func (m *SettingsModel) customRulesRow(c ui.C) bool {
+func (m *SettingsModel) customRulesRow(c ui.C, enabled bool) bool {
 	if !m.rulesLoaded {
 		m.rulesDraft = strings.Join(m.Store.PrivacyCustomRules, "\n")
 		m.rulesLoaded = true
@@ -957,8 +973,12 @@ func (m *SettingsModel) customRulesRow(c ui.C) bool {
 	// placeholder. Size it for the placeholder's three lines (示例： + two rule
 	// examples) plus the field's padding — enough to read, not so much that the
 	// box dwarfs the toggles above it.
-	ui.TextArea(c, &m.rulesDraft, i18n.T("privacy_protection_custom_rules"),
+	rules := ui.TextArea(c, &m.rulesDraft, i18n.T("privacy_protection_custom_rules"),
 		i18n.T("privacy_protection_custom_rules_placeholder")).Height(84)
+	if !enabled {
+		// Inert while the master switch is off, like the type switches above.
+		rules.Disabled(true)
+	}
 	joined := strings.Join(m.Store.PrivacyCustomRules, "\n")
 	if m.rulesDraft != joined {
 		m.Store.PrivacyCustomRules = splitLines(m.rulesDraft)

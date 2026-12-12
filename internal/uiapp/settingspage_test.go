@@ -572,6 +572,14 @@ func TestPrivacyKindsPersist(t *testing.T) {
 	st := LoadSettings(s)
 	m := NewSettingsModel(s, st)
 	driver := openTallSettingsPage(t, m, 4000)
+	// The type switches are inert until 隐藏敏感内容 is on — they do nothing
+	// while it is off, so the master switch goes on first.
+	if !clickHit(t, driver, i18n.T("privacy_protection")) {
+		t.Fatal("privacy master switch missing")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
 	// Flip 手机号 off (it is on by default).
 	if !clickHit(t, driver, i18n.T("privacy_kind_phone")) {
 		t.Fatal("phone kind switch missing")

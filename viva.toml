@@ -1,7 +1,7 @@
 [app]
 name = "XClip"
 id = "name.xclip.xclip"
-version = "0.2.0"
+version = "0.2.1"
 executable = "xclip"
 package = "./cmd/xclip"
 icon = "assets/icon-256.png"

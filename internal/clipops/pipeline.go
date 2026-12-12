@@ -179,6 +179,9 @@ func (p *Pipeline) transform(e *store.Entry, in CaptureInput) {
 	if p.Privacy.Enabled && IsTextType(e.ContentType) && ContainsSensitiveInfo(e.Content, p.Privacy) {
 		if !containsTag(e.Tags, "sensitive") {
 			e.Tags = append(e.Tags, "sensitive")
+			// Stamp the tag clock: the sync cursor selects on tags_updated_at, so
+			// a tag added here without one never reached another device.
+			e.TagsUpdatedAt = nowMillis()
 		}
 	}
 }
